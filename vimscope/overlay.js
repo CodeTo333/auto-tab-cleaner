@@ -95,7 +95,7 @@
           font-size: 12px;
         }
         .rownum.relative {
-          color: #89b4fa;
+          color: #f38ba8;
           opacity: 0.8;
         }
         .current-indicator {

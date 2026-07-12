@@ -102,8 +102,8 @@ window.VimscopePicker = (function () {
 
               return `
               <div class="${classes.join(" ")}" data-index="${index}">
-                <span class="rownum">${index + 1}</span>
                 ${relativeHtml}
+                <span class="rownum">${index + 1}</span>
                 <span class="current-indicator">${tab.active ? "●" : ""}</span>
                 ${favicon}
                 <span class="title">${escapeHtml(tab.title || tab.url)}</span>
