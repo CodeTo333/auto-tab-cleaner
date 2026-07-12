@@ -11,20 +11,22 @@ modal picker for managing open tabs and bookmarks entirely with vim motions.
 
 | Layer | Tech | Responsibility |
 |---|---|---|
-| Service worker (`background.js`) | MV3 background, non-persistent | Owns `chrome.commands` listener, all `chrome.tabs`/`chrome.bookmarks` CRUD, the undo/redo action log, settings storage |
-| UI surface (`popup.html`/`popup.js`) | Vanilla JS or a tiny framework (Preact recommended — small bundle, no build-step lock-in) rendered in a floating popup window | Renders the list, owns the modal key-handling state machine, sends messages to the service worker to actually mutate tabs/bookmarks |
+| Service worker (`background.js`) | MV3 background, non-persistent | Owns `chrome.commands` listener, injects/toggles the overlay (or falls back to a popup window), all `chrome.tabs`/`chrome.bookmarks` CRUD, the undo/redo action log, settings storage |
+| UI surface, primary (`overlay.js`) | Vanilla JS, injected via `chrome.scripting.executeScript` into a Shadow DOM `<div>` on the active tab | Renders the list as a floating card over the current page (Telescope/rofi feel), owns the modal key-handling state machine, sends messages to the service worker to actually mutate tabs/bookmarks |
+| UI surface, fallback (`popup.html`/`popup.js`) | Same rendering/state-machine logic as the overlay, hosted in a real `chrome.windows.create({type:"popup"})` window instead of a content-script `<div>` | Used only when the overlay can't be injected (see below) |
 | Options page (`options.html`) | Standard extension options page | Settings: memory-saving vs cached mode, default bookmark start folder, colors/theme if you want it |
 | Messaging | `chrome.runtime.sendMessage` / `onMessage` | UI ↔ service worker calls for every action (list tabs, close tab, move bookmark, etc.) |
 
-### Why a popup window, not a content-script overlay
+### Overlay-first, popup-window fallback *(resolved 2026-07-12, reverses the original popup-first design)*
 
-A `chrome.windows.create({type: "popup", width, height})` window:
+The primary UI is a Shadow DOM `<div>` injected directly into the current page — this is what gives the "floats/hovers over the page you're on" feel (matches Telescope/lf/ranger), instead of a separate OS window. Mechanics:
 
-- Works on any page, including `chrome://`, the Web Store, PDFs, and other extension pages — a content script can't inject into those, so an overlay approach would silently break there.
-- Behaves like a real floating window (Telescope/rofi feel) rather than being clipped by the toolbar-popup size limits.
-- Is trivially closable (`window.close()`) on Esc or on action-complete.
+- `background.js` calls `chrome.scripting.executeScript({ target: { tabId }, files: ["overlay.js"] })` on the active tab when a hotkey fires, then `chrome.tabs.sendMessage(tabId, { type: "vimscope:toggle", mode })`.
+- No `content_scripts` manifest entry — the script is injected on demand under `activeTab`, which a `chrome.commands` keyboard shortcut qualifies as a user gesture for, same as a toolbar-icon click. No broad `<all_urls>` host permission needed.
+- `overlay.js` is idempotent: on repeat invocation in the same tab it's a no-op re-injection (guarded by `window.__vimscopeOverlay`); the actual open/close/toggle happens via the follow-up message. This also means pressing the hotkey twice in the same tab toggles the picker closed rather than reopening it.
+- The overlay host is `position: fixed; z-index: 2147483647` with an `attachShadow({mode:"open"})` shadow root so page CSS can't bleed in and the picker's CSS can't bleed onto the page.
 
-Trade-off: it's a separate window, not literally drawn on top of your current tab's content. If you later want the "floats over the page" feel badly enough, a content-script `<div>` overlay (Shadow DOM to avoid CSS bleed) can be added as a v2 alternate UI — same message-passing backend, different front-end shell. Not worth building both up front.
+**Fallback to popup window** *(resolved 2026-07-12)*: `chrome.scripting.executeScript` throws on pages content scripts can never reach — `chrome://` pages, the Web Store, other extension pages, and similar restricted contexts. This is a hard Chrome policy limit, not something an overlay can work around. On that specific failure, `background.js` catches the error and falls back to the original `chrome.windows.create({type: "popup"})` flow, so the picker still works everywhere — just without the floating-over-the-page feel on that handful of restricted page types. Confirmed: silent automatic fallback, not a no-op — Vimscope should never simply fail to open.
 
 ## 2. Manifest & Permissions
 
@@ -33,7 +35,7 @@ Trade-off: it's a separate window, not literally drawn on top of your current ta
   "manifest_version": 3,
   "name": "Vimscope",
   "background": { "service_worker": "background.js" },
-  "permissions": ["tabs", "bookmarks", "storage", "favicon", "sessions", "history", "clipboardWrite"],
+  "permissions": ["tabs", "bookmarks", "storage", "favicon", "sessions", "history", "clipboardWrite", "scripting", "activeTab"],
   "commands": {
     "open-tab-scope": {
       "suggested_key": { "default": "Ctrl+Shift+K" },
@@ -55,6 +57,7 @@ Notes:
 - `"history"` permission backs the fzf-style suggestion preview in INSERT mode (§4, Tabs mode) — `chrome.history.search({ text, maxResults })`.
 - `"sessions"` is optional but useful — `chrome.sessions.getRecentlyClosed()` can back up your own undo log for tab closes (belt-and-suspenders; don't rely on it as your only undo mechanism, build your own log — see §7).
 - `"clipboardWrite"` *(resolved 2026-07-12)* — `yy` on a tab also mirrors the URL to the real OS clipboard (`navigator.clipboard.writeText`), not just the internal yank buffer. See §5.
+- `"scripting"` + `"activeTab"` *(resolved 2026-07-12)* — back the overlay-first UI: `chrome.scripting.executeScript` injects `overlay.js` into the active tab under the temporary `activeTab` grant a keyboard command qualifies for. No `<all_urls>` host permission needed. See §1.
 - Only 2 commands need defaults (well under Brave/Chrome's 4-suggested-shortcut cap), user can rebind either at `brave://extensions/shortcuts`.
 
 ## 3. Core Interaction Engine — Modal State Machine
@@ -236,25 +239,29 @@ Lazy placeholder tabs — genuinely zero load cost for anything you don't click.
 ```
 User presses hotkey
   → chrome.commands.onCommand fires in service worker
-  → service worker opens popup window (chrome.windows.create)
-  → popup.js requests initial state (chrome.runtime.sendMessage({type: "get_tabs"}) or "get_bookmarks"))
+  → service worker resolves the active tab, tries chrome.scripting.executeScript(files: ["overlay.js"]) on it
+      → success: sendMessage({type: "vimscope:toggle", mode}) to that tab
+          → overlay.js (already idempotent-injected) shows/toggles its Shadow DOM card, requests initial state
+              (chrome.runtime.sendMessage({type: "get_tabs"}) or "get_bookmarks"))
+      → failure (chrome://, Web Store, other extension page, etc.): falls back to
+        chrome.windows.create({type: "popup", url: popup.html?mode=...}) instead
   → service worker queries chrome.tabs.query({ windowId: launchWindowId }) by default, or chrome.tabs.query({}) grouped by window when all-windows toggle is on / chrome.bookmarks.getTree()
-  → popup renders list, focuses first row, enters NORMAL state
+  → UI (overlay or popup fallback — same rendering/state-machine logic) renders list, focuses first row, enters NORMAL state
   → every keypress → state machine → dispatch action → sendMessage to service worker if it mutates real state
   → service worker applies (tabs: immediately + logs to undo stack) or (bookmarks: staged diff until :w)
-  → popup re-renders from updated state
+  → UI re-renders from updated state
 ```
 
 ## 11. Brave-Specific Notes
 
 - Brave is Chromium-based and implements the same `chrome.*` extension APIs as Chrome — everything above works unmodified. No Brave-specific API is needed.
 - Brave Shields (ad/tracker blocking) does not block your extension's own content scripts or service worker — Shields operates on page-loaded third-party resources, not on installed extensions' own code.
-- Brave supports `chrome.sidePanel` if you ever want a docked alternative UI, but it's docked (not floating), so it doesn't match the Telescope feel as well as the popup-window approach — future option, not recommended for v1.
-- Test on Brave specifically before shipping, since Brave sometimes lags a Chrome release or two on brand-new APIs — nothing used here is bleeding-edge, but worth a real Brave install for the final check rather than assuming Chrome parity.
+- Brave supports `chrome.sidePanel` if you ever want a docked alternative UI, but it's docked (not floating), so it doesn't match the Telescope feel as well as the overlay approach — future option, not needed now that §1's overlay covers the floating case.
+- Test on Brave specifically before shipping, since Brave sometimes lags a Chrome release or two on brand-new APIs — `chrome.scripting`/`activeTab` are long-stable, but worth a real Brave install for the final check rather than assuming Chrome parity.
 
 ## 12. Suggested Build Order
 
-1. **Skeleton**: manifest, service worker, `chrome.commands` → opens a blank popup window. Confirm the hotkey → window flow works before anything else. ✅ done
+1. **Skeleton**: manifest, service worker, `chrome.commands` → injects a Shadow DOM overlay into the active tab (popup window as fallback on restricted pages). Confirm the hotkey → overlay flow works before anything else. ✅ done
 2. Tabs mode, read-only: list all tabs with favicons, `j`/`k`/`gg`/`G`/`Ctrl-d`/`Ctrl-u` navigation, Enter/`l` to activate+close picker. No mutation yet.
 3. Tabs mode, mutation: `dd`/`x` close, `yy`/`p` yank/paste, undo log + `u`.
 4. Search: `/`, fuzzy filter, `n`/`N`, bulk-select-all-matches.
@@ -285,6 +292,7 @@ User presses hotkey
 - **2026-07-12**: Bookmarks-mode starting folder is a fixed options-page setting (default root), not a per-invocation context-menu choice.
 - **2026-07-12**: `yy` on a tab mirrors the URL to the real OS clipboard (`clipboardWrite` permission added), in addition to the internal yank buffer.
 - **2026-07-12**: All-windows toggle key changed from the originally proposed `Ctrl-w` to **`Ctrl-o`**, to avoid colliding with the OS/browser "close window" muscle memory. `Ctrl-p` (suggestion preview) kept as originally proposed.
+- **2026-07-12**: Reversed the original popup-first architecture (§1) — primary UI is now a content-script Shadow DOM overlay injected via `chrome.scripting` + `activeTab`, giving the "floats/hovers over the current page" Telescope feel instead of a separate OS window. The popup window is kept only as an automatic fallback for pages where content-script injection is impossible (`chrome://`, Web Store, other extension pages) — confirmed it should fail over silently there rather than doing nothing.
 
 ## 14. Still Open
 
