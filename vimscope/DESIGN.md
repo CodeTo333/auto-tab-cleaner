@@ -107,11 +107,19 @@ Default: the picker lists only the tabs of the currently focused window (the lau
 
 **Undo for whole-window close:** log this as its own `window_close` action-log entry (§7) capturing every tab's url/index/pinned state at close time, so `u` can restore the entire window in one step (`chrome.windows.create({ url: [...] })` recreates it with all tabs at their original order).
 
+**Drilling into a window from its header (`Enter`) and back out (`h`)** *(resolved 2026-07-12)*: while in all-windows view, pressing `Enter` on a window's header row switches the picker out of all-windows view and into single-window view scoped to *that* window — i.e. the list collapses to just that window's tabs, headers disappear, same flat rendering as the default single-window view. This reuses the ranger/lf `l`-descends-into/`h`-goes-back-up metaphor that bookmarks mode already uses for folders (§4, Bookmarks mode), applied here to window scope instead of folder depth:
+
+- `Enter` on a header row → drill in: display scope becomes that window's tabs, all-windows view turns off, cursor resets to the top of the (now single-window) list.
+- `h`, while in **any** single-window tabs view (whether it's the original default launch-window view or a view you drilled into from a header) → back out: all-windows view turns back on, headers reappear, and the cursor jumps back to the header row of the window you were just viewing.
+- This is state-equivalent to the `Ctrl-o` toggle, not a separate mechanism: internally the picker tracks one `allWindowsView` boolean and one `displayedWindowId` (which window's tabs are shown when `allWindowsView` is off, defaulting to the launch window). `Enter` on a header sets `displayedWindowId` to that window and turns `allWindowsView` off; `h` and `Ctrl-o` both just flip `allWindowsView` back on without touching `displayedWindowId`, so toggling back single-window afterward (via another header `Enter`, or `Ctrl-o` again) returns you to whichever window you were last looking at. Only the `allWindowsView` boolean is the persisted setting (as in the `Ctrl-o` entry above) — `displayedWindowId` is session-only and always starts back at the launch window on a fresh picker open.
+- `h` is otherwise unused in tabs mode (unlike bookmarks mode, tabs have no folder concept for `h` to mean "go up" in the usual sense), so this binding doesn't collide with anything else in tabs mode. It's scoped to tabs mode only — bookmarks mode's `h` (go up one folder level) is unaffected.
+
 ### Tabs mode — mode-specific
 
 | Key | Action |
 |---|---|
-| `Enter` or `l` | jump to & activate that tab (closes picker) — or, if there is a pending-close tab waiting on a replacement pick and the list is otherwise empty, see the "empty-list fallback" below |
+| `Enter` or `l` | on a tab row: jump to & activate that tab (closes picker) — or, if there is a pending-close tab waiting on a replacement pick and the list is otherwise empty, see the "empty-list fallback" below. On a window-header row (all-windows view only): drill into that window's single-window view instead of activating anything — see "Drilling into a window" above |
+| `h` | while in single-window view (default launch-window view, or a view drilled into from a header) — switches to all-windows view, cursor lands on the header of the window just viewed. Same effect as `Ctrl-o` toggled on. See "Drilling into a window" above |
 | `x` | close current row (or bulk selection) — shares the active-tab-of-launch-window exception with `dd` (see below); on any non-active-tab row, closes immediately with no cut buffer |
 | `dd` | context-sensitive close vs. cut-to-move — see below |
 | — | No confirmation step (except the active-tab exception below) — every action applies immediately |
@@ -293,6 +301,7 @@ User presses hotkey
 - **2026-07-12**: `yy` on a tab mirrors the URL to the real OS clipboard (`clipboardWrite` permission added), in addition to the internal yank buffer.
 - **2026-07-12**: All-windows toggle key changed from the originally proposed `Ctrl-w` to **`Ctrl-o`**, to avoid colliding with the OS/browser "close window" muscle memory. `Ctrl-p` (suggestion preview) kept as originally proposed.
 - **2026-07-12**: Reversed the original popup-first architecture (§1) — primary UI is now a content-script Shadow DOM overlay injected via `chrome.scripting` + `activeTab`, giving the "floats/hovers over the current page" Telescope feel instead of a separate OS window. The popup window is kept only as an automatic fallback for pages where content-script injection is impossible (`chrome://`, Web Store, other extension pages) — confirmed it should fail over silently there rather than doing nothing.
+- **2026-07-12**: Added window-header drill-down: `Enter` on a window header (all-windows view) switches to single-window view scoped to that window; `h` in any single-window tabs view switches back to all-windows view, cursor landing on that window's header. Reuses the bookmarks-mode `h`/`l` folder-navigation metaphor for window scope. Confirmed §4 (tabs mode — window scoping); implementation lands in build-order step 13 alongside the rest of window scoping, not step 2.
 
 ## 14. Still Open
 
