@@ -3,6 +3,8 @@ const PICKER_HEIGHT = 480;
 
 const UNDO_KEY = "vimscopeUndoStack";
 const REDO_KEY = "vimscopeRedoStack";
+const UNDO_CAP_KEY = "vimscopeUndoCap";
+const DEFAULT_UNDO_CAP = 1000;
 
 chrome.commands.onCommand.addListener((command) => {
   if (command === "open-tab-scope") {
@@ -27,7 +29,7 @@ async function handleMessage(message) {
     case "vimscope:activate_tab": {
       await chrome.tabs.update(message.tabId, { active: true });
       await chrome.windows.update(message.windowId, { focused: true });
-      if (message.reopen) await openPicker(message.mode);
+      if (message.reopen) await reopenPicker(message.mode, message.displayType);
       return { ok: true };
     }
 
@@ -67,7 +69,7 @@ async function handleMessage(message) {
           windowId: closingTab.windowId
         }
       });
-      if (message.reopen) await openPicker(message.mode);
+      if (message.reopen) await reopenPicker(message.mode, message.displayType);
       return { ok: true };
     }
 
@@ -142,9 +144,22 @@ async function setStack(key, stack) {
   await chrome.storage.session.set({ [key]: stack });
 }
 
+async function getUndoCap() {
+  const result = await chrome.storage.local.get(UNDO_CAP_KEY);
+  const cap = result[UNDO_CAP_KEY];
+  return Number.isFinite(cap) && cap > 0 ? cap : DEFAULT_UNDO_CAP;
+}
+
+function trimStack(stack, cap) {
+  if (stack.length > cap) stack.splice(0, stack.length - cap);
+  return stack;
+}
+
 async function recordAction(entry) {
+  const cap = await getUndoCap();
   const undoStack = await getStack(UNDO_KEY);
   undoStack.push(entry);
+  trimStack(undoStack, cap);
   await setStack(UNDO_KEY, undoStack);
   await setStack(REDO_KEY, []);
 }
@@ -189,8 +204,10 @@ async function performUndo() {
 
   const companion = await applyEntry(entry, "undo");
   if (companion) {
+    const cap = await getUndoCap();
     const redoStack = await getStack(REDO_KEY);
     redoStack.push(companion);
+    trimStack(redoStack, cap);
     await setStack(REDO_KEY, redoStack);
   }
   return true;
@@ -204,8 +221,10 @@ async function performRedo() {
 
   const companion = await applyEntry(entry, "redo");
   if (companion) {
+    const cap = await getUndoCap();
     const undoStack = await getStack(UNDO_KEY);
     undoStack.push(companion);
+    trimStack(undoStack, cap);
     await setStack(UNDO_KEY, undoStack);
   }
   return true;
@@ -227,6 +246,31 @@ async function openPicker(mode) {
   }
 
   await openPopupWindow(mode, windowId);
+}
+
+// Used only for the "keep picker open after activating a tab" setting.
+// Unlike openPicker() (used for the actual hotkey), this NEVER crosses from
+// one display type to the other: if the picker was an overlay and the new
+// tab can't support one, it just doesn't reopen at all, rather than
+// silently popping a window instead. Flipping between a floating overlay
+// and a separate OS window while chaining through tabs is jarring — the
+// user has to hit the hotkey again on that tab if they still want it.
+async function reopenPicker(mode, displayType) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) return;
+  const windowId = tab.windowId;
+
+  if (displayType === "popup") {
+    await openPopupWindow(mode, windowId);
+    return;
+  }
+
+  try {
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["picker.js", "overlay.js"] });
+    await chrome.tabs.sendMessage(tab.id, { type: "vimscope:toggle", mode, windowId });
+  } catch (err) {
+    // Can't inject an overlay here — skip reopening rather than falling back to a popup.
+  }
 }
 
 async function openPopupWindow(mode, windowId) {

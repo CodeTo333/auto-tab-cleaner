@@ -92,6 +92,17 @@
           opacity: 0.4;
           font-size: 12px;
         }
+        .rownum.relative {
+          color: #89b4fa;
+          opacity: 0.8;
+        }
+        .current-indicator {
+          flex: 0 0 auto;
+          width: 0.8em;
+          text-align: center;
+          font-size: 8px;
+          color: #a6e3a1;
+        }
         .favicon {
           width: 16px;
           height: 16px;
@@ -139,7 +150,8 @@
         container: card,
         mode,
         windowId,
-        onRequestClose: close
+        onRequestClose: close,
+        displayType: "overlay"
       });
       host.style.display = "block";
       card.focus();

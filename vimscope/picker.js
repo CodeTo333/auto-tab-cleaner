@@ -2,6 +2,8 @@ window.VimscopePicker = (function () {
   const CHORD_TIMEOUT_MS = 600;
   const FLASH_MS = 350;
   const KEEP_OPEN_KEY = "vimscopeKeepOpenAfterActivate";
+  const RELATIVE_NUMBERS_KEY = "vimscopeRelativeNumbers";
+  const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
 
   function escapeHtml(value) {
     const div = document.createElement("div");
@@ -9,23 +11,27 @@ window.VimscopePicker = (function () {
     return div.innerHTML.replace(/"/g, "&quot;");
   }
 
-  function createPicker({ container, mode, windowId, onRequestClose }) {
+  function createPicker({ container, mode, windowId, onRequestClose, displayType }) {
     let tabs = [];
     let cursor = 0;
     let pendingG = false;
-    let pendingGBuffer = "";
     let pendingGTimer = null;
     let pendingD = false;
     let pendingDTimer = null;
     let pendingCount = "";
-    let buffer = null; // { kind: "yank" | "cut", tabId?, url, title }
+    let buffer = null; // { kind: "yank" | "cut", tabId?, url, title, pasted? }
     let pendingCloseTabId = null;
     let flashingTabId = null;
     let keepOpenAfterActivate = false;
+    let relativeNumbersEnabled = false;
     let destroyed = false;
 
     chrome.storage.local.get(KEEP_OPEN_KEY).then((result) => {
       keepOpenAfterActivate = !!result[KEEP_OPEN_KEY];
+    });
+    chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
+      relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
+      renderList();
     });
 
     container.innerHTML = `
@@ -49,15 +55,28 @@ window.VimscopePicker = (function () {
             if (pendingCloseTabId === tab.id) classes.push("pending");
             if (buffer?.kind === "cut" && buffer.tabId === tab.id) classes.push("cut");
             if (flashingTabId === tab.id) classes.push("flash");
+            if (tab.active) classes.push("current-tab");
+
+            const rownumClasses = ["rownum"];
+            let rownumText;
+            if (relativeNumbersEnabled && index !== cursor) {
+              rownumText = Math.abs(index - cursor);
+              rownumClasses.push("relative");
+            } else {
+              rownumText = index + 1;
+            }
+
             const markers = [];
             if (pendingCloseTabId === tab.id) markers.push("pending close — pick a replacement, or p/P to move");
             if (buffer?.kind === "cut" && buffer.tabId === tab.id) markers.push("cut");
             const markerHtml = markers.length
               ? `<span class="marker">${escapeHtml(markers.join(" · "))}</span>`
               : "";
+
             return `
               <div class="${classes.join(" ")}" data-index="${index}">
-                <span class="rownum">${index + 1}</span>
+                <span class="${rownumClasses.join(" ")}">${rownumText}</span>
+                <span class="current-indicator">${tab.active ? "●" : ""}</span>
                 ${favicon}
                 <span class="title">${escapeHtml(tab.title || tab.url)}</span>
                 <span class="url">${escapeHtml(tab.url)}</span>
@@ -97,6 +116,13 @@ window.VimscopePicker = (function () {
       renderList();
     }
 
+    function jumpToActiveTab() {
+      const idx = tabs.findIndex((t) => t.active);
+      if (idx < 0) return;
+      cursor = idx;
+      renderList();
+    }
+
     function refresh(opts = {}) {
       const preferTabId = "preferTabId" in opts ? opts.preferTabId : tabs[cursor]?.id ?? null;
       chrome.runtime.sendMessage({ type: "vimscope:get_tabs", windowId }, (response) => {
@@ -124,13 +150,30 @@ window.VimscopePicker = (function () {
       }, FLASH_MS);
     }
 
+    // Closes an unpasted cut tab (a plain dd/x on a non-active row that was
+    // never resolved by p/P) before actually invoking onRequestClose. A cut
+    // that WAS pasted at least once (buffer.pasted) is left alone — it was
+    // successfully relocated, not abandoned. The active-tab-of-launch-window
+    // exception resolves its own buffer explicitly before ever reaching this
+    // (see activateCursor/closeOrClearState), so this never double-handles it.
+    function finalizeAndClose() {
+      if (buffer?.kind === "cut" && !buffer.pasted) {
+        const tabId = buffer.tabId;
+        buffer = null;
+        chrome.runtime.sendMessage({ type: "vimscope:close_tab", tabId }, () => onRequestClose());
+        return;
+      }
+      onRequestClose();
+    }
+
     function closeOrClearState() {
       if (pendingCloseTabId != null) {
+        if (buffer?.tabId === pendingCloseTabId) buffer = null;
         pendingCloseTabId = null;
         renderList();
         return;
       }
-      onRequestClose();
+      finalizeAndClose();
     }
 
     function activateCursor() {
@@ -149,12 +192,13 @@ window.VimscopePicker = (function () {
                 windowId,
                 replacementTabId: null,
                 reopen: keepOpenAfterActivate,
-                mode
+                mode,
+                displayType
               },
               () => {
                 pendingCloseTabId = null;
                 if (buffer?.tabId === closingId) buffer = null;
-                onRequestClose();
+                finalizeAndClose();
               }
             );
             return;
@@ -162,7 +206,7 @@ window.VimscopePicker = (function () {
           // Re-picked the tab that's already pending-close as its own "replacement" — cancel.
           pendingCloseTabId = null;
           if (buffer?.tabId === closingId) buffer = null;
-          onRequestClose();
+          finalizeAndClose();
           return;
         }
 
@@ -173,20 +217,32 @@ window.VimscopePicker = (function () {
             windowId,
             replacementTabId: target.id,
             reopen: keepOpenAfterActivate,
-            mode
+            mode,
+            displayType
           },
           () => {
             pendingCloseTabId = null;
             if (buffer?.tabId === closingId) buffer = null;
-            onRequestClose();
+            finalizeAndClose();
           }
         );
         return;
       }
 
       chrome.runtime.sendMessage(
-        { type: "vimscope:activate_tab", tabId: target.id, windowId: target.windowId, reopen: keepOpenAfterActivate, mode },
-        () => onRequestClose()
+        {
+          type: "vimscope:activate_tab",
+          tabId: target.id,
+          windowId: target.windowId,
+          reopen: keepOpenAfterActivate,
+          mode,
+          displayType
+        },
+        () => {
+          // Navigated TO a tab that was sitting in the cut buffer — keep it, don't delete it.
+          if (buffer?.kind === "cut" && buffer.tabId === target.id) buffer = null;
+          finalizeAndClose();
+        }
       );
     }
 
@@ -201,7 +257,7 @@ window.VimscopePicker = (function () {
     function handleDD() {
       const tab = tabs[cursor];
       if (!tab) return;
-      buffer = { kind: "cut", tabId: tab.id, url: tab.url, title: tab.title };
+      buffer = { kind: "cut", tabId: tab.id, url: tab.url, title: tab.title, pasted: false };
       if (tab.active) pendingCloseTabId = tab.id;
       renderList();
     }
@@ -210,7 +266,7 @@ window.VimscopePicker = (function () {
       const tab = tabs[cursor];
       if (!tab) return;
       if (tab.active) {
-        buffer = { kind: "cut", tabId: tab.id, url: tab.url, title: tab.title };
+        buffer = { kind: "cut", tabId: tab.id, url: tab.url, title: tab.title, pasted: false };
         pendingCloseTabId = tab.id;
         renderList();
         return;
@@ -241,6 +297,7 @@ window.VimscopePicker = (function () {
           { type: "vimscope:move_tab", tabId: cutTabId, targetTabId: target?.id ?? null, placement },
           () => {
             if (pendingCloseTabId === cutTabId) pendingCloseTabId = null; // resolved as "moved", not "closed"
+            if (buffer && buffer.tabId === cutTabId) buffer.pasted = true;
             refresh({ preferTabId: cutTabId });
           }
         );
@@ -272,37 +329,13 @@ window.VimscopePicker = (function () {
       event.stopPropagation();
 
       if (pendingG) {
-        if (event.key === "g" && pendingGBuffer === "") {
-          event.preventDefault();
-          pendingG = false;
-          clearTimeout(pendingGTimer);
-          jumpTop();
-          return;
-        }
-        if (/^[0-9]$/.test(event.key)) {
-          event.preventDefault();
-          pendingGBuffer += event.key;
-          clearTimeout(pendingGTimer);
-          pendingGTimer = setTimeout(() => {
-            pendingG = false;
-            if (pendingGBuffer !== "") {
-              const n = parseInt(pendingGBuffer, 10);
-              pendingGBuffer = "";
-              jumpToRowNumber(n);
-            }
-          }, CHORD_TIMEOUT_MS);
-          return;
-        }
         pendingG = false;
         clearTimeout(pendingGTimer);
-        if (pendingGBuffer !== "") {
+        if (event.key === "g") {
           event.preventDefault();
-          const n = parseInt(pendingGBuffer, 10);
-          pendingGBuffer = "";
-          jumpToRowNumber(n);
-          return;
+          jumpTop();
         }
-        // Plain 'g' cancelled by an unrelated key with no digits typed — let that key fall through.
+        return;
       }
 
       if (pendingD) {
@@ -320,7 +353,8 @@ window.VimscopePicker = (function () {
         pendingCount += event.key;
         return;
       }
-      const count = pendingCount === "" ? 1 : Math.max(1, parseInt(pendingCount, 10));
+      const hadExplicitCount = pendingCount !== "";
+      const count = hadExplicitCount ? Math.max(1, parseInt(pendingCount, 10)) : 1;
       pendingCount = "";
 
       if (event.ctrlKey && event.key === "d") {
@@ -350,16 +384,22 @@ window.VimscopePicker = (function () {
           break;
         case "g":
           event.preventDefault();
-          pendingG = true;
-          pendingGBuffer = "";
-          pendingGTimer = setTimeout(() => {
-            pendingG = false;
-            pendingGBuffer = "";
-          }, CHORD_TIMEOUT_MS);
+          if (hadExplicitCount) {
+            jumpToRowNumber(count);
+          } else {
+            pendingG = true;
+            pendingGTimer = setTimeout(() => {
+              pendingG = false;
+            }, CHORD_TIMEOUT_MS);
+          }
           break;
         case "G":
           event.preventDefault();
-          jumpBottom();
+          if (hadExplicitCount) {
+            jumpToRowNumber(count);
+          } else {
+            jumpBottom();
+          }
           break;
         case "d":
           event.preventDefault();
@@ -384,6 +424,10 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           handlePaste("before");
           break;
+        case "-":
+          event.preventDefault();
+          jumpToActiveTab();
+          break;
         case "u":
           event.preventDefault();
           undo();
@@ -404,13 +448,31 @@ window.VimscopePicker = (function () {
       }
     }
 
+    function initialLoad(startOnActive) {
+      chrome.runtime.sendMessage({ type: "vimscope:get_tabs", windowId }, (response) => {
+        if (destroyed) return;
+        tabs = response?.tabs || [];
+        if (startOnActive) {
+          const idx = tabs.findIndex((t) => t.active);
+          cursor = idx >= 0 ? idx : 0;
+        } else {
+          cursor = 0;
+        }
+        renderList();
+      });
+    }
+
     function load() {
       if (mode !== "tabs") {
         statusEl.textContent = `Vimscope — ${mode} — not implemented yet`;
         listEl.innerHTML = `<div class="empty">Bookmarks mode is coming in a later build step.</div>`;
         return;
       }
-      refresh({ preferTabId: null });
+      chrome.storage.local.get(CURSOR_START_KEY).then((result) => {
+        if (destroyed) return;
+        const startOnActive = CURSOR_START_KEY in result ? !!result[CURSOR_START_KEY] : true;
+        initialLoad(startOnActive);
+      });
     }
 
     container.addEventListener("keydown", handleKey);

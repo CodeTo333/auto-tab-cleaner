@@ -17,10 +17,23 @@
       gap: 8px;
       margin: 12px 0;
     }
+    label.row {
+      align-items: center;
+    }
+    input[type="number"] {
+      width: 6em;
+      font-family: inherit;
+      font-size: inherit;
+    }
     .hint {
       opacity: 0.6;
       font-size: 12px;
       margin: 4px 0 0 24px;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #ccc;
+      margin: 20px 0;
     }
   </style>
 </head>
@@ -34,8 +47,47 @@
   <p class="hint">
     Off by default: Enter/l takes you to the tab and closes the picker so you can start
     interacting with the page right away. Turn this on to instead re-open the picker on
-    whatever tab you just switched to, so you can keep navigating with vim motions.
+    whatever tab you just switched to, so you can keep navigating with vim motions. Only
+    re-opens using the same display style (floating overlay vs. popup window) the picker
+    was already using — if the new tab can't support that style, it just won't re-open
+    rather than jarringly switching styles; hit the hotkey again on that tab if you still
+    want it there.
   </p>
+
+  <hr />
+
+  <label>
+    <input type="checkbox" id="relative-numbers" />
+    <span>Relative row numbers</span>
+  </label>
+  <p class="hint">
+    Off by default. When on, every row except the one under the cursor shows its distance
+    from the cursor instead of its absolute position (in a different color) — handy for
+    typing counts like <code>5j</code>. The cursor's own row always shows its absolute number.
+  </p>
+
+  <hr />
+
+  <label>
+    <input type="checkbox" id="cursor-start-active" />
+    <span>Start the cursor on the currently-focused tab when opening Vimscope</span>
+  </label>
+  <p class="hint">
+    On by default. Turn this off to always start the cursor on the first row of the list instead.
+  </p>
+
+  <hr />
+
+  <label class="row">
+    <span>Undo/redo history limit:</span>
+    <input type="number" id="undo-cap" min="1" step="1" />
+  </label>
+  <p class="hint">
+    Default 1000. Oldest entries are dropped once the limit is reached. Raise or lower this
+    to whatever you'd actually want to undo/redo back through.
+  </p>
+
+  <hr />
 
   <p>More settings (bookmark start folder, bulk-open strategy, recently-deleted bookmarks) land in a later build step.</p>
 

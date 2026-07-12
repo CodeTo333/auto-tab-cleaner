@@ -9,7 +9,8 @@ const picker = window.VimscopePicker.createPicker({
   container,
   mode,
   windowId,
-  onRequestClose: () => window.close()
+  onRequestClose: () => window.close(),
+  displayType: "popup"
 });
 
 picker.focus();
