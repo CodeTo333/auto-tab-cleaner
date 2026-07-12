@@ -15,7 +15,7 @@
       "description": "Open bookmark picker"
     },
     "open-tab-scope-search": {
-      "suggested_key": { "default": "Ctrl+/" },
+      "suggested_key": { "default": "Ctrl+Shift+F" },
       "description": "Open tab picker straight into fuzzy search"
     }
   },
