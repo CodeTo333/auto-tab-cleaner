@@ -65,12 +65,44 @@ window.VimscopePicker = (function () {
     return score - firstMatch * 0.1;
   }
 
-  function compileRegex(pattern) {
+  function compileRegex(pattern, flags) {
     try {
-      return new RegExp(pattern, "i");
+      return new RegExp(pattern, flags);
     } catch (err) {
       return null;
     }
+  }
+
+  // Finds every non-overlapping match of a global regex within text,
+  // returning [start, end) character ranges — used to highlight just the
+  // matched substrings rather than the whole field.
+  function findMatchRanges(re, text) {
+    const ranges = [];
+    re.lastIndex = 0;
+    let match;
+    while ((match = re.exec(text)) !== null) {
+      if (match[0].length === 0) {
+        re.lastIndex += 1;
+        continue;
+      }
+      ranges.push([match.index, match.index + match[0].length]);
+    }
+    return ranges;
+  }
+
+  // Renders text with each matched range wrapped in a highlight span,
+  // properly HTML-escaped throughout (including the untouched portions).
+  function highlightRanges(text, ranges) {
+    if (!ranges || !ranges.length) return escapeHtml(text);
+    let html = "";
+    let last = 0;
+    for (const [start, end] of ranges) {
+      html += escapeHtml(text.slice(last, start));
+      html += `<span class="match-chars">${escapeHtml(text.slice(start, end))}</span>`;
+      last = end;
+    }
+    html += escapeHtml(text.slice(last));
+    return html;
   }
 
   function createPicker({ container, mode, windowId, onRequestClose, displayType, startInSearch }) {
@@ -93,6 +125,7 @@ window.VimscopePicker = (function () {
     let committedQuery = "";
     let committedKind = "fuzzy"; // kind of the currently-active committed filter
     let matchIds = null; // Set<tabId> of current matches, or null when no filter is active
+    let matchRanges = null; // Map<tabId, {title: [[s,e],...], url: [[s,e],...]}> — regex mode only
     let regexError = false;
     let selectedIds = new Set();
 
@@ -133,6 +166,7 @@ window.VimscopePicker = (function () {
     // of a fuzzy-finder filter.
     function applySearch(query, kind) {
       regexError = false;
+      matchRanges = null;
       if (!query) {
         visibleTabs = allTabs;
         matchIds = null;
@@ -141,13 +175,24 @@ window.VimscopePicker = (function () {
 
       if (kind === "regex") {
         visibleTabs = allTabs;
-        const re = compileRegex(query);
-        if (!re) {
+        const testRe = compileRegex(query, "i");
+        if (!testRe) {
           regexError = true;
           matchIds = new Set();
           return;
         }
-        matchIds = new Set(allTabs.filter((t) => re.test(`${t.title || ""} ${t.url || ""}`)).map((t) => t.id));
+        matchIds = new Set();
+        matchRanges = new Map();
+        for (const t of allTabs) {
+          const title = t.title || "";
+          const url = t.url || "";
+          if (!testRe.test(`${title} ${url}`)) continue;
+          matchIds.add(t.id);
+          matchRanges.set(t.id, {
+            title: findMatchRanges(compileRegex(query, "gi"), title),
+            url: findMatchRanges(compileRegex(query, "gi"), url)
+          });
+        }
         return;
       }
 
@@ -172,6 +217,15 @@ window.VimscopePicker = (function () {
               const favicon = tab.favIconUrl
                 ? `<img class="favicon" src="${escapeHtml(tab.favIconUrl)}" />`
                 : `<span class="favicon favicon-placeholder"></span>`;
+              // Reflects whichever kind is CURRENTLY active — the kind being typed
+              // (searchMode) if a search bar is open, otherwise the committed one.
+              // Using committedKind alone here was the bug: it doesn't update until
+              // Enter is pressed, so live typing never got highlighted the first time
+              // you searched (only once a regex search had already been committed
+              // before, from an earlier session in the picker).
+              const regexActive = (searchMode ? searchKind : committedKind) === "regex";
+              const isMatch = regexActive && matchIds && matchIds.has(tab.id);
+
               const classes = ["row"];
               if (index === cursor) classes.push("active");
               if (pendingCloseTabId === tab.id) classes.push("pending");
@@ -179,7 +233,7 @@ window.VimscopePicker = (function () {
               if (flashingTabId === tab.id) classes.push("flash");
               if (tab.active) classes.push("current-tab");
               if (selectedIds.has(tab.id)) classes.push("selected");
-              if (committedKind === "regex" && matchIds && matchIds.has(tab.id)) classes.push("match");
+              if (isMatch) classes.push("match");
 
               const relativeHtml = relativeNumbersEnabled
                 ? `<span class="rownum relative">${Math.abs(index - cursor)}</span>`
@@ -192,14 +246,21 @@ window.VimscopePicker = (function () {
                 ? `<span class="marker">${escapeHtml(markers.join(" · "))}</span>`
                 : "";
 
+              const ranges = isMatch && matchRanges ? matchRanges.get(tab.id) : null;
+              const titleText = tab.title || tab.url;
+              const titleHtml = ranges
+                ? highlightRanges(titleText, tab.title ? ranges.title : ranges.url)
+                : escapeHtml(titleText);
+              const urlHtml = ranges ? highlightRanges(tab.url, ranges.url) : escapeHtml(tab.url);
+
               return `
               <div class="${classes.join(" ")}" data-index="${index}">
                 ${relativeHtml}
                 <span class="rownum">${index + 1}</span>
                 <span class="current-indicator">${tab.active ? "●" : ""}</span>
                 ${favicon}
-                <span class="title">${escapeHtml(tab.title || tab.url)}</span>
-                <span class="url">${escapeHtml(tab.url)}</span>
+                <span class="title">${titleHtml}</span>
+                <span class="url">${urlHtml}</span>
                 ${markerHtml}
               </div>
             `;
