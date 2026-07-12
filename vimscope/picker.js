@@ -3,6 +3,8 @@ window.VimscopePicker = (function () {
   const FLASH_MS = 350;
   const KEEP_OPEN_KEY = "vimscopeKeepOpenAfterActivate";
   const RELATIVE_NUMBERS_KEY = "vimscopeRelativeNumbers";
+  const RELATIVE_NUMBER_COLOR_KEY = "vimscopeRelativeNumberColor";
+  const DEFAULT_RELATIVE_NUMBER_COLOR = "#f38ba8";
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
 
   // Some sites (LeetCode, ChatGPT, etc.) enforce a Trusted Types CSP
@@ -59,6 +61,10 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
       relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
       renderList();
+    });
+    chrome.storage.local.get(RELATIVE_NUMBER_COLOR_KEY).then((result) => {
+      const color = result[RELATIVE_NUMBER_COLOR_KEY] || DEFAULT_RELATIVE_NUMBER_COLOR;
+      container.style.setProperty("--vimscope-relative-number-color", color);
     });
 
     setHTML(
