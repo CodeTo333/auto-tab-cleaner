@@ -73,7 +73,7 @@ window.VimscopePicker = (function () {
     }
   }
 
-  function createPicker({ container, mode, windowId, onRequestClose, displayType }) {
+  function createPicker({ container, mode, windowId, onRequestClose, displayType, startInSearch }) {
     let allTabs = [];
     let visibleTabs = [];
     let cursor = 0;
@@ -744,6 +744,7 @@ window.VimscopePicker = (function () {
           cursor = 0;
         }
         renderList();
+        if (startInSearch) enterSearch("fuzzy");
       });
     }
 

@@ -2,6 +2,7 @@ const params = new URLSearchParams(location.search);
 const mode = params.get("mode") || "tabs";
 const windowIdParam = params.get("windowId");
 const windowId = windowIdParam ? Number(windowIdParam) : undefined;
+const startInSearch = params.get("startInSearch") === "1";
 
 const container = document.getElementById("root");
 
@@ -10,7 +11,8 @@ const picker = window.VimscopePicker.createPicker({
   mode,
   windowId,
   onRequestClose: () => window.close(),
-  displayType: "popup"
+  displayType: "popup",
+  startInSearch
 });
 
 picker.focus();

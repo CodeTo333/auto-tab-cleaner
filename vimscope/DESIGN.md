@@ -45,6 +45,10 @@ The primary UI is a Shadow DOM `<div>` injected directly into the current page �
     "open-bookmark-scope": {
       "suggested_key": { "default": "Ctrl+Shift+B" },
       "description": "Open bookmark picker"
+    },
+    "open-tab-scope-search": {
+      "suggested_key": { "default": "Ctrl+/" },
+      "description": "Open tab picker straight into fuzzy search"
     }
   },
   "options_page": "options.html",
@@ -59,7 +63,8 @@ Notes:
 - `"sessions"` is optional but useful — `chrome.sessions.getRecentlyClosed()` can back up your own undo log for tab closes (belt-and-suspenders; don't rely on it as your only undo mechanism, build your own log — see §7).
 - `"clipboardWrite"` *(resolved 2026-07-12)* — `yy` on a tab also mirrors the URL to the real OS clipboard (`navigator.clipboard.writeText`), not just the internal yank buffer. See §5.
 - `"scripting"` + `"activeTab"` *(resolved 2026-07-12)* — back the overlay-first UI: `chrome.scripting.executeScript` injects `overlay.js` into the active tab under the temporary `activeTab` grant a keyboard command qualifies for. No `<all_urls>` host permission needed. See §1.
-- Only 2 commands need defaults (well under Brave/Chrome's 4-suggested-shortcut cap), user can rebind either at `brave://extensions/shortcuts`.
+- **`open-tab-scope-search` / `Ctrl+/`** *(added 2026-07-12)*: opens the tab picker already in `/` fuzzy-search mode (typing immediately filters, no need to press `/` first once the picker's open). Considered and rejected: a bare, unmodified `/` working globally on every page — `chrome.commands` requires a modifier key for any global shortcut, and even if it didn't, a persistent always-on content script listening for bare `/` across every site would collide constantly with sites that already use `/` as their own native search-focus shortcut (GitHub, Slack, Gmail, YouTube, etc.), and would need a much broader `<all_urls>` permission grant up front instead of today's on-demand `activeTab` injection. A modifier-based `chrome.commands` entry sidesteps both problems entirely, at the cost of not being literally "just `/`." Revisit the all-pages-content-script approach later as a deliberate, separate branch if a bare `/` is ever truly wanted — noted as a possible future direction, not committed to.
+- 3 commands now have defaults (still under Brave/Chrome's 4-suggested-shortcut cap), user can rebind any of them at `brave://extensions/shortcuts`.
 
 ## 3. Core Interaction Engine — Modal State Machine
 

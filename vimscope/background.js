@@ -11,6 +11,8 @@ chrome.commands.onCommand.addListener((command) => {
     openPicker("tabs");
   } else if (command === "open-bookmark-scope") {
     openPicker("bookmarks");
+  } else if (command === "open-tab-scope-search") {
+    openPicker("tabs", { startInSearch: true });
   }
 });
 
@@ -246,23 +248,24 @@ function delay(ms) {
 // also routes its own innerHTML writes through a Trusted Types policy,
 // which should prevent the underlying throw in the first place — this
 // retry is a cheap backstop regardless.)
-async function toggleOverlay(tabId, mode, windowId) {
+async function toggleOverlay(tabId, mode, windowId, startInSearch) {
   await chrome.scripting.executeScript({ target: { tabId }, files: ["picker.js", "overlay.js"] });
+  const message = { type: "vimscope:toggle", mode, windowId, startInSearch };
   try {
-    await chrome.tabs.sendMessage(tabId, { type: "vimscope:toggle", mode, windowId });
+    await chrome.tabs.sendMessage(tabId, message);
   } catch (err) {
     await delay(150);
-    await chrome.tabs.sendMessage(tabId, { type: "vimscope:toggle", mode, windowId });
+    await chrome.tabs.sendMessage(tabId, message);
   }
 }
 
-async function openPicker(mode) {
+async function openPicker(mode, opts = {}) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const windowId = tab?.windowId;
 
   if (tab?.id) {
     try {
-      await toggleOverlay(tab.id, mode, windowId);
+      await toggleOverlay(tab.id, mode, windowId, opts.startInSearch);
       return;
     } catch (err) {
       // Restricted page (chrome://, Web Store, other extension pages, PDF viewer, etc.)
@@ -270,7 +273,7 @@ async function openPicker(mode) {
     }
   }
 
-  await openPopupWindow(mode, windowId);
+  await openPopupWindow(mode, windowId, opts.startInSearch);
 }
 
 // Used only for the "keep picker open after activating a tab" setting.
@@ -297,9 +300,10 @@ async function reopenPicker(mode, displayType) {
   }
 }
 
-async function openPopupWindow(mode, windowId) {
+async function openPopupWindow(mode, windowId, startInSearch) {
+  const search = startInSearch ? "&startInSearch=1" : "";
   await chrome.windows.create({
-    url: chrome.runtime.getURL(`popup.html?mode=${mode}&windowId=${windowId ?? ""}`),
+    url: chrome.runtime.getURL(`popup.html?mode=${mode}&windowId=${windowId ?? ""}${search}`),
     type: "popup",
     width: PICKER_WIDTH,
     height: PICKER_HEIGHT

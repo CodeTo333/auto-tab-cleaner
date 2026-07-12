@@ -13,6 +13,10 @@
     "open-bookmark-scope": {
       "suggested_key": { "default": "Ctrl+Shift+B" },
       "description": "Open bookmark picker"
+    },
+    "open-tab-scope-search": {
+      "suggested_key": { "default": "Ctrl+/" },
+      "description": "Open tab picker straight into fuzzy search"
     }
   },
   "options_page": "options.html",
