@@ -5,6 +5,33 @@ window.VimscopePicker = (function () {
   const RELATIVE_NUMBERS_KEY = "vimscopeRelativeNumbers";
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
 
+  // Some sites (LeetCode, ChatGPT, etc.) enforce a Trusted Types CSP
+  // (`require-trusted-types-for 'script'`), which blocks *any* script's
+  // `.innerHTML =` assignment on that page's DOM — including a content
+  // script's, even when writing into its own Shadow DOM, since the shadow
+  // root is still structurally part of that document. Without this, the
+  // overlay's build() throws partway through on such pages, before it ever
+  // reaches chrome.runtime.onMessage.addListener — leaving no listener for
+  // the follow-up toggle message to reach, which is what silently forced
+  // the popup-window fallback there. Registering our own named policy (an
+  // extension is free to create one under the default Trusted Types CSP)
+  // and always writing HTML through it fixes this on any Trusted-Types
+  // page, and is a harmless no-op everywhere else.
+  let trustedTypesPolicy = null;
+  try {
+    if (window.trustedTypes && window.trustedTypes.createPolicy) {
+      trustedTypesPolicy = window.trustedTypes.createPolicy("vimscope-picker", {
+        createHTML: (s) => s
+      });
+    }
+  } catch (err) {
+    trustedTypesPolicy = null;
+  }
+
+  function setHTML(el, html) {
+    el.innerHTML = trustedTypesPolicy ? trustedTypesPolicy.createHTML(html) : html;
+  }
+
   function escapeHtml(value) {
     const div = document.createElement("div");
     div.textContent = value == null ? "" : String(value);
@@ -34,48 +61,49 @@ window.VimscopePicker = (function () {
       renderList();
     });
 
-    container.innerHTML = `
+    setHTML(
+      container,
+      `
       <div class="status">Vimscope — ${escapeHtml(mode)} — loading…</div>
       <div class="list"></div>
-    `;
+    `
+    );
     const statusEl = container.querySelector(".status");
     const listEl = container.querySelector(".list");
 
     function renderList() {
       if (!tabs.length) {
-        listEl.innerHTML = `<div class="empty">No tabs</div>`;
+        setHTML(listEl, `<div class="empty">No tabs</div>`);
       } else {
-        listEl.innerHTML = tabs
-          .map((tab, index) => {
-            const favicon = tab.favIconUrl
-              ? `<img class="favicon" src="${escapeHtml(tab.favIconUrl)}" />`
-              : `<span class="favicon favicon-placeholder"></span>`;
-            const classes = ["row"];
-            if (index === cursor) classes.push("active");
-            if (pendingCloseTabId === tab.id) classes.push("pending");
-            if (buffer?.kind === "cut" && buffer.tabId === tab.id) classes.push("cut");
-            if (flashingTabId === tab.id) classes.push("flash");
-            if (tab.active) classes.push("current-tab");
+        setHTML(
+          listEl,
+          tabs
+            .map((tab, index) => {
+              const favicon = tab.favIconUrl
+                ? `<img class="favicon" src="${escapeHtml(tab.favIconUrl)}" />`
+                : `<span class="favicon favicon-placeholder"></span>`;
+              const classes = ["row"];
+              if (index === cursor) classes.push("active");
+              if (pendingCloseTabId === tab.id) classes.push("pending");
+              if (buffer?.kind === "cut" && buffer.tabId === tab.id) classes.push("cut");
+              if (flashingTabId === tab.id) classes.push("flash");
+              if (tab.active) classes.push("current-tab");
 
-            const rownumClasses = ["rownum"];
-            let rownumText;
-            if (relativeNumbersEnabled && index !== cursor) {
-              rownumText = Math.abs(index - cursor);
-              rownumClasses.push("relative");
-            } else {
-              rownumText = index + 1;
-            }
+              const relativeHtml = relativeNumbersEnabled
+                ? `<span class="rownum relative">${Math.abs(index - cursor)}</span>`
+                : "";
 
-            const markers = [];
-            if (pendingCloseTabId === tab.id) markers.push("pending close — pick a replacement, or p/P to move");
-            if (buffer?.kind === "cut" && buffer.tabId === tab.id) markers.push("cut");
-            const markerHtml = markers.length
-              ? `<span class="marker">${escapeHtml(markers.join(" · "))}</span>`
-              : "";
+              const markers = [];
+              if (pendingCloseTabId === tab.id) markers.push("pending close — pick a replacement, or p/P to move");
+              if (buffer?.kind === "cut" && buffer.tabId === tab.id) markers.push("cut");
+              const markerHtml = markers.length
+                ? `<span class="marker">${escapeHtml(markers.join(" · "))}</span>`
+                : "";
 
-            return `
+              return `
               <div class="${classes.join(" ")}" data-index="${index}">
-                <span class="${rownumClasses.join(" ")}">${rownumText}</span>
+                <span class="rownum">${index + 1}</span>
+                ${relativeHtml}
                 <span class="current-indicator">${tab.active ? "●" : ""}</span>
                 ${favicon}
                 <span class="title">${escapeHtml(tab.title || tab.url)}</span>
@@ -83,8 +111,9 @@ window.VimscopePicker = (function () {
                 ${markerHtml}
               </div>
             `;
-          })
-          .join("");
+            })
+            .join("")
+        );
       }
       const bufferLabel = buffer ? ` — buffer: ${buffer.kind}` : "";
       const pendingLabel = pendingCloseTabId != null ? " — pending close (pick a replacement, or p/P to move)" : "";
@@ -465,7 +494,7 @@ window.VimscopePicker = (function () {
     function load() {
       if (mode !== "tabs") {
         statusEl.textContent = `Vimscope — ${mode} — not implemented yet`;
-        listEl.innerHTML = `<div class="empty">Bookmarks mode is coming in a later build step.</div>`;
+        setHTML(listEl, `<div class="empty">Bookmarks mode is coming in a later build step.</div>`);
         return;
       }
       chrome.storage.local.get(CURSOR_START_KEY).then((result) => {
@@ -491,5 +520,5 @@ window.VimscopePicker = (function () {
     };
   }
 
-  return { createPicker };
+  return { createPicker, setHTML };
 })();

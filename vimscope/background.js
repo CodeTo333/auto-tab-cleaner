@@ -230,14 +230,39 @@ async function performRedo() {
   return true;
 }
 
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Injects (idempotently) and toggles the overlay. On some heavy client-
+// rendered sites (observed on LeetCode problem pages and ChatGPT chats),
+// the injected script can throw partway through its own setup — most
+// likely a page-level Trusted Types CSP blocking an innerHTML write inside
+// the content script — before it ever reaches its onMessage listener
+// registration. That leaves this sendMessage with nothing to talk to on
+// the first attempt, even though executeScript itself succeeded. A single
+// short retry covers that without resorting to a popup fallback for what
+// isn't actually a "can't inject here at all" situation. (picker.js now
+// also routes its own innerHTML writes through a Trusted Types policy,
+// which should prevent the underlying throw in the first place — this
+// retry is a cheap backstop regardless.)
+async function toggleOverlay(tabId, mode, windowId) {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["picker.js", "overlay.js"] });
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: "vimscope:toggle", mode, windowId });
+  } catch (err) {
+    await delay(150);
+    await chrome.tabs.sendMessage(tabId, { type: "vimscope:toggle", mode, windowId });
+  }
+}
+
 async function openPicker(mode) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const windowId = tab?.windowId;
 
   if (tab?.id) {
     try {
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["picker.js", "overlay.js"] });
-      await chrome.tabs.sendMessage(tab.id, { type: "vimscope:toggle", mode, windowId });
+      await toggleOverlay(tab.id, mode, windowId);
       return;
     } catch (err) {
       // Restricted page (chrome://, Web Store, other extension pages, PDF viewer, etc.)
@@ -266,8 +291,7 @@ async function reopenPicker(mode, displayType) {
   }
 
   try {
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["picker.js", "overlay.js"] });
-    await chrome.tabs.sendMessage(tab.id, { type: "vimscope:toggle", mode, windowId });
+    await toggleOverlay(tab.id, mode, windowId);
   } catch (err) {
     // Can't inject an overlay here — skip reopening rather than falling back to a popup.
   }

@@ -13,7 +13,9 @@
     host.style.display = "none";
 
     const shadow = host.attachShadow({ mode: "open" });
-    shadow.innerHTML = `
+    window.VimscopePicker.setHTML(
+      shadow,
+      `
       <style>
         :host { all: initial; }
         .backdrop {
@@ -129,7 +131,8 @@
       <div class="backdrop">
         <div class="card" tabindex="-1"></div>
       </div>
-    `;
+    `
+    );
 
     document.documentElement.appendChild(host);
 
