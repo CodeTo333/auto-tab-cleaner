@@ -19,6 +19,7 @@
   // routing without a real page load in between).
   if (window.__vimscopeGlobalHotkeysInstalled) return;
   window.__vimscopeGlobalHotkeysInstalled = true;
+  console.log("[Vimscope] global-hotkeys.js installed on", location.href);
 
   function isEditable(el) {
     if (!el) return false;
@@ -29,7 +30,13 @@
   }
 
   function openVimscope(mode, startInSearch) {
-    chrome.runtime.sendMessage({ type: "vimscope:global_open", mode, startInSearch });
+    chrome.runtime.sendMessage({ type: "vimscope:global_open", mode, startInSearch }, () => {
+      if (chrome.runtime.lastError) {
+        console.log("[Vimscope] global_open message failed:", chrome.runtime.lastError.message);
+      } else {
+        console.log("[Vimscope] global_open message acknowledged");
+      }
+    });
   }
 
   // Capture phase, deliberately: many sites (YouTube, LeetCode, ChatGPT,
@@ -61,10 +68,12 @@
       if (window.__vimscopeOverlay && window.__vimscopeOverlay.isOpen && window.__vimscopeOverlay.isOpen()) return;
 
       if (event.key === "/") {
+        console.log("[Vimscope] intercepted /");
         event.preventDefault();
         event.stopPropagation();
         openVimscope("tabs", true);
       } else if (event.key === "o") {
+        console.log("[Vimscope] intercepted o");
         event.preventDefault();
         event.stopPropagation();
         openVimscope("tabs", false);

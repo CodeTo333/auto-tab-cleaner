@@ -33,12 +33,12 @@ async function handleMessage(message, sender) {
     // use; picker.js/overlay.js are already loaded via content_scripts on
     // this branch, so executeScript here is a harmless idempotent no-op.
     case "vimscope:global_open": {
+      console.log("[Vimscope] background received global_open", message, "from tab", sender.tab?.id);
       if (!sender.tab) return { ok: false };
       try {
         await toggleOverlay(sender.tab.id, message.mode, sender.tab.windowId, message.startInSearch);
       } catch (err) {
-        // Shouldn't happen — we're already running as a content script on this
-        // tab — but stay defensive in case of some edge-case injection failure.
+        console.log("[Vimscope] toggleOverlay threw:", err);
       }
       return { ok: true };
     }
