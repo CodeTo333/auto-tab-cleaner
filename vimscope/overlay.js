@@ -49,6 +49,26 @@
           opacity: 0.7;
           font-size: 12px;
         }
+        .search-bar {
+          flex: 0 0 auto;
+          align-items: center;
+          gap: 6px;
+          padding: 4px 6px;
+          border-radius: 4px;
+          background: #313244;
+        }
+        .search-prefix {
+          opacity: 0.6;
+          flex: 0 0 auto;
+        }
+        .search-input {
+          flex: 1 1 auto;
+          background: transparent;
+          border: none;
+          outline: none;
+          color: inherit;
+          font: inherit;
+        }
         .list {
           flex: 1 1 auto;
           overflow-y: auto;
@@ -68,6 +88,9 @@
         }
         .row.active {
           background: #313244;
+        }
+        .row.selected {
+          box-shadow: inset 3px 0 0 0 #cba6f7;
         }
         .row.pending {
           outline: 1px solid #f38ba8;

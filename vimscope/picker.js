@@ -40,8 +40,34 @@ window.VimscopePicker = (function () {
     return div.innerHTML.replace(/"/g, "&quot;");
   }
 
+  // Lightweight fzf-style fuzzy subsequence scorer: query chars must appear
+  // in order in the haystack (case-insensitive), contiguous runs score
+  // increasingly higher, a gap resets the run. Returns null (no match) if
+  // the query isn't a subsequence of the haystack at all.
+  function fuzzyScore(query, haystack) {
+    const q = query.toLowerCase();
+    const h = haystack.toLowerCase();
+    let qi = 0;
+    let run = 0;
+    let score = 0;
+    let firstMatch = -1;
+    for (let hi = 0; hi < h.length && qi < q.length; hi++) {
+      if (h[hi] === q[qi]) {
+        if (firstMatch === -1) firstMatch = hi;
+        run += 1;
+        score += 1 + run;
+        qi += 1;
+      } else {
+        run = 0;
+      }
+    }
+    if (qi < q.length) return null;
+    return score - firstMatch * 0.1;
+  }
+
   function createPicker({ container, mode, windowId, onRequestClose, displayType }) {
-    let tabs = [];
+    let allTabs = [];
+    let visibleTabs = [];
     let cursor = 0;
     let pendingG = false;
     let pendingGTimer = null;
@@ -54,6 +80,9 @@ window.VimscopePicker = (function () {
     let keepOpenAfterActivate = false;
     let relativeNumbersEnabled = false;
     let destroyed = false;
+    let searchMode = false;
+    let committedQuery = "";
+    let selectedIds = new Set();
 
     chrome.storage.local.get(KEEP_OPEN_KEY).then((result) => {
       keepOpenAfterActivate = !!result[KEEP_OPEN_KEY];
@@ -71,19 +100,39 @@ window.VimscopePicker = (function () {
       container,
       `
       <div class="status">Vimscope — ${escapeHtml(mode)} — loading…</div>
+      <div class="search-bar" style="display:none">
+        <span class="search-prefix">/</span>
+        <input class="search-input" type="text" autocomplete="off" spellcheck="false" />
+      </div>
       <div class="list"></div>
     `
     );
     const statusEl = container.querySelector(".status");
+    const searchBarEl = container.querySelector(".search-bar");
+    const searchInputEl = container.querySelector(".search-input");
     const listEl = container.querySelector(".list");
 
+    function computeVisibleTabs(query) {
+      if (!query) {
+        visibleTabs = allTabs;
+        return;
+      }
+      const scored = [];
+      for (const tab of allTabs) {
+        const score = fuzzyScore(query, `${tab.title || ""} ${tab.url || ""}`);
+        if (score !== null) scored.push({ tab, score });
+      }
+      scored.sort((a, b) => b.score - a.score);
+      visibleTabs = scored.map((s) => s.tab);
+    }
+
     function renderList() {
-      if (!tabs.length) {
+      if (!visibleTabs.length) {
         setHTML(listEl, `<div class="empty">No tabs</div>`);
       } else {
         setHTML(
           listEl,
-          tabs
+          visibleTabs
             .map((tab, index) => {
               const favicon = tab.favIconUrl
                 ? `<img class="favicon" src="${escapeHtml(tab.favIconUrl)}" />`
@@ -94,6 +143,7 @@ window.VimscopePicker = (function () {
               if (buffer?.kind === "cut" && buffer.tabId === tab.id) classes.push("cut");
               if (flashingTabId === tab.id) classes.push("flash");
               if (tab.active) classes.push("current-tab");
+              if (selectedIds.has(tab.id)) classes.push("selected");
 
               const relativeHtml = relativeNumbersEnabled
                 ? `<span class="rownum relative">${Math.abs(index - cursor)}</span>`
@@ -121,53 +171,74 @@ window.VimscopePicker = (function () {
             .join("")
         );
       }
+
+      let filterLabel = "";
+      if (searchMode) {
+        filterLabel = ` — ${visibleTabs.length} match${visibleTabs.length === 1 ? "" : "es"}`;
+      } else if (committedQuery) {
+        filterLabel = ` — filter "${committedQuery}" (${visibleTabs.length} match${visibleTabs.length === 1 ? "" : "es"})`;
+      }
+      const selectionLabel = selectedIds.size > 0 ? ` — ${selectedIds.size} selected` : "";
       const bufferLabel = buffer ? ` — buffer: ${buffer.kind}` : "";
       const pendingLabel = pendingCloseTabId != null ? " — pending close (pick a replacement, or p/P to move)" : "";
-      statusEl.textContent = `Vimscope — ${mode} — ${tabs.length} tab${tabs.length === 1 ? "" : "s"}${bufferLabel}${pendingLabel}`;
+      statusEl.textContent = `Vimscope — ${mode} — ${allTabs.length} tab${
+        allTabs.length === 1 ? "" : "s"
+      }${filterLabel}${selectionLabel}${bufferLabel}${pendingLabel}`;
       listEl.querySelector('[data-index="' + cursor + '"]')?.scrollIntoView({ block: "nearest" });
     }
 
     function moveCursor(delta) {
-      if (!tabs.length) return;
-      cursor = Math.max(0, Math.min(tabs.length - 1, cursor + delta));
+      if (!visibleTabs.length) return;
+      cursor = Math.max(0, Math.min(visibleTabs.length - 1, cursor + delta));
       renderList();
     }
 
     function jumpTop() {
-      if (!tabs.length) return;
+      if (!visibleTabs.length) return;
       cursor = 0;
       renderList();
     }
 
     function jumpBottom() {
-      if (!tabs.length) return;
-      cursor = tabs.length - 1;
+      if (!visibleTabs.length) return;
+      cursor = visibleTabs.length - 1;
       renderList();
     }
 
     function jumpToRowNumber(n) {
-      if (!tabs.length) return;
-      cursor = Math.max(0, Math.min(tabs.length - 1, n - 1));
+      if (!visibleTabs.length) return;
+      cursor = Math.max(0, Math.min(visibleTabs.length - 1, n - 1));
       renderList();
     }
 
     function jumpToActiveTab() {
-      const idx = tabs.findIndex((t) => t.active);
+      const idx = visibleTabs.findIndex((t) => t.active);
       if (idx < 0) return;
       cursor = idx;
       renderList();
     }
 
+    function cycleMatch(direction) {
+      if (!visibleTabs.length) return;
+      cursor = (cursor + direction + visibleTabs.length) % visibleTabs.length;
+      renderList();
+    }
+
     function refresh(opts = {}) {
-      const preferTabId = "preferTabId" in opts ? opts.preferTabId : tabs[cursor]?.id ?? null;
+      const preferTabId = "preferTabId" in opts ? opts.preferTabId : visibleTabs[cursor]?.id ?? null;
       chrome.runtime.sendMessage({ type: "vimscope:get_tabs", windowId }, (response) => {
         if (destroyed) return;
-        tabs = response?.tabs || [];
+        allTabs = response?.tabs || [];
+        const liveIds = new Set(allTabs.map((t) => t.id));
+        for (const id of selectedIds) {
+          if (!liveIds.has(id)) selectedIds.delete(id);
+        }
+        computeVisibleTabs(committedQuery);
         if (preferTabId != null) {
-          const idx = tabs.findIndex((t) => t.id === preferTabId);
-          cursor = idx >= 0 ? idx : Math.min(cursor, Math.max(0, tabs.length - 1));
+          const idx = visibleTabs.findIndex((t) => t.id === preferTabId);
+          cursor = idx >= 0 ? idx : Math.min(cursor, Math.max(0, visibleTabs.length - 1));
         } else {
-          cursor = Math.min(cursor, Math.max(0, tabs.length - 1));
+          cursor = Math.min(cursor, Math.max(0, visibleTabs.length - 1));
         }
         renderList();
       });
@@ -201,6 +272,15 @@ window.VimscopePicker = (function () {
       onRequestClose();
     }
 
+    function clearCommittedFilter() {
+      const preferTabId = visibleTabs[cursor]?.id ?? null;
+      committedQuery = "";
+      computeVisibleTabs("");
+      const idx = preferTabId != null ? visibleTabs.findIndex((t) => t.id === preferTabId) : -1;
+      cursor = idx >= 0 ? idx : 0;
+      renderList();
+    }
+
     function closeOrClearState() {
       if (pendingCloseTabId != null) {
         if (buffer?.tabId === pendingCloseTabId) buffer = null;
@@ -208,18 +288,23 @@ window.VimscopePicker = (function () {
         renderList();
         return;
       }
+      if (selectedIds.size > 0 || committedQuery !== "") {
+        selectedIds.clear();
+        clearCommittedFilter();
+        return;
+      }
       finalizeAndClose();
     }
 
     function activateCursor() {
-      const target = tabs[cursor];
+      const target = visibleTabs[cursor];
       if (!target) return;
 
       if (pendingCloseTabId != null) {
         const closingId = pendingCloseTabId;
 
         if (target.id === closingId) {
-          if (tabs.length === 1) {
+          if (visibleTabs.length === 1) {
             chrome.runtime.sendMessage(
               {
                 type: "vimscope:finalize_pending_close",
@@ -282,7 +367,7 @@ window.VimscopePicker = (function () {
     }
 
     function handleYank() {
-      const tab = tabs[cursor];
+      const tab = visibleTabs[cursor];
       if (!tab) return;
       buffer = { kind: "yank", url: tab.url, title: tab.title };
       navigator.clipboard?.writeText(tab.url).catch(() => {});
@@ -290,7 +375,7 @@ window.VimscopePicker = (function () {
     }
 
     function handleDD() {
-      const tab = tabs[cursor];
+      const tab = visibleTabs[cursor];
       if (!tab) return;
       buffer = { kind: "cut", tabId: tab.id, url: tab.url, title: tab.title, pasted: false };
       if (tab.active) pendingCloseTabId = tab.id;
@@ -298,7 +383,7 @@ window.VimscopePicker = (function () {
     }
 
     function handleX() {
-      const tab = tabs[cursor];
+      const tab = visibleTabs[cursor];
       if (!tab) return;
       if (tab.active) {
         buffer = { kind: "cut", tabId: tab.id, url: tab.url, title: tab.title, pasted: false };
@@ -314,10 +399,10 @@ window.VimscopePicker = (function () {
 
     function handlePaste(placement) {
       if (!buffer) return;
-      const target = tabs[cursor];
+      const target = visibleTabs[cursor];
 
       if (buffer.kind === "yank") {
-        const index = target ? (placement === "before" ? target.index : target.index + 1) : tabs.length;
+        const index = target ? (placement === "before" ? target.index : target.index + 1) : allTabs.length;
         chrome.runtime.sendMessage(
           { type: "vimscope:create_tab", url: buffer.url, index, windowId },
           (response) => refresh({ preferTabId: response?.tab?.id ?? null })
@@ -358,6 +443,58 @@ window.VimscopePicker = (function () {
           if (!destroyed) refresh();
         }, 400);
       });
+    }
+
+    function enterSearch() {
+      searchMode = true;
+      searchInputEl.value = committedQuery;
+      searchBarEl.style.display = "flex";
+      computeVisibleTabs(searchInputEl.value);
+      cursor = 0;
+      renderList();
+      searchInputEl.focus();
+    }
+
+    function exitSearch() {
+      searchMode = false;
+      searchBarEl.style.display = "none";
+      container.focus();
+    }
+
+    function onSearchInput() {
+      computeVisibleTabs(searchInputEl.value);
+      cursor = 0;
+      renderList();
+    }
+
+    function commitSearch() {
+      committedQuery = searchInputEl.value;
+      exitSearch();
+      computeVisibleTabs(committedQuery);
+      renderList();
+    }
+
+    function cancelSearch() {
+      exitSearch();
+      computeVisibleTabs(committedQuery);
+      renderList();
+    }
+
+    function selectAllVisible() {
+      if (!committedQuery) return; // per spec: only meaningful with an active filter
+      for (const tab of visibleTabs) selectedIds.add(tab.id);
+      renderList();
+    }
+
+    function handleSearchInputKey(event) {
+      event.stopPropagation();
+      if (event.key === "Enter") {
+        event.preventDefault();
+        commitSearch();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        cancelSearch();
+      }
     }
 
     function handleKey(event) {
@@ -405,6 +542,11 @@ window.VimscopePicker = (function () {
       if (event.ctrlKey && event.key === "r") {
         event.preventDefault();
         redo();
+        return;
+      }
+      if (event.ctrlKey && event.key === "a") {
+        event.preventDefault();
+        selectAllVisible();
         return;
       }
 
@@ -463,6 +605,18 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           jumpToActiveTab();
           break;
+        case "/":
+          event.preventDefault();
+          enterSearch();
+          break;
+        case "n":
+          event.preventDefault();
+          cycleMatch(1);
+          break;
+        case "N":
+          event.preventDefault();
+          cycleMatch(-1);
+          break;
         case "u":
           event.preventDefault();
           undo();
@@ -486,9 +640,10 @@ window.VimscopePicker = (function () {
     function initialLoad(startOnActive) {
       chrome.runtime.sendMessage({ type: "vimscope:get_tabs", windowId }, (response) => {
         if (destroyed) return;
-        tabs = response?.tabs || [];
+        allTabs = response?.tabs || [];
+        computeVisibleTabs(committedQuery);
         if (startOnActive) {
-          const idx = tabs.findIndex((t) => t.active);
+          const idx = visibleTabs.findIndex((t) => t.active);
           cursor = idx >= 0 ? idx : 0;
         } else {
           cursor = 0;
@@ -511,6 +666,8 @@ window.VimscopePicker = (function () {
     }
 
     container.addEventListener("keydown", handleKey);
+    searchInputEl.addEventListener("keydown", handleSearchInputKey);
+    searchInputEl.addEventListener("input", onSearchInput);
     load();
 
     return {
@@ -522,6 +679,8 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingGTimer);
         clearTimeout(pendingDTimer);
         container.removeEventListener("keydown", handleKey);
+        searchInputEl.removeEventListener("keydown", handleSearchInputKey);
+        searchInputEl.removeEventListener("input", onSearchInput);
       }
     };
   }

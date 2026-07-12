@@ -206,6 +206,14 @@ Bookmarks-mode uses a staged diff — edits (moves, deletes, pastes) accumulate 
 - Use a lightweight fuzzy-subsequence scorer (fzf-style: contiguous match ranked highest, gaps penalized) — a ~40-line function, no dependency needed.
 - After a search, add a convenience: bulk-select-all-matches (`Ctrl-a` while in an active filter) so "delete all matching" or "copy all matching URLs" is a `/searchterm` → `Ctrl-a` → `dd` (or `y`) flow, rather than requiring manually Spacing through every match.
 
+**Implementation, step 4** *(2026-07-12)*:
+- `/` opens a small search bar (a real `<input>`, not hand-rolled key capture, so text editing — backspace, cursor movement, etc. — is free) and filters **live** as you type, fzf-style — the list actually narrows to matches (not just highlights them), re-sorted by score, cursor jumping to the top (best) match on every keystroke. This is a deliberate reading of "fzf-style" over the alternative (vim's own `/`, which never removes non-matching lines) — matches the Telescope/fzf framing used throughout this doc better than vim's literal behavior would.
+- `Enter` commits the currently-typed query as the active filter and returns focus to the picker; `Escape` (while typing) discards the in-progress edit and reverts to whatever filter was active *before* this `/` press — not necessarily empty, since re-opening `/` on an already-filtered list pre-fills the input with the current query for refinement.
+- The fuzzy scorer (`fuzzyScore` in `picker.js`) is a ~20-line case-insensitive subsequence matcher: query characters must appear in the haystack in order; contiguous runs accumulate an increasing per-character bonus (rewarding tight matches over scattered ones), any gap resets the run counter. Returns no-match (filtered out) if the query isn't a subsequence at all.
+- `n`/`N` cycle the cursor through the currently visible rows (all of which are matches, when a filter is active) — with **wraparound** (last → first, first → last), unlike `j`/`k`'s clamp-at-the-ends behavior. This is what gives `n`/`N` a genuinely distinct job from `j`/`k` even though, once the list is already narrowed to matches, moving "to the next match" and "moving down one row" are the same operation — the wraparound is the differentiator, and doubles as vim's own search-repeat convention.
+- `Ctrl-a` selects every currently-visible row into a `Set<id>` (only does anything when a filter is actively committed, per spec) — full bulk-`dd`/`yy` wiring and the manual `Space` toggle are step 5, but the selection mechanism, its `Set<id>` persisting across filter changes/clears, and its own `.selected` row indicator (a purple left-edge accent, distinct from the cursor highlight, current-tab dot, pending-close outline, and cut styling — all of which can coexist on the same row) are built now since `Ctrl-a` needs somewhere to put its results.
+- `Esc`/`q`'s "first press clears state, second press closes" now checks, in order: an unresolved pending-close (existing, tabs-mode-only) first, then filter+selection together (cleared in the same press, per the shared-keybindings table listing them together rather than requiring separate presses for each), then actually closes.
+
 ## 7. Undo System
 
 Chrome/Brave gives no native multi-level undo, so build a custom action log in the service worker:
@@ -299,7 +307,7 @@ User presses hotkey
 1. **Skeleton**: manifest, service worker, `chrome.commands` → injects a Shadow DOM overlay into the active tab (popup window as fallback on restricted pages). Confirm the hotkey → overlay flow works before anything else. ✅ done
 2. Tabs mode, read-only: list all tabs with favicons, `j`/`k`/`gg`/`G`/`Ctrl-d`/`Ctrl-u` navigation, Enter/`l` to activate+close picker. No mutation yet. ✅ done (`picker.js` shared by both `overlay.js` and `popup.js`)
 3. Tabs mode, mutation: `dd`/`x` close, `yy`/`p` yank/paste, undo log + `u`. ✅ done — including `Ctrl-r` redo, though see the two implementation notes below.
-4. Search: `/`, fuzzy filter, `n`/`N`, bulk-select-all-matches.
+4. Search: `/`, fuzzy filter, `n`/`N`, bulk-select-all-matches. ✅ done (see §6 implementation notes)
 5. Bulk select: `Space`, group `dd`/`y`.
 6. Bookmarks mode, read-only: tree navigation, `h`/`l`, folder preview pane, `gg`/`G` within a folder level.
 7. Bookmarks mode, staged edits + `:w`/`:wq`/`:q`: this is the hard part — build and test the diff/patch layer in isolation before wiring it to keys.
