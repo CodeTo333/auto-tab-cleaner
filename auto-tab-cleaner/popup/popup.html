@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto Tab Cleaner</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup">
+    <header class="popup-header">
+      <span class="popup-title">Auto Tab Cleaner</span>
+    </header>
+
+    <div class="stat-row">
+      <div class="stat">
+        <span class="stat-value" id="next-time">—</span>
+        <span class="stat-label">Next cleanup</span>
+      </div>
+      <div class="stat">
+        <span class="stat-value" id="domain-count">—</span>
+        <span class="stat-label">Managed domains</span>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="run-now-btn" class="btn btn-primary">Run Cleanup Now</button>
+      <button id="options-btn" class="btn btn-secondary">Open Settings</button>
+    </div>
+
+    <p class="status-msg hidden" id="status-msg"></p>
+  </div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

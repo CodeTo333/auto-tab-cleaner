@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto Tab Cleaner — Settings</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="page-header">
+      <h1>Auto Tab Cleaner</h1>
+      <p class="next-cleanup">Next cleanup: <strong id="next-cleanup-time">—</strong></p>
+    </header>
+
+    <!-- Cleanup Time -->
+    <section class="card">
+      <h2>Cleanup Schedule</h2>
+      <div class="field-row">
+        <label for="cleanup-time">Daily cleanup time</label>
+        <input type="time" id="cleanup-time" />
+      </div>
+    </section>
+
+    <!-- Sites to Auto Close -->
+    <section class="card">
+      <h2>Sites to Auto Close</h2>
+      <div class="field-row add-row">
+        <input
+          type="text"
+          id="domain-input"
+          placeholder="e.g. reddit.com"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button id="add-domain-btn" class="btn btn-primary">Add</button>
+      </div>
+      <p class="field-error hidden" id="domain-error"></p>
+      <ul class="item-list" id="domain-list">
+        <li class="empty-state" id="domain-empty">No domains added yet.</li>
+      </ul>
+    </section>
+
+    <!-- Bookmark Toggle -->
+    <section class="card">
+      <h2>Bookmarks</h2>
+      <label class="toggle-label">
+        <input type="checkbox" id="bookmark-enabled" />
+        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+        Bookmark tabs before closing
+      </label>
+    </section>
+
+    <!-- Scheduled Individual Pages -->
+    <section class="card">
+      <h2>Scheduled Individual Pages</h2>
+      <p class="section-hint">
+        Right-click any page and choose <em>Schedule This Tab for Cleanup</em> to close that
+        specific URL at cleanup time — without adding the whole domain.
+      </p>
+      <ul class="item-list" id="close-url-list">
+        <li class="empty-state" id="close-url-empty">No individual pages scheduled.</li>
+      </ul>
+    </section>
+
+    <!-- Excluded Pages -->
+    <section class="card">
+      <h2>Excluded Pages</h2>
+      <p class="section-hint">
+        Right-click any page and choose <em>Exclude This Page</em> to protect it from cleanup.
+      </p>
+      <ul class="item-list" id="excluded-list">
+        <li class="empty-state" id="excluded-empty">No pages excluded.</li>
+      </ul>
+    </section>
+
+    <!-- Actions -->
+    <section class="card actions-card">
+      <button id="save-btn" class="btn btn-primary">Save Settings</button>
+      <button id="run-now-btn" class="btn btn-secondary">Run Cleanup Now</button>
+    </section>
+
+    <!-- Footer Stats -->
+    <footer class="page-footer">
+      <span id="stat-domains">0 managed domains</span>
+      <span class="divider">·</span>
+      <span id="stat-scheduled">0 scheduled pages</span>
+      <span class="divider">·</span>
+      <span id="stat-excluded">0 excluded pages</span>
+    </footer>
+  </div>
+
+  <div id="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>

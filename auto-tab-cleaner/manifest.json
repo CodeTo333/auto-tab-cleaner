@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Auto Tab Cleaner",
+  "version": "1.0.0",
+  "description": "Automatically closes tabs matching user-specified domains on a scheduled daily time, optionally bookmarking them first.",
+  "permissions": [
+    "tabs",
+    "storage",
+    "bookmarks",
+    "alarms",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "options_page": "options/options.html",
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
