@@ -66,6 +66,20 @@
         .row.active {
           background: #313244;
         }
+        .row.pending {
+          outline: 1px solid #f38ba8;
+          opacity: 0.7;
+        }
+        .row.cut {
+          opacity: 0.5;
+          font-style: italic;
+        }
+        .marker {
+          margin-left: auto;
+          flex: 0 0 auto;
+          font-size: 11px;
+          opacity: 0.7;
+        }
         .favicon {
           width: 16px;
           height: 16px;

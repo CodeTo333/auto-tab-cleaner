@@ -273,7 +273,7 @@ User presses hotkey
 
 1. **Skeleton**: manifest, service worker, `chrome.commands` → injects a Shadow DOM overlay into the active tab (popup window as fallback on restricted pages). Confirm the hotkey → overlay flow works before anything else. ✅ done
 2. Tabs mode, read-only: list all tabs with favicons, `j`/`k`/`gg`/`G`/`Ctrl-d`/`Ctrl-u` navigation, Enter/`l` to activate+close picker. No mutation yet. ✅ done (`picker.js` shared by both `overlay.js` and `popup.js`)
-3. Tabs mode, mutation: `dd`/`x` close, `yy`/`p` yank/paste, undo log + `u`.
+3. Tabs mode, mutation: `dd`/`x` close, `yy`/`p` yank/paste, undo log + `u`. ✅ done — including `Ctrl-r` redo, though see the two implementation notes below.
 4. Search: `/`, fuzzy filter, `n`/`N`, bulk-select-all-matches.
 5. Bulk select: `Space`, group `dd`/`y`.
 6. Bookmarks mode, read-only: tree navigation, `h`/`l`, folder preview pane, `gg`/`G` within a folder level.
@@ -304,6 +304,11 @@ User presses hotkey
 - **2026-07-12**: All-windows toggle key changed from the originally proposed `Ctrl-w` to **`Ctrl-o`**, to avoid colliding with the OS/browser "close window" muscle memory. `Ctrl-p` (suggestion preview) kept as originally proposed.
 - **2026-07-12**: Reversed the original popup-first architecture (§1) — primary UI is now a content-script Shadow DOM overlay injected via `chrome.scripting` + `activeTab`, giving the "floats/hovers over the current page" Telescope feel instead of a separate OS window. The popup window is kept only as an automatic fallback for pages where content-script injection is impossible (`chrome://`, Web Store, other extension pages) — confirmed it should fail over silently there rather than doing nothing.
 - **2026-07-12**: Added window-header drill-down: `Enter` on a window header (all-windows view) switches to single-window view scoped to that window; `h` in any single-window tabs view switches back to all-windows view, cursor landing on that window's header. Reuses the bookmarks-mode `h`/`l` folder-navigation metaphor for window scope. Confirmed §4 (tabs mode — window scoping); implementation lands in build-order step 13 alongside the rest of window scoping, not step 2.
+- **2026-07-12**: Step 3 (tab mutation) implementation notes:
+  - **Active-tab-of-launch-window detection** currently just checks `tab.active === true` on the fetched tab object, which is correct *only* because step 3's single-window view only ever displays the launch window's own tabs — Chrome's own `active` flag can't be ambiguous when there's just one window in play. Once step 13 (window scoping) adds all-windows/drilled-into views that can show a *different* window's tabs, this check must be tightened to also require `windowId === launchWindowId`, since a non-launch window's own active tab would otherwise incorrectly trip the exception.
+  - **Empty-list fallback** is implemented with an interim stand-in: it opens the browser's default New Tab Page (no `url` passed to `chrome.tabs.create`) and does *not* auto-reopen the picker afterward — it just finalizes the close and closes the picker normally. The full design (extension-owned `blank.html`, auto-reopen) is still step 12; this interim behavior is a placeholder, not a redesign.
+  - **Undo/redo engine**: two entry types (`materialize_tab` / `remove_tab_by_id`) cover both tab-close and tab-create actions by construction — applying either type performs its mutation and returns the *other* type as the companion entry for the opposite stack, so undo and redo can oscillate indefinitely without separate forward/inverse code paths. A third type (`move_tab`) carries both `fromIndex`/`toIndex` and picks which one to target based on undo-vs-redo direction. `window_close` (§7) isn't implemented yet — that's step 13.
+  - **Yank/cut buffer persistence on paste**: per vim's own register semantics, `p` does *not* clear the buffer afterward — repeated `p` re-pastes the same yank (new duplicate each time) or re-moves the same cut tab to wherever the cursor currently is. Only a fresh `yy`/`dd` replaces the buffer, matching §5 exactly.
 
 ## 14. Still Open
 
