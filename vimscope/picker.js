@@ -65,6 +65,14 @@ window.VimscopePicker = (function () {
     return score - firstMatch * 0.1;
   }
 
+  function compileRegex(pattern) {
+    try {
+      return new RegExp(pattern, "i");
+    } catch (err) {
+      return null;
+    }
+  }
+
   function createPicker({ container, mode, windowId, onRequestClose, displayType }) {
     let allTabs = [];
     let visibleTabs = [];
@@ -81,7 +89,11 @@ window.VimscopePicker = (function () {
     let relativeNumbersEnabled = false;
     let destroyed = false;
     let searchMode = false;
+    let searchKind = "fuzzy"; // "fuzzy" | "regex" — kind of the search bar currently being typed into
     let committedQuery = "";
+    let committedKind = "fuzzy"; // kind of the currently-active committed filter
+    let matchIds = null; // Set<tabId> of current matches, or null when no filter is active
+    let regexError = false;
     let selectedIds = new Set();
 
     chrome.storage.local.get(KEEP_OPEN_KEY).then((result) => {
@@ -109,14 +121,36 @@ window.VimscopePicker = (function () {
     );
     const statusEl = container.querySelector(".status");
     const searchBarEl = container.querySelector(".search-bar");
+    const searchPrefixEl = container.querySelector(".search-prefix");
     const searchInputEl = container.querySelector(".search-input");
     const listEl = container.querySelector(".list");
 
-    function computeVisibleTabs(query) {
+    // Fuzzy (/) narrows the visible list to matches, fzf-style — re-sorted
+    // by score, cursor jumps to the best match. Regex (?) is the vim-style
+    // complement: it does NOT narrow anything — the full list stays as-is,
+    // matches are just marked (matchIds) so n/N can jump between them and
+    // rows can be highlighted, mirroring real vim /pattern search instead
+    // of a fuzzy-finder filter.
+    function applySearch(query, kind) {
+      regexError = false;
       if (!query) {
         visibleTabs = allTabs;
+        matchIds = null;
         return;
       }
+
+      if (kind === "regex") {
+        visibleTabs = allTabs;
+        const re = compileRegex(query);
+        if (!re) {
+          regexError = true;
+          matchIds = new Set();
+          return;
+        }
+        matchIds = new Set(allTabs.filter((t) => re.test(`${t.title || ""} ${t.url || ""}`)).map((t) => t.id));
+        return;
+      }
+
       const scored = [];
       for (const tab of allTabs) {
         const score = fuzzyScore(query, `${tab.title || ""} ${tab.url || ""}`);
@@ -124,6 +158,7 @@ window.VimscopePicker = (function () {
       }
       scored.sort((a, b) => b.score - a.score);
       visibleTabs = scored.map((s) => s.tab);
+      matchIds = new Set(visibleTabs.map((t) => t.id));
     }
 
     function renderList() {
@@ -144,6 +179,7 @@ window.VimscopePicker = (function () {
               if (flashingTabId === tab.id) classes.push("flash");
               if (tab.active) classes.push("current-tab");
               if (selectedIds.has(tab.id)) classes.push("selected");
+              if (committedKind === "regex" && matchIds && matchIds.has(tab.id)) classes.push("match");
 
               const relativeHtml = relativeNumbersEnabled
                 ? `<span class="rownum relative">${Math.abs(index - cursor)}</span>`
@@ -174,9 +210,16 @@ window.VimscopePicker = (function () {
 
       let filterLabel = "";
       if (searchMode) {
-        filterLabel = ` — ${visibleTabs.length} match${visibleTabs.length === 1 ? "" : "es"}`;
+        if (searchKind === "regex" && regexError) {
+          filterLabel = " — invalid regex";
+        } else {
+          const n = matchIds ? matchIds.size : visibleTabs.length;
+          filterLabel = ` — ${n} match${n === 1 ? "" : "es"}`;
+        }
       } else if (committedQuery) {
-        filterLabel = ` — filter "${committedQuery}" (${visibleTabs.length} match${visibleTabs.length === 1 ? "" : "es"})`;
+        const prefix = committedKind === "regex" ? "?" : "/";
+        const n = matchIds ? matchIds.size : visibleTabs.length;
+        filterLabel = ` — filter ${prefix}${committedQuery} (${n} match${n === 1 ? "" : "es"})`;
       }
       const selectionLabel = selectedIds.size > 0 ? ` — ${selectedIds.size} selected` : "";
       const bufferLabel = buffer ? ` — buffer: ${buffer.kind}` : "";
@@ -218,9 +261,47 @@ window.VimscopePicker = (function () {
       renderList();
     }
 
+    // Cycles the cursor among matchIds specifically (skipping non-matching
+    // rows), with wraparound — this is what makes n/N meaningfully distinct
+    // from j/k, and is essential for regex mode, where the list isn't
+    // narrowed at all so most rows aren't matches. Falls back to plain
+    // wraparound-cycle-everything when no filter is active.
     function cycleMatch(direction) {
       if (!visibleTabs.length) return;
-      cursor = (cursor + direction + visibleTabs.length) % visibleTabs.length;
+      const n = visibleTabs.length;
+      if (matchIds && matchIds.size > 0) {
+        for (let i = 1; i <= n; i++) {
+          const idx = (((cursor + direction * i) % n) + n) % n;
+          if (matchIds.has(visibleTabs[idx].id)) {
+            cursor = idx;
+            renderList();
+            return;
+          }
+        }
+        return;
+      }
+      cursor = ((cursor + direction) % n + n) % n;
+      renderList();
+    }
+
+    // Used right after committing a regex (?) search: jump to the nearest
+    // match starting from (and including) the current cursor position,
+    // mirroring vim's own /pattern<Enter> behavior. Unlike n/N (which always
+    // move to the NEXT one), this stays put if the cursor is already sitting
+    // on a match.
+    function jumpToNearestMatch() {
+      if (!visibleTabs.length || !matchIds || matchIds.size === 0) return;
+      if (visibleTabs[cursor] && matchIds.has(visibleTabs[cursor].id)) {
+        renderList();
+        return;
+      }
+      for (let i = 1; i <= visibleTabs.length; i++) {
+        const idx = (cursor + i) % visibleTabs.length;
+        if (matchIds.has(visibleTabs[idx].id)) {
+          cursor = idx;
+          break;
+        }
+      }
       renderList();
     }
 
@@ -233,7 +314,7 @@ window.VimscopePicker = (function () {
         for (const id of selectedIds) {
           if (!liveIds.has(id)) selectedIds.delete(id);
         }
-        computeVisibleTabs(committedQuery);
+        applySearch(committedQuery, committedKind);
         if (preferTabId != null) {
           const idx = visibleTabs.findIndex((t) => t.id === preferTabId);
           cursor = idx >= 0 ? idx : Math.min(cursor, Math.max(0, visibleTabs.length - 1));
@@ -275,7 +356,8 @@ window.VimscopePicker = (function () {
     function clearCommittedFilter() {
       const preferTabId = visibleTabs[cursor]?.id ?? null;
       committedQuery = "";
-      computeVisibleTabs("");
+      committedKind = "fuzzy";
+      applySearch("", committedKind);
       const idx = preferTabId != null ? visibleTabs.findIndex((t) => t.id === preferTabId) : -1;
       cursor = idx >= 0 ? idx : 0;
       renderList();
@@ -445,12 +527,14 @@ window.VimscopePicker = (function () {
       });
     }
 
-    function enterSearch() {
+    function enterSearch(kind) {
       searchMode = true;
-      searchInputEl.value = committedQuery;
+      searchKind = kind;
+      searchPrefixEl.textContent = kind === "regex" ? "?" : "/";
+      searchInputEl.value = committedKind === kind ? committedQuery : "";
       searchBarEl.style.display = "flex";
-      computeVisibleTabs(searchInputEl.value);
-      cursor = 0;
+      applySearch(searchInputEl.value, searchKind);
+      if (searchKind === "fuzzy") cursor = 0;
       renderList();
       searchInputEl.focus();
     }
@@ -462,27 +546,34 @@ window.VimscopePicker = (function () {
     }
 
     function onSearchInput() {
-      computeVisibleTabs(searchInputEl.value);
-      cursor = 0;
+      applySearch(searchInputEl.value, searchKind);
+      if (searchKind === "fuzzy") cursor = 0;
       renderList();
     }
 
     function commitSearch() {
       committedQuery = searchInputEl.value;
+      committedKind = searchKind;
       exitSearch();
-      computeVisibleTabs(committedQuery);
-      renderList();
+      applySearch(committedQuery, committedKind);
+      if (committedKind === "regex") {
+        jumpToNearestMatch();
+      } else {
+        cursor = 0;
+        renderList();
+      }
     }
 
     function cancelSearch() {
       exitSearch();
-      computeVisibleTabs(committedQuery);
+      applySearch(committedQuery, committedKind);
       renderList();
     }
 
     function selectAllVisible() {
       if (!committedQuery) return; // per spec: only meaningful with an active filter
-      for (const tab of visibleTabs) selectedIds.add(tab.id);
+      const ids = matchIds || new Set(visibleTabs.map((t) => t.id));
+      for (const id of ids) selectedIds.add(id);
       renderList();
     }
 
@@ -607,7 +698,11 @@ window.VimscopePicker = (function () {
           break;
         case "/":
           event.preventDefault();
-          enterSearch();
+          enterSearch("fuzzy");
+          break;
+        case "?":
+          event.preventDefault();
+          enterSearch("regex");
           break;
         case "n":
           event.preventDefault();
@@ -641,7 +736,7 @@ window.VimscopePicker = (function () {
       chrome.runtime.sendMessage({ type: "vimscope:get_tabs", windowId }, (response) => {
         if (destroyed) return;
         allTabs = response?.tabs || [];
-        computeVisibleTabs(committedQuery);
+        applySearch(committedQuery, committedKind);
         if (startOnActive) {
           const idx = visibleTabs.findIndex((t) => t.active);
           cursor = idx >= 0 ? idx : 0;
