@@ -114,9 +114,9 @@ window.VimscopePicker = (function () {
     let pendingD = false;
     let pendingDTimer = null;
     let pendingCount = "";
-    let buffer = null; // { kind: "yank" | "cut", tabId?, url, title, pasted? }
+    let buffer = null; // { kind: "yank" | "cut", items: [{tabId, url, title}], pasted? }
     let pendingCloseTabId = null;
-    let flashingTabId = null;
+    let flashingTabIds = new Set();
     let keepOpenAfterActivate = false;
     let relativeNumbersEnabled = false;
     let destroyed = false;
@@ -225,12 +225,13 @@ window.VimscopePicker = (function () {
               // before, from an earlier session in the picker).
               const regexActive = (searchMode ? searchKind : committedKind) === "regex";
               const isMatch = regexActive && matchIds && matchIds.has(tab.id);
+              const isCut = buffer?.kind === "cut" && buffer.items.some((i) => i.tabId === tab.id);
 
               const classes = ["row"];
               if (index === cursor) classes.push("active");
               if (pendingCloseTabId === tab.id) classes.push("pending");
-              if (buffer?.kind === "cut" && buffer.tabId === tab.id) classes.push("cut");
-              if (flashingTabId === tab.id) classes.push("flash");
+              if (isCut) classes.push("cut");
+              if (flashingTabIds.has(tab.id)) classes.push("flash");
               if (tab.active) classes.push("current-tab");
               if (selectedIds.has(tab.id)) classes.push("selected");
               if (isMatch) classes.push("match");
@@ -241,7 +242,7 @@ window.VimscopePicker = (function () {
 
               const markers = [];
               if (pendingCloseTabId === tab.id) markers.push("pending close — pick a replacement, or p/P to move");
-              if (buffer?.kind === "cut" && buffer.tabId === tab.id) markers.push("cut");
+              if (isCut) markers.push("cut");
               const markerHtml = markers.length
                 ? `<span class="marker">${escapeHtml(markers.join(" · "))}</span>`
                 : "";
@@ -283,7 +284,7 @@ window.VimscopePicker = (function () {
         filterLabel = ` — filter ${prefix}${committedQuery} (${n} match${n === 1 ? "" : "es"})`;
       }
       const selectionLabel = selectedIds.size > 0 ? ` — ${selectedIds.size} selected` : "";
-      const bufferLabel = buffer ? ` — buffer: ${buffer.kind}` : "";
+      const bufferLabel = buffer ? ` — buffer: ${buffer.kind} (${buffer.items.length})` : "";
       const pendingLabel = pendingCloseTabId != null ? " — pending close (pick a replacement, or p/P to move)" : "";
       statusEl.textContent = `Vimscope — ${mode} — ${allTabs.length} tab${
         allTabs.length === 1 ? "" : "s"
@@ -386,29 +387,52 @@ window.VimscopePicker = (function () {
       });
     }
 
-    function flashRow(tabId) {
-      flashingTabId = tabId;
+    function flashRows(tabIds) {
+      flashingTabIds = new Set(tabIds);
       renderList();
       setTimeout(() => {
         if (destroyed) return;
-        if (flashingTabId === tabId) {
-          flashingTabId = null;
-          renderList();
-        }
+        flashingTabIds = new Set();
+        renderList();
       }, FLASH_MS);
     }
 
-    // Closes an unpasted cut tab (a plain dd/x on a non-active row that was
-    // never resolved by p/P) before actually invoking onRequestClose. A cut
-    // that WAS pasted at least once (buffer.pasted) is left alone — it was
-    // successfully relocated, not abandoned. The active-tab-of-launch-window
-    // exception resolves its own buffer explicitly before ever reaching this
-    // (see activateCursor/closeOrClearState), so this never double-handles it.
+    // Returns the tabs a single-row action (dd/x/yy) should act on: the
+    // current bulk selection if non-empty, otherwise just the cursor row —
+    // this is what lets the exact same handlers serve both the single-row
+    // and "search, Ctrl-a/Space to select several, then act once" flows.
+    function getActionTargets() {
+      if (selectedIds.size > 0) {
+        return visibleTabs.filter((t) => selectedIds.has(t.id));
+      }
+      const tab = visibleTabs[cursor];
+      return tab ? [tab] : [];
+    }
+
+    // Removes one tab from the yank/cut buffer without discarding the rest
+    // of a bulk buffer — used when that one tab's fate gets resolved through
+    // a different path (e.g. the active-tab-of-launch-window exception
+    // finalizing via Enter/l elsewhere) while other items in the same
+    // buffer are still pending a paste.
+    function removeFromBuffer(tabId) {
+      if (!buffer) return;
+      buffer.items = buffer.items.filter((i) => i.tabId !== tabId);
+      if (!buffer.items.length) buffer = null;
+    }
+
+    // Closes every unpasted cut tab still sitting in the buffer (a plain
+    // dd/x on non-active rows that was never resolved by p/P) before
+    // actually invoking onRequestClose, as a single undo entry for the
+    // whole batch. A buffer that WAS pasted at least once (buffer.pasted) is
+    // left alone — it was successfully relocated, not abandoned. The
+    // active-tab-of-launch-window exception resolves its own buffer entry
+    // explicitly before ever reaching this (see activateCursor/
+    // closeOrClearState), so this never double-handles it.
     function finalizeAndClose() {
-      if (buffer?.kind === "cut" && !buffer.pasted) {
-        const tabId = buffer.tabId;
+      if (buffer?.kind === "cut" && !buffer.pasted && buffer.items.length) {
+        const tabIds = buffer.items.map((i) => i.tabId);
         buffer = null;
-        chrome.runtime.sendMessage({ type: "vimscope:close_tab", tabId }, () => onRequestClose());
+        chrome.runtime.sendMessage({ type: "vimscope:close_tabs", tabIds }, () => onRequestClose());
         return;
       }
       onRequestClose();
@@ -426,7 +450,7 @@ window.VimscopePicker = (function () {
 
     function closeOrClearState() {
       if (pendingCloseTabId != null) {
-        if (buffer?.tabId === pendingCloseTabId) buffer = null;
+        removeFromBuffer(pendingCloseTabId);
         pendingCloseTabId = null;
         renderList();
         return;
@@ -460,7 +484,7 @@ window.VimscopePicker = (function () {
               },
               () => {
                 pendingCloseTabId = null;
-                if (buffer?.tabId === closingId) buffer = null;
+                removeFromBuffer(closingId);
                 finalizeAndClose();
               }
             );
@@ -468,7 +492,7 @@ window.VimscopePicker = (function () {
           }
           // Re-picked the tab that's already pending-close as its own "replacement" — cancel.
           pendingCloseTabId = null;
-          if (buffer?.tabId === closingId) buffer = null;
+          removeFromBuffer(closingId);
           finalizeAndClose();
           return;
         }
@@ -485,7 +509,7 @@ window.VimscopePicker = (function () {
           },
           () => {
             pendingCloseTabId = null;
-            if (buffer?.tabId === closingId) buffer = null;
+            removeFromBuffer(closingId);
             finalizeAndClose();
           }
         );
@@ -503,67 +527,168 @@ window.VimscopePicker = (function () {
         },
         () => {
           // Navigated TO a tab that was sitting in the cut buffer — keep it, don't delete it.
-          if (buffer?.kind === "cut" && buffer.tabId === target.id) buffer = null;
+          if (buffer?.kind === "cut") removeFromBuffer(target.id);
           finalizeAndClose();
         }
       );
     }
 
-    function handleYank() {
+    function toggleSelected() {
       const tab = visibleTabs[cursor];
       if (!tab) return;
-      buffer = { kind: "yank", url: tab.url, title: tab.title };
-      navigator.clipboard?.writeText(tab.url).catch(() => {});
-      flashRow(tab.id);
+      if (selectedIds.has(tab.id)) selectedIds.delete(tab.id);
+      else selectedIds.add(tab.id);
+      renderList();
+    }
+
+    function handleYank() {
+      const targets = getActionTargets();
+      if (!targets.length) return;
+      buffer = {
+        kind: "yank",
+        items: targets.map((t) => ({ tabId: t.id, url: t.url, title: t.title }))
+      };
+      navigator.clipboard?.writeText(targets.map((t) => t.url).join("\n")).catch(() => {});
+      const tabIds = targets.map((t) => t.id);
+      selectedIds.clear();
+      flashRows(tabIds);
     }
 
     function handleDD() {
-      const tab = visibleTabs[cursor];
-      if (!tab) return;
-      buffer = { kind: "cut", tabId: tab.id, url: tab.url, title: tab.title, pasted: false };
-      if (tab.active) pendingCloseTabId = tab.id;
+      const targets = getActionTargets();
+      if (!targets.length) return;
+      const activeTarget = targets.find((t) => t.active);
+      buffer = {
+        kind: "cut",
+        items: targets.map((t) => ({ tabId: t.id, url: t.url, title: t.title })),
+        pasted: false
+      };
+      if (activeTarget) pendingCloseTabId = activeTarget.id;
+      selectedIds.clear();
       renderList();
     }
 
     function handleX() {
-      const tab = visibleTabs[cursor];
-      if (!tab) return;
-      if (tab.active) {
-        buffer = { kind: "cut", tabId: tab.id, url: tab.url, title: tab.title, pasted: false };
-        pendingCloseTabId = tab.id;
-        renderList();
-        return;
+      const targets = getActionTargets();
+      if (!targets.length) return;
+      const activeTarget = targets.find((t) => t.active);
+      const otherTargets = targets.filter((t) => !t.active);
+
+      selectedIds.clear();
+
+      if (activeTarget) {
+        buffer = {
+          kind: "cut",
+          items: [{ tabId: activeTarget.id, url: activeTarget.url, title: activeTarget.title }],
+          pasted: false
+        };
+        pendingCloseTabId = activeTarget.id;
       }
-      chrome.runtime.sendMessage({ type: "vimscope:close_tab", tabId: tab.id }, () => {
-        if (buffer?.kind === "cut" && buffer.tabId === tab.id) buffer = null;
-        refresh({ preferTabId: null });
-      });
+
+      if (otherTargets.length) {
+        const tabIds = otherTargets.map((t) => t.id);
+        chrome.runtime.sendMessage({ type: "vimscope:close_tabs", tabIds }, () => {
+          refresh({ preferTabId: activeTarget ? activeTarget.id : null });
+        });
+      } else {
+        renderList();
+      }
+    }
+
+    // D: close the cursor's row through the end of the visible list,
+    // inclusive — vim's own delete-to-end-of-line, applied to rows. Same
+    // active-tab-of-launch-window exception handling a bulk dd/x would need:
+    // every non-active tab in range closes immediately (as one undo entry
+    // for the whole batch), while the launch window's own active tab (if in
+    // range) goes through the normal pending-close-until-replacement flow
+    // instead of being force-closed, and is also placed in the cut buffer
+    // so p/P can resolve it as a move instead of a close, same as dd/x.
+    function handleRangeClose() {
+      if (!visibleTabs.length) return;
+      const targets = visibleTabs.slice(cursor);
+      const activeTarget = targets.find((t) => t.active);
+      const otherTargets = targets.filter((t) => !t.active);
+
+      selectedIds.clear();
+
+      if (activeTarget) {
+        buffer = {
+          kind: "cut",
+          items: [{ tabId: activeTarget.id, url: activeTarget.url, title: activeTarget.title }],
+          pasted: false
+        };
+        pendingCloseTabId = activeTarget.id;
+      }
+
+      if (otherTargets.length) {
+        const tabIds = otherTargets.map((t) => t.id);
+        chrome.runtime.sendMessage({ type: "vimscope:close_tabs", tabIds }, () => {
+          refresh({ preferTabId: activeTarget ? activeTarget.id : null });
+        });
+      } else {
+        renderList();
+      }
+    }
+
+    // Sequentially creates one tab per URL, each landing right after the
+    // previous one, so a bulk-yank paste lands as a contiguous, order-
+    // preserving block instead of all piling up at the same spot. Must be
+    // sequential (not Promise.all) since each index depends on where the
+    // previous one actually landed.
+    async function createSequence(items, startIndex) {
+      const ids = [];
+      let index = startIndex;
+      for (const item of items) {
+        const response = await new Promise((resolve) => {
+          chrome.runtime.sendMessage({ type: "vimscope:create_tab", url: item.url, index, windowId }, resolve);
+        });
+        if (response?.tab) {
+          ids.push(response.tab.id);
+          index = response.tab.index + 1;
+        }
+      }
+      return ids;
+    }
+
+    // Sequentially moves each cut tab to land right after the previously-
+    // placed one (after the first, which lands relative to the actual
+    // cursor target), so a bulk-cut paste also lands as one contiguous,
+    // order-preserving block.
+    async function moveSequence(tabIds, targetTabId, placement) {
+      let anchorId = targetTabId;
+      let anchorPlacement = placement;
+      for (const tabId of tabIds) {
+        await new Promise((resolve) => {
+          chrome.runtime.sendMessage(
+            { type: "vimscope:move_tab", tabId, targetTabId: anchorId, placement: anchorPlacement },
+            resolve
+          );
+        });
+        anchorId = tabId;
+        anchorPlacement = "after";
+      }
     }
 
     function handlePaste(placement) {
-      if (!buffer) return;
+      if (!buffer || !buffer.items.length) return;
       const target = visibleTabs[cursor];
 
       if (buffer.kind === "yank") {
         const index = target ? (placement === "before" ? target.index : target.index + 1) : allTabs.length;
-        chrome.runtime.sendMessage(
-          { type: "vimscope:create_tab", url: buffer.url, index, windowId },
-          (response) => refresh({ preferTabId: response?.tab?.id ?? null })
-        );
+        createSequence(buffer.items, index).then((createdIds) => {
+          refresh({ preferTabId: createdIds[0] ?? null });
+        });
         return;
       }
 
       if (buffer.kind === "cut") {
-        if (target && target.id === buffer.tabId) return; // can't paste a tab onto its own row
-        const cutTabId = buffer.tabId;
-        chrome.runtime.sendMessage(
-          { type: "vimscope:move_tab", tabId: cutTabId, targetTabId: target?.id ?? null, placement },
-          () => {
-            if (pendingCloseTabId === cutTabId) pendingCloseTabId = null; // resolved as "moved", not "closed"
-            if (buffer && buffer.tabId === cutTabId) buffer.pasted = true;
-            refresh({ preferTabId: cutTabId });
-          }
-        );
+        if (target && buffer.items.some((i) => i.tabId === target.id)) return; // can't paste onto its own row
+        const tabIds = buffer.items.map((i) => i.tabId);
+        moveSequence(tabIds, target?.id ?? null, placement).then(() => {
+          if (pendingCloseTabId && tabIds.includes(pendingCloseTabId)) pendingCloseTabId = null; // resolved as "moved", not "closed"
+          if (buffer) buffer.pasted = true;
+          refresh({ preferTabId: tabIds[0] });
+        });
       }
     }
 
@@ -737,6 +862,10 @@ window.VimscopePicker = (function () {
             pendingD = false;
           }, CHORD_TIMEOUT_MS);
           break;
+        case "D":
+          event.preventDefault();
+          handleRangeClose();
+          break;
         case "x":
           event.preventDefault();
           handleX();
@@ -756,6 +885,10 @@ window.VimscopePicker = (function () {
         case "-":
           event.preventDefault();
           jumpToActiveTab();
+          break;
+        case " ":
+          event.preventDefault();
+          toggleSelected();
           break;
         case "/":
           event.preventDefault();

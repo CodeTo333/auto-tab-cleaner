@@ -69,13 +69,24 @@ async function handleMessage(message, sender) {
       return { ok: true };
     }
 
-    case "vimscope:close_tab": {
-      const tab = await chrome.tabs.get(message.tabId);
-      await chrome.tabs.remove(message.tabId);
-      await recordAction({
-        type: "materialize_tab",
-        tab: { url: tab.url, index: tab.index, pinned: tab.pinned, windowId: tab.windowId }
-      });
+    // Closes one or more tabs as a SINGLE undo entry, regardless of count —
+    // used for x, dd-finalize, D (range close), and cutting-a-selection's
+    // unpasted-on-exit cleanup. A batch of N closes should take one `u`
+    // press to fully restore, not N, mirroring the window_close precedent
+    // (§7 of DESIGN.md: "recreates the window with all its tabs in one
+    // step"). This replaces the old singular vimscope:close_tab entirely —
+    // an array of one tab id is exactly as cheap and keeps every close
+    // going through one code path instead of two nearly-identical ones.
+    case "vimscope:close_tabs": {
+      const tabIds = message.tabIds || [];
+      if (!tabIds.length) return { ok: true };
+      const tabsInfo = [];
+      for (const id of tabIds) {
+        const tab = await chrome.tabs.get(id);
+        tabsInfo.push({ url: tab.url, index: tab.index, pinned: tab.pinned, windowId: tab.windowId });
+      }
+      await chrome.tabs.remove(tabIds);
+      await recordAction({ type: "materialize_tabs", tabs: tabsInfo });
       return { ok: true };
     }
 
@@ -219,6 +230,29 @@ async function applyEntry(entry, direction) {
     case "remove_tab_by_id": {
       await chrome.tabs.remove(entry.tabId);
       return { type: "materialize_tab", tab: entry.tab };
+    }
+
+    // Batch counterparts of the two above, for vimscope:close_tabs (§ bulk
+    // select / D range-close) — same companion-swap pattern, just N tabs at
+    // once instead of one, so undo/redo still oscillate cleanly.
+    case "materialize_tabs": {
+      const newTabs = [];
+      for (const t of entry.tabs) {
+        const newTab = await chrome.tabs.create({
+          windowId: t.windowId,
+          index: t.index,
+          url: t.url,
+          pinned: t.pinned,
+          active: false
+        });
+        newTabs.push(newTab);
+      }
+      return { type: "remove_tabs_by_id", tabIds: newTabs.map((t) => t.id), tabs: entry.tabs };
+    }
+
+    case "remove_tabs_by_id": {
+      await chrome.tabs.remove(entry.tabIds);
+      return { type: "materialize_tabs", tabs: entry.tabs };
     }
 
     case "move_tab": {
