@@ -27,6 +27,7 @@ async function handleMessage(message) {
     case "vimscope:activate_tab": {
       await chrome.tabs.update(message.tabId, { active: true });
       await chrome.windows.update(message.windowId, { focused: true });
+      if (message.reopen) await openPicker(message.mode);
       return { ok: true };
     }
 
@@ -37,6 +38,36 @@ async function handleMessage(message) {
         type: "materialize_tab",
         tab: { url: tab.url, index: tab.index, pinned: tab.pinned, windowId: tab.windowId }
       });
+      return { ok: true };
+    }
+
+    // Activates the replacement tab (or creates a stand-in if there was no
+    // replacement to pick) and closes the pending tab in one round-trip.
+    // This MUST be atomic on the background side: doing it as two separate
+    // messages sent from the content script risks the second message never
+    // firing, because the first (activate_tab) can background the very tab
+    // that's about to send it.
+    case "vimscope:finalize_pending_close": {
+      if (message.replacementTabId != null) {
+        await chrome.tabs.update(message.replacementTabId, { active: true });
+        await chrome.windows.update(message.windowId, { focused: true });
+      } else {
+        // Empty-list fallback. Interim: opens the browser's default New Tab
+        // Page. Step 12 (blank.html) replaces this with the real design.
+        await chrome.tabs.create({ windowId: message.windowId, active: true });
+      }
+      const closingTab = await chrome.tabs.get(message.closeTabId);
+      await chrome.tabs.remove(message.closeTabId);
+      await recordAction({
+        type: "materialize_tab",
+        tab: {
+          url: closingTab.url,
+          index: closingTab.index,
+          pinned: closingTab.pinned,
+          windowId: closingTab.windowId
+        }
+      });
+      if (message.reopen) await openPicker(message.mode);
       return { ok: true };
     }
 
@@ -52,16 +83,29 @@ async function handleMessage(message) {
       return { ok: true, tab: serializeTab(newTab) };
     }
 
+    // Moves an existing tab to just before/after a target tab. Recomputed
+    // server-side from fresh indices (never trusts a client-supplied raw
+    // index) because chrome.tabs.move's index parameter is resolved AFTER
+    // the tab is removed from its old slot, so the same raw target index
+    // means something different depending on which side of the target the
+    // moving tab started on. Getting this wrong is exactly what caused the
+    // old "p pastes based on which direction you came from" bug.
     case "vimscope:move_tab": {
-      const tab = await chrome.tabs.get(message.tabId);
-      const fromIndex = tab.index;
-      await chrome.tabs.move(message.tabId, { index: message.toIndex });
-      await recordAction({
-        type: "move_tab",
-        tabId: message.tabId,
-        fromIndex,
-        toIndex: message.toIndex
-      });
+      const movingTab = await chrome.tabs.get(message.tabId);
+      const fromIndex = movingTab.index;
+      let toIndex;
+      if (message.targetTabId == null) {
+        toIndex = -1;
+      } else if (message.targetTabId === message.tabId) {
+        return { ok: true };
+      } else {
+        const targetTab = await chrome.tabs.get(message.targetTabId);
+        const adjustedTargetIndex = fromIndex < targetTab.index ? targetTab.index - 1 : targetTab.index;
+        toIndex = message.placement === "before" ? adjustedTargetIndex : adjustedTargetIndex + 1;
+      }
+      await chrome.tabs.move(message.tabId, { index: toIndex });
+      const movedTab = await chrome.tabs.get(message.tabId);
+      await recordAction({ type: "move_tab", tabId: message.tabId, fromIndex, toIndex: movedTab.index });
       return { ok: true };
     }
 

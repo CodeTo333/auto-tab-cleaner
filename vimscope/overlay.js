@@ -62,6 +62,7 @@
           padding: 4px 6px;
           border-radius: 4px;
           white-space: nowrap;
+          transition: background-color 0.25s ease;
         }
         .row.active {
           background: #313244;
@@ -74,11 +75,22 @@
           opacity: 0.5;
           font-style: italic;
         }
+        .row.flash {
+          background-color: #f9e2af;
+          color: #1e1e2e;
+        }
         .marker {
           margin-left: auto;
           flex: 0 0 auto;
           font-size: 11px;
           opacity: 0.7;
+        }
+        .rownum {
+          flex: 0 0 auto;
+          width: 2em;
+          text-align: right;
+          opacity: 0.4;
+          font-size: 12px;
         }
         .favicon {
           width: 16px;

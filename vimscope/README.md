@@ -4,7 +4,7 @@ Vim-motion tab & bookmark picker for Brave (Manifest V3). See [DESIGN.md](./DESI
 
 ## Status
 
-Steps 1–3 of the build order are done: hotkeys inject a Shadow DOM overlay that floats over the current page (falls back to a popup window on pages content scripts can't reach — `chrome://`, Web Store, other extension pages). Tabs mode lists the launch window's tabs: `j`/`k`, `gg`/`G`, `Ctrl-d`/`Ctrl-u` to navigate, `Enter`/`l` to activate a tab and close the picker. `dd`/`x` close a tab (with the active-tab-of-launch-window exception — closing your own current tab marks it pending until you pick a replacement), `yy`/`p` yank/paste (duplicate) or cut/move a tab, `u`/`Ctrl-r` undo/redo. Bookmarks mode is still a placeholder.
+Steps 1–3 of the build order are done: hotkeys inject a Shadow DOM overlay that floats over the current page (falls back to a popup window on pages content scripts can't reach — `chrome://`, Web Store, other extension pages). Tabs mode lists the launch window's tabs, numbered: `j`/`k` (optionally count-prefixed, e.g. `5j`), `gg`/`G`/`g<N>`, `Ctrl-d`/`Ctrl-u` to navigate, `Enter`/`l` to activate a tab and close the picker (or keep it open on the destination — see the options page). `dd`/`x` close a tab (with the active-tab-of-launch-window exception — closing your own current tab marks it pending until you either pick a replacement or `p`/`P` it to reposition instead), `yy`/`p`/`P` yank/paste (duplicate, after/before the cursor) or cut/move a tab, `u`/`Ctrl-r` undo/redo, `q`/`Esc` close. Bookmarks mode is still a placeholder.
 
 ## Load unpacked in Brave
 
