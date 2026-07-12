@@ -84,6 +84,8 @@ Implement this as a small explicit state machine (not a pile of ifs) — e.g. a 
 | `n` / `N` | next / previous search match |
 | `Space` | toggle bulk-select on current row (visual highlight; selection persists while filtering) |
 | `dd` | context-sensitive — see "Tabs mode" and "Bookmarks mode" sections below; in tabs-mode, behavior further depends on row type (tab row: cut-to-move by default, real close only on the launch window's active tab; window-header row in all-windows view: closes the whole window) |
+
+**Known limitation — global shortcut collisions** *(noted 2026-07-12)*: any key combo another extension has registered as a `chrome.commands` shortcut (e.g. Ctrl-D remapped by Dark Reader) is intercepted by Chrome at the browser level before it's ever delivered to the page as a DOM `keydown` — Vimscope's `preventDefault`/`stopPropagation` never even get a chance to run for that combo, and there is no extension API to see or override another extension's registered shortcut. This isn't fixable from inside Vimscope. If a user hits this, the fix is on their end: rebind or clear the colliding shortcut at `brave://extensions/shortcuts`. Not a reason to avoid vim-conventional keys like `Ctrl-d`/`Ctrl-u` by default — just a real constraint worth knowing about.
 | `x` | tabs-mode: on a tab row, close (or bulk selection) — shares the active-tab-of-launch-window exception with `dd`; immediate on every other row. No-op on a window-header row — `x` never closes a whole window. bookmarks-mode: delete (staged) |
 | `yy` or `y` | yank (copy) current row (or selection) |
 | `p` | paste — duplicates the yanked item(s) by default; if there's a pending `dd`-cut instead, drops the cut item(s) at the cursor position (move) |
