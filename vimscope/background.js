@@ -26,19 +26,34 @@ async function handleMessage(message, sender) {
     // Experimental (branch: vimscope-content-script-experiment): fired by
     // global-hotkeys.js's persistent bare "/" and "o" listener. Resolves
     // the tab/window straight from the message sender — this is the exact
-    // tab the keypress happened in, which is more precise than the
-    // active-tab-in-current-window query the chrome.commands hotkeys have
-    // to do (they have no sender, since the event doesn't come from a
-    // content script). Reuses the same toggleOverlay() the real hotkeys
-    // use; picker.js/overlay.js are already loaded via content_scripts on
-    // this branch, so executeScript here is a harmless idempotent no-op.
+    // tab the keypress happened in.
+    //
+    // Deliberately does NOT go through toggleOverlay()/executeScript here.
+    // chrome.scripting.executeScript requires a genuine activeTab-qualifying
+    // user gesture (a toolbar-icon click or a chrome.commands keyboard
+    // shortcut) — a keydown observed inside an already-running content
+    // script and relayed via sendMessage does not count as one, even though
+    // it's clearly a real keypress from the user's perspective. Calling
+    // executeScript anyway throws ("Cannot access contents of url ...
+    // Extension manifest must request permission to access this host"),
+    // aborting before the actual toggle message ever gets sent — which is
+    // exactly why bare "/"/"o" silently did nothing until a real hotkey was
+    // used first (that path's executeScript call *does* carry a qualifying
+    // gesture, so it succeeds and injects the overlay for the first time;
+    // after that it's already sitting in the page and keeps responding).
+    // Since this message is itself proof the content script is present and
+    // running, there's nothing to inject — just message it directly.
     case "vimscope:global_open": {
-      console.log("[Vimscope] background received global_open", message, "from tab", sender.tab?.id);
       if (!sender.tab) return { ok: false };
       try {
-        await toggleOverlay(sender.tab.id, message.mode, sender.tab.windowId, message.startInSearch);
+        await chrome.tabs.sendMessage(sender.tab.id, {
+          type: "vimscope:toggle",
+          mode: message.mode,
+          windowId: sender.tab.windowId,
+          startInSearch: message.startInSearch
+        });
       } catch (err) {
-        console.log("[Vimscope] toggleOverlay threw:", err);
+        // Content script should always be reachable here; nothing further to do if not.
       }
       return { ok: true };
     }
