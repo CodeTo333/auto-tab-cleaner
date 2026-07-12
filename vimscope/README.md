@@ -4,7 +4,7 @@ Vim-motion tab & bookmark picker for Brave (Manifest V3). See [DESIGN.md](./DESI
 
 ## Status
 
-Step 1 of the build order (skeleton) is done: hotkeys inject a Shadow DOM overlay that floats over the current page. On pages content scripts can't reach (`chrome://`, Web Store, other extension pages), it falls back to a popup window automatically.
+Steps 1–2 of the build order are done: hotkeys inject a Shadow DOM overlay that floats over the current page (falls back to a popup window on pages content scripts can't reach — `chrome://`, Web Store, other extension pages). Tabs mode lists the launch window's tabs read-only: `j`/`k`, `gg`/`G`, `Ctrl-d`/`Ctrl-u` to navigate, `Enter`/`l` to activate a tab and close the picker. Bookmarks mode is still a placeholder.
 
 ## Load unpacked in Brave
 

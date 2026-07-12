@@ -14,12 +14,65 @@
       height: 100%;
     }
     #root {
+      height: 100%;
+      box-sizing: border-box;
       padding: 12px;
+      outline: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .status {
+      flex: 0 0 auto;
+      opacity: 0.7;
+      font-size: 12px;
+    }
+    .list {
+      flex: 1 1 auto;
+      overflow-y: auto;
+    }
+    .empty {
+      opacity: 0.6;
+      padding: 8px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 6px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+    .row.active {
+      background: #313244;
+    }
+    .favicon {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+    }
+    .favicon-placeholder {
+      background: #45475a;
+      border-radius: 2px;
+    }
+    .title {
+      flex: 0 1 auto;
+      max-width: 40%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .url {
+      flex: 1 1 auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 0.6;
+      font-size: 12px;
     }
   </style>
 </head>
 <body>
-  <div id="root">Loading…</div>
+  <div id="root" tabindex="-1"></div>
+  <script src="picker.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

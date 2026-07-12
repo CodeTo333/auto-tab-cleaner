@@ -38,10 +38,59 @@
           padding: 12px;
           box-sizing: border-box;
           outline: none;
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+        .status {
+          flex: 0 0 auto;
+          opacity: 0.7;
+          font-size: 12px;
+        }
+        .list {
+          flex: 1 1 auto;
+          overflow-y: auto;
+        }
+        .empty {
+          opacity: 0.6;
+          padding: 8px;
+        }
+        .row {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 4px 6px;
+          border-radius: 4px;
+          white-space: nowrap;
+        }
+        .row.active {
+          background: #313244;
+        }
+        .favicon {
+          width: 16px;
+          height: 16px;
+          flex: 0 0 auto;
+        }
+        .favicon-placeholder {
+          background: #45475a;
+          border-radius: 2px;
+        }
+        .title {
+          flex: 0 1 auto;
+          max-width: 40%;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .url {
+          flex: 1 1 auto;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          opacity: 0.6;
+          font-size: 12px;
         }
       </style>
       <div class="backdrop">
-        <div class="card" tabindex="-1"><div class="body">Loading…</div></div>
+        <div class="card" tabindex="-1"></div>
       </div>
     `;
 
@@ -49,34 +98,39 @@
 
     const backdrop = shadow.querySelector(".backdrop");
     const card = shadow.querySelector(".card");
-    const body = shadow.querySelector(".body");
 
+    let picker = null;
     let currentMode = null;
 
     function isOpen() {
       return host.style.display !== "none";
     }
 
-    function render(mode) {
+    function open(mode, windowId) {
       currentMode = mode;
-      body.textContent = `Vimscope skeleton loaded — mode: ${mode}`;
-    }
-
-    function open(mode) {
-      render(mode);
+      picker?.destroy();
+      picker = window.VimscopePicker.createPicker({
+        container: card,
+        mode,
+        windowId,
+        onRequestClose: close
+      });
       host.style.display = "block";
       card.focus();
     }
 
     function close() {
       host.style.display = "none";
+      picker?.destroy();
+      picker = null;
+      currentMode = null;
     }
 
-    function toggle(mode) {
+    function toggle(mode, windowId) {
       if (isOpen() && currentMode === mode) {
         close();
       } else {
-        open(mode);
+        open(mode, windowId);
       }
     }
 
@@ -84,22 +138,14 @@
       if (event.target === backdrop) close();
     });
 
-    card.addEventListener("keydown", (event) => {
-      event.stopPropagation();
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close();
-      }
-    });
-
-    return { open, close, toggle };
+    return { toggle };
   }
 
   window.__vimscopeOverlay = build();
 
   chrome.runtime.onMessage.addListener((message) => {
     if (message && message.type === "vimscope:toggle") {
-      window.__vimscopeOverlay.toggle(message.mode);
+      window.__vimscopeOverlay.toggle(message.mode, message.windowId);
     }
   });
 })();

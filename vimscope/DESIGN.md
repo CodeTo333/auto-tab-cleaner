@@ -270,7 +270,7 @@ User presses hotkey
 ## 12. Suggested Build Order
 
 1. **Skeleton**: manifest, service worker, `chrome.commands` → injects a Shadow DOM overlay into the active tab (popup window as fallback on restricted pages). Confirm the hotkey → overlay flow works before anything else. ✅ done
-2. Tabs mode, read-only: list all tabs with favicons, `j`/`k`/`gg`/`G`/`Ctrl-d`/`Ctrl-u` navigation, Enter/`l` to activate+close picker. No mutation yet.
+2. Tabs mode, read-only: list all tabs with favicons, `j`/`k`/`gg`/`G`/`Ctrl-d`/`Ctrl-u` navigation, Enter/`l` to activate+close picker. No mutation yet. ✅ done (`picker.js` shared by both `overlay.js` and `popup.js`)
 3. Tabs mode, mutation: `dd`/`x` close, `yy`/`p` yank/paste, undo log + `u`.
 4. Search: `/`, fuzzy filter, `n`/`N`, bulk-select-all-matches.
 5. Bulk select: `Space`, group `dd`/`y`.
