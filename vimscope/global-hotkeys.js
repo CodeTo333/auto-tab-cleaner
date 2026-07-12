@@ -9,6 +9,16 @@
   // used there, and inherent collision risk with sites that bind these same
   // keys themselves (mitigated below only for the focus-in-a-text-field
   // case, same as Vimium's own convention — not a complete fix).
+  //
+  // Guarded against double-registration: this file is loaded both by the
+  // static content_scripts entry (every page, from load) and, as a
+  // backstop, by the on-demand executeScript path the real chrome.commands
+  // hotkeys use (background.js's toggleOverlay) — for tabs where the
+  // static injection didn't happen (a tab open before the extension was
+  // reloaded, or a site like YouTube that navigates via its own in-app
+  // routing without a real page load in between).
+  if (window.__vimscopeGlobalHotkeysInstalled) return;
+  window.__vimscopeGlobalHotkeysInstalled = true;
 
   function isEditable(el) {
     if (!el) return false;
@@ -22,27 +32,44 @@
     chrome.runtime.sendMessage({ type: "vimscope:global_open", mode, startInSearch });
   }
 
-  // Deliberately NOT a capture-phase listener: the picker's own keydown
-  // handler is attached directly to its (focused) container and already
-  // calls stopPropagation() for every key. Bubble-phase ordering means that
-  // handler fires first and stops the event before it ever reaches this
-  // document-level listener whenever the picker itself has focus — e.g.
-  // typing a literal "/" as part of a ?regex pattern in the picker's own
-  // search box is unaffected. The isOpen() check below is a redundant,
-  // cheap belt-and-suspenders on top of that, not the only thing preventing
-  // a collision.
-  document.addEventListener("keydown", (event) => {
-    if (event.defaultPrevented) return;
-    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
-    if (isEditable(document.activeElement)) return;
-    if (window.__vimscopeOverlay && window.__vimscopeOverlay.isOpen && window.__vimscopeOverlay.isOpen()) return;
+  // Capture phase, deliberately: many sites (YouTube, LeetCode, ChatGPT,
+  // Brave's own search page, MS Paint Online's tool shortcuts, etc.) bind
+  // their own "/" or "o" via a normal bubble-phase document listener,
+  // registered by their own scripts before ours gets a chance to run
+  // otherwise. If we only listened on the bubble phase too, theirs fires
+  // first, moves focus into their own search box in reaction to the very
+  // same keystroke, and by the time we check document.activeElement it
+  // looks like the user was already typing somewhere — so we'd wrongly
+  // defer. Capture phase runs before any bubble-phase listener gets the
+  // event at all, so we see the TRUE pre-keystroke focus state, and
+  // stopPropagation() (once we've decided to act) keeps the page's own
+  // handler from running afterward and stealing focus anyway. Paired with
+  // running this script at document_start (see manifest) so we're
+  // registered before the page's own scripts typically get a chance to run.
+  //
+  // This does not change how legitimate typing behaves: isEditable() below
+  // reflects focus as it was BEFORE this keystroke, so clicking into a real
+  // text field and typing "/" or "o" normally is completely unaffected —
+  // only the specific race where a page reacts to this same keystroke by
+  // moving focus is what capture phase fixes.
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.defaultPrevented) return;
+      if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      if (isEditable(document.activeElement)) return;
+      if (window.__vimscopeOverlay && window.__vimscopeOverlay.isOpen && window.__vimscopeOverlay.isOpen()) return;
 
-    if (event.key === "/") {
-      event.preventDefault();
-      openVimscope("tabs", true);
-    } else if (event.key === "o") {
-      event.preventDefault();
-      openVimscope("tabs", false);
-    }
-  });
+      if (event.key === "/") {
+        event.preventDefault();
+        event.stopPropagation();
+        openVimscope("tabs", true);
+      } else if (event.key === "o") {
+        event.preventDefault();
+        event.stopPropagation();
+        openVimscope("tabs", false);
+      }
+    },
+    true
+  );
 })();

@@ -268,7 +268,16 @@ function delay(ms) {
 // which should prevent the underlying throw in the first place — this
 // retry is a cheap backstop regardless.)
 async function toggleOverlay(tabId, mode, windowId, startInSearch) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["picker.js", "overlay.js"] });
+  // Includes global-hotkeys.js here too (experimental branch) as a backstop:
+  // the static content_scripts injection only runs on a real page load, so a
+  // tab left open since before the extension was reloaded, or a site that
+  // navigates via its own in-app routing (e.g. YouTube) without a real
+  // load in between, would otherwise never get the persistent bare-/-and-o
+  // listener until its next real navigation. Using any of the real hotkeys
+  // here ensures it becomes active on that tab from that point forward too.
+  // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
+  // already running is a harmless no-op.
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["picker.js", "overlay.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch };
   try {
     await chrome.tabs.sendMessage(tabId, message);
