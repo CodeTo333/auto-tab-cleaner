@@ -20,5 +20,12 @@
     }
   },
   "options_page": "options.html",
-  "action": { "default_title": "Vimscope" }
+  "action": { "default_title": "Vimscope" },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["picker.js", "overlay.js", "global-hotkeys.js"],
+      "run_at": "document_idle"
+    }
+  ]
 }

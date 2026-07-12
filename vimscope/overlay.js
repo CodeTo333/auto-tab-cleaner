@@ -207,7 +207,7 @@
       if (event.target === backdrop) close();
     });
 
-    return { toggle };
+    return { toggle, isOpen };
   }
 
   window.__vimscopeOverlay = build();

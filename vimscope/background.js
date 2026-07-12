@@ -17,12 +17,31 @@ chrome.commands.onCommand.addListener((command) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  handleMessage(message).then(sendResponse);
+  handleMessage(message, sender).then(sendResponse);
   return true;
 });
 
-async function handleMessage(message) {
+async function handleMessage(message, sender) {
   switch (message?.type) {
+    // Experimental (branch: vimscope-content-script-experiment): fired by
+    // global-hotkeys.js's persistent bare "/" and "o" listener. Resolves
+    // the tab/window straight from the message sender — this is the exact
+    // tab the keypress happened in, which is more precise than the
+    // active-tab-in-current-window query the chrome.commands hotkeys have
+    // to do (they have no sender, since the event doesn't come from a
+    // content script). Reuses the same toggleOverlay() the real hotkeys
+    // use; picker.js/overlay.js are already loaded via content_scripts on
+    // this branch, so executeScript here is a harmless idempotent no-op.
+    case "vimscope:global_open": {
+      if (!sender.tab) return { ok: false };
+      try {
+        await toggleOverlay(sender.tab.id, message.mode, sender.tab.windowId, message.startInSearch);
+      } catch (err) {
+        // Shouldn't happen — we're already running as a content script on this
+        // tab — but stay defensive in case of some edge-case injection failure.
+      }
+      return { ok: true };
+    }
     case "vimscope:get_tabs": {
       const tabs = await chrome.tabs.query({ windowId: message.windowId });
       return { tabs: tabs.sort((a, b) => a.index - b.index).map(serializeTab) };
