@@ -1197,12 +1197,16 @@ window.VimscopePicker = (function () {
     //
     // Only warns for pending DELETIONS specifically, not moves or creates —
     // a cut-then-pasted-elsewhere node nets out to a move (computeSaveOps()
-    // already reports it as one, not a delete), and quitting without saving
-    // a pure move or a pasted duplicate just means that rearrangement/
-    // addition doesn't happen; nothing that existed before this session is
-    // actually lost, unlike an unresolved dd/x/d-motion that's still
-    // pending when you quit. Explicit, deliberate scope: this is narrower
-    // than the original "warn on any unsaved change" spec.
+    // already reports it as one, not a delete). Nothing that existed before
+    // this session is at risk from a pending move/create the way it is from
+    // an unresolved dd/x/d-motion, so there's nothing to confirm — but
+    // unlike the original version of this function, a pending move/create
+    // is also not silently thrown away: it's auto-saved (the same
+    // saveChanges() path :wq uses) before closing, since a cut-paste or
+    // yank-paste is exactly the kind of edit you did on purpose and would
+    // otherwise have to remember to follow up with :w for. Explicit,
+    // deliberate scope: this is narrower than the original "warn on any
+    // unsaved change" spec, just applied by auto-saving instead of ignoring.
     //
     // If a :w/:wq is still awaiting its chrome.runtime.sendMessage
     // round-trip, defer instead of computing the dirty-check right now —
@@ -1217,9 +1221,14 @@ window.VimscopePicker = (function () {
         });
         return;
       }
-      const deleteCount = computeSaveOps().filter((op) => op.kind === "delete").length;
+      const ops = computeSaveOps();
+      const deleteCount = ops.filter((op) => op.kind === "delete").length;
       if (!deleteCount) {
-        onRequestClose();
+        if (ops.length) {
+          saveChanges(() => onRequestClose());
+        } else {
+          onRequestClose();
+        }
         return;
       }
       if (pendingQuitConfirm) {
