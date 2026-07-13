@@ -38,6 +38,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added**: recently-deleted bookmark entries (both top-level rows and nested ones inside an expanded folder) now show a favicon and the visible URL, and the title is a real link that opens the site in a new tab — previously the URL was only reachable as a hover tooltip.
 
+**Fixed a real bug during testing**: quitting bookmarks mode always warned about "1 pending deletion" and needed two `q`/`Esc` presses, even with nothing deleted. `snapshotOriginal()` was walking the synthetic bookmarks-tree root (`id: "0"`) into `originalIds`, but `computeSaveOps()`'s own walk never visits that root node itself (only its children) — so root's id sat in `originalIds` with no way to ever land in `seenIds`, and was reported as a phantom deleted id on every single diff. This predates today's session — it's why the original "let a clean quit take one press" fix never actually worked, just unnoticed until a genuinely no-edits quit was tested directly. Fixed by having `snapshotOriginal()` walk only `root.children`, matching `computeSaveOps()` exactly.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status

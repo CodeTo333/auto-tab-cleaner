@@ -842,7 +842,14 @@ window.VimscopePicker = (function () {
         }
         (node.children || []).forEach(walk);
       };
-      walk(root);
+      // Only walk root's children, not root itself — computeSaveOps()'s own
+      // walk starts the same way (root is passed only as a parentNode, never
+      // visited as a node in its own right). Walking root here too used to
+      // put its id in originalIds with no way for it to ever land in
+      // computeSaveOps()'s seenIds, so it was reported as a permanently
+      // "deleted" id on every single diff — a phantom pending-delete that
+      // had nothing to do with any real edit.
+      (root.children || []).forEach(walk);
     }
 
     // Recursively deep-clones a node for pasting a yank — every descendant
