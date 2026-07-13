@@ -684,35 +684,71 @@ window.VimscopePicker = (function () {
       listEl.querySelector('[data-index="' + cursor + '"]')?.scrollIntoView({ block: "nearest" });
     }
 
+    // Relative numbers change on every row on every cursor move, but that's
+    // just a text-content update per row — cheap, and touches no favicons.
+    function updateRelativeNumbers() {
+      if (!relativeNumbersEnabled) return;
+      listEl.querySelectorAll(".row[data-index]").forEach((rowEl) => {
+        const idx = parseInt(rowEl.getAttribute("data-index"), 10);
+        const span = rowEl.querySelector(".rownum.relative");
+        if (span) span.textContent = Math.abs(idx - cursor);
+      });
+    }
+
+    // Fast path for pure cursor movement: nothing else in a row's markup
+    // (favicon, title, url, cut/pending/flash/selected/match styling)
+    // depends on `cursor` — only .active and the relative-number text do —
+    // so toggling those directly avoids rebuilding every row (and every
+    // favicon <img>, which is what was causing the visible flicker/refetch
+    // specifically on rows whose favicon had failed to load: recreating the
+    // <img> element on every keystroke re-triggered a fresh, and often
+    // freshly-failing, image request instead of just reusing the one
+    // already sitting in the DOM). Nothing in the status bar depends on
+    // cursor either, so it's untouched here.
+    function updateCursor(prevCursor) {
+      if (prevCursor === cursor) return;
+      const prevEl = listEl.querySelector('[data-index="' + prevCursor + '"]');
+      const nextEl = listEl.querySelector('[data-index="' + cursor + '"]');
+      if (prevEl) prevEl.classList.remove("active");
+      if (nextEl) nextEl.classList.add("active");
+      updateRelativeNumbers();
+      nextEl?.scrollIntoView({ block: "nearest" });
+    }
+
     function moveCursor(delta) {
       if (!visibleTabs.length) return;
+      const prev = cursor;
       cursor = Math.max(0, Math.min(visibleTabs.length - 1, cursor + delta));
-      renderList();
+      updateCursor(prev);
     }
 
     function jumpTop() {
       if (!visibleTabs.length) return;
+      const prev = cursor;
       cursor = 0;
-      renderList();
+      updateCursor(prev);
     }
 
     function jumpBottom() {
       if (!visibleTabs.length) return;
+      const prev = cursor;
       cursor = visibleTabs.length - 1;
-      renderList();
+      updateCursor(prev);
     }
 
     function jumpToRowNumber(n) {
       if (!visibleTabs.length) return;
+      const prev = cursor;
       cursor = Math.max(0, Math.min(visibleTabs.length - 1, n - 1));
-      renderList();
+      updateCursor(prev);
     }
 
     function jumpToActiveTab() {
       const idx = visibleTabs.findIndex((t) => t.active);
       if (idx < 0) return;
+      const prev = cursor;
       cursor = idx;
-      renderList();
+      updateCursor(prev);
     }
 
     // Cycles the cursor among matchIds specifically (skipping non-matching
@@ -723,26 +759,30 @@ window.VimscopePicker = (function () {
     function cycleMatch(direction) {
       if (!visibleTabs.length) return;
       const n = visibleTabs.length;
+      const prev = cursor;
       if (matchIds && matchIds.size > 0) {
         for (let i = 1; i <= n; i++) {
           const idx = (((cursor + direction * i) % n) + n) % n;
           if (matchIds.has(visibleTabs[idx].id)) {
             cursor = idx;
-            renderList();
+            updateCursor(prev);
             return;
           }
         }
         return;
       }
       cursor = ((cursor + direction) % n + n) % n;
-      renderList();
+      updateCursor(prev);
     }
 
     // Used right after committing a regex (?) search: jump to the nearest
     // match starting from (and including) the current cursor position,
     // mirroring vim's own /pattern<Enter> behavior. Unlike n/N (which always
     // move to the NEXT one), this stays put if the cursor is already sitting
-    // on a match.
+    // on a match. Always a full renderList(), not the updateCursor() fast
+    // path — this runs right after matchIds/matchRanges are freshly
+    // computed, so every row's .match highlighting needs (re)applying, not
+    // just the cursor position.
     function jumpToNearestMatch() {
       if (!visibleTabs.length || !matchIds || matchIds.size === 0) return;
       if (visibleTabs[cursor] && matchIds.has(visibleTabs[cursor].id)) {
@@ -956,9 +996,15 @@ window.VimscopePicker = (function () {
       else selectedIds.add(tab.id);
       // Advance to the next row after toggling — selecting a run of tabs is
       // the overwhelmingly common case (Space, Space, Space...), so this
-      // saves a j after every single toggle. moveCursor already clamps at
-      // the list end and re-renders, so this is a no-op past the last row.
-      moveCursor(1);
+      // saves a j after every single toggle; clamps at the list end rather
+      // than wrapping. NOT routed through moveCursor()'s fast path — the
+      // .selected class and the status bar's selection count both need a
+      // full renderList() here anyway, so the cursor advance rides along
+      // in that same render instead of a separate, redundant update.
+      if (visibleTabs.length) {
+        cursor = Math.max(0, Math.min(visibleTabs.length - 1, cursor + 1));
+      }
+      renderList();
     }
 
     function clampRange(startIdx, endIdx) {
