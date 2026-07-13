@@ -61,8 +61,14 @@ window.VimscopePicker = (function () {
   // "_favicon/*" under web_accessible_resources (see manifest.json) since
   // this is requested from the content-script overlay, not an extension
   // page — a foreign-origin request otherwise gets silently blocked.
+  // Computed once, not on every faviconUrlFor() call — chrome.runtime.getURL
+  // is a real extension-API call, and calling it once per row (747 times
+  // for a large bookmarks folder, every single render()) was needless
+  // repeated work for a value that never changes for the lifetime of the
+  // page.
+  const FAVICON_URL_PREFIX = chrome.runtime.getURL("/_favicon/");
   function faviconUrlFor(url) {
-    return chrome.runtime.getURL("/_favicon/") + "?pageUrl=" + encodeURIComponent(url) + "&size=16";
+    return FAVICON_URL_PREFIX + "?pageUrl=" + encodeURIComponent(url) + "&size=16";
   }
 
   // 1x1 transparent GIF — the placeholder src for a favicon <img> whose
@@ -255,9 +261,14 @@ window.VimscopePicker = (function () {
     function renderRow(node, index) {
       const classes = ["row"];
       if (index === cursor) classes.push("active");
-      const relativeHtml = relativeNumbersEnabled
-        ? `<span class="rownum relative">${Math.abs(index - cursor)}</span>`
-        : "";
+      // Left blank at render time, not computed here for every row — an
+      // off-screen row's relative number is never useful until it's
+      // actually visible, so computing Math.abs(index-cursor) and building
+      // that span's text for all ~700 rows up front (most of which will
+      // never be seen) was pure waste on every single render(). Filled in
+      // immediately after by updateRelativeNumbers(), which is already
+      // viewport-bounded — see render()'s tail.
+      const relativeHtml = relativeNumbersEnabled ? `<span class="rownum relative"></span>` : "";
       const title = escapeHtml(node.title || node.url || "(untitled)");
       const suffix = node.children
         ? `<span class="marker">${node.children.length} item${node.children.length === 1 ? "" : "s"}</span>`
@@ -346,6 +357,7 @@ window.VimscopePicker = (function () {
       renderPreview();
       updateStatus();
       scrollActiveIntoView();
+      updateRelativeNumbers(); // fills in the blank spans left by renderRow(), viewport-bounded
       loadEdgeFavicons();
       loadFaviconsInViewport();
       idleFillIndex = 0; // fresh folder — start any background fill from the top
@@ -863,9 +875,10 @@ window.VimscopePicker = (function () {
               if (selectedIds.has(tab.id)) classes.push("selected");
               if (isMatch) classes.push("match");
 
-              const relativeHtml = relativeNumbersEnabled
-                ? `<span class="rownum relative">${Math.abs(index - cursor)}</span>`
-                : "";
+              // Left blank here, filled in by updateRelativeNumbers() (viewport-
+              // bounded) right after render — see bookmarks mode's renderRow for
+              // the full rationale.
+              const relativeHtml = relativeNumbersEnabled ? `<span class="rownum relative"></span>` : "";
 
               const markers = [];
               if (pendingCloseTabId === tab.id) markers.push("pending close — pick a replacement, or p/P to move");
@@ -922,6 +935,7 @@ window.VimscopePicker = (function () {
         allTabs.length === 1 ? "" : "s"
       }${filterLabel}${selectionLabel}${bufferLabel}${pendingLabel}`;
       rowEls[cursor]?.scrollIntoView({ block: "nearest" });
+      updateRelativeNumbers(); // fills in the blank spans left above, viewport-bounded
     }
 
     // Lazily resolves and caches a row's relative-number span on first
