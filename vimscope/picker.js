@@ -137,6 +137,16 @@ window.VimscopePicker = (function () {
     let relativeNumbersEnabled = false;
     let previewMaxItems = DEFAULT_PREVIEW_MAX_ITEMS;
     let destroyed = false;
+    // Row elements (and, when relative numbers are on, their number spans)
+    // cached at render() time, indexed by row index — every DOM
+    // node here is created once per full render. Cursor movement then
+    // never has to search the DOM at all (no querySelector/querySelectorAll),
+    // which is what made large folders feel sluggish on rapid keypresses:
+    // that search cost scales with total folder size, not with what's
+    // actually on screen, so it was invisible in a 20-item folder and very
+    // noticeable in a 747-item one.
+    let rowEls = [];
+    let relativeSpanEls = [];
 
     chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
       relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
@@ -178,7 +188,12 @@ window.VimscopePicker = (function () {
 
     function iconHtml(node) {
       if (!node.url) return `<span class="bm-icon bm-folder-icon">▸</span>`;
-      return `<img class="bm-icon favicon" src="${escapeHtml(faviconUrlFor(node.url))}" />`;
+      // loading="lazy" defers the actual network fetch/decode until a row
+      // is near the visible viewport — the DOM node itself is cheap to
+      // create, but requesting/decoding hundreds of favicons all at once on
+      // initial render is real work, and this is most of what made opening
+      // a 747-item folder feel laggy in the first place.
+      return `<img class="bm-icon favicon" loading="lazy" src="${escapeHtml(faviconUrlFor(node.url))}" />`;
     }
 
     function renderRow(node, index) {
@@ -240,7 +255,7 @@ window.VimscopePicker = (function () {
     }
 
     function scrollActiveIntoView() {
-      listEl.querySelector('[data-index="' + cursor + '"]')?.scrollIntoView({ block: "nearest" });
+      rowEls[cursor]?.scrollIntoView({ block: "nearest" });
     }
 
     // Full rebuild — every row's DOM (including its favicon <img>) gets
@@ -252,34 +267,47 @@ window.VimscopePicker = (function () {
       const children = currentChildren();
       if (!children.length) {
         setHTML(listEl, `<div class="empty">Empty folder</div>`);
+        rowEls = [];
+        relativeSpanEls = [];
       } else {
         setHTML(listEl, children.map((node, index) => renderRow(node, index)).join(""));
+        // listEl's direct children are exactly the row divs, in index order
+        // — reading them straight off the DOM once here is cheaper than,
+        // and gives the exact same result as, a data-index query per row.
+        rowEls = Array.from(listEl.children);
+        relativeSpanEls = relativeNumbersEnabled
+          ? rowEls.map((el) => el.querySelector(".rownum.relative"))
+          : [];
       }
       renderPreview();
       updateStatus();
       scrollActiveIntoView();
     }
 
-    // Relative numbers change on every row on every cursor move, but that's
-    // just a text-content update per row — cheap. Does NOT touch favicon
-    // <img> elements at all, so it stays fast even in a 700+ item folder.
+    // Relative numbers change on every row on every cursor move, but with
+    // relativeSpanEls already cached this is just a textContent write per
+    // row — no DOM search at all, so it costs the same whether the folder
+    // has 20 items or 747.
     function updateRelativeNumbers() {
       if (!relativeNumbersEnabled) return;
-      listEl.querySelectorAll(".row[data-index]").forEach((rowEl) => {
-        const idx = parseInt(rowEl.getAttribute("data-index"), 10);
-        const span = rowEl.querySelector(".rownum.relative");
-        if (span) span.textContent = Math.abs(idx - cursor);
-      });
+      for (let i = 0; i < relativeSpanEls.length; i++) {
+        const span = relativeSpanEls[i];
+        if (span) span.textContent = Math.abs(i - cursor);
+      }
     }
 
     // Fast path for cursor movement: touches only the two rows whose
     // .active class actually changed (plus, if relative numbers are on, a
     // textContent-only pass over every row's number span) instead of
     // rebuilding the whole list — and re-decoding every favicon image —
-    // on every j/k/gg/G/Ctrl-d/Ctrl-u press.
+    // on every j/k/gg/G/Ctrl-d/Ctrl-u press. Looks rows up in the rowEls
+    // cache (array index, O(1)) rather than querying the DOM, which is what
+    // made rapid keypresses feel like they were skipping frames specifically
+    // in large folders — a querySelector search costs more the bigger the
+    // folder is, even though what's actually on screen is the same either way.
     function updateCursor(prevCursor) {
-      const prevEl = listEl.querySelector('[data-index="' + prevCursor + '"]');
-      const nextEl = listEl.querySelector('[data-index="' + cursor + '"]');
+      const prevEl = rowEls[prevCursor];
+      const nextEl = rowEls[cursor];
       if (prevEl) prevEl.classList.remove("active");
       if (nextEl) nextEl.classList.add("active");
       updateRelativeNumbers();
@@ -516,6 +544,10 @@ window.VimscopePicker = (function () {
     let keepOpenAfterActivate = false;
     let relativeNumbersEnabled = false;
     let destroyed = false;
+    // Same rowEls/relativeSpanEls caching as bookmarks mode — see its
+    // comment for the full rationale. Populated once per renderList().
+    let rowEls = [];
+    let relativeSpanEls = [];
     let searchMode = false;
     let searchKind = "fuzzy"; // "fuzzy" | "regex" — kind of the search bar currently being typed into
     let committedQuery = "";
@@ -609,6 +641,8 @@ window.VimscopePicker = (function () {
     function renderList() {
       if (!visibleTabs.length) {
         setHTML(listEl, `<div class="empty">No tabs</div>`);
+        rowEls = [];
+        relativeSpanEls = [];
       } else {
         setHTML(
           listEl,
@@ -622,7 +656,7 @@ window.VimscopePicker = (function () {
               // unconditionally by bookmarks mode) exposes for any URL scheme,
               // not just http(s). Falls back to it instead of a blank
               // placeholder whenever favIconUrl is missing.
-              const favicon = `<img class="favicon" src="${escapeHtml(
+              const favicon = `<img class="favicon" loading="lazy" src="${escapeHtml(
                 tab.favIconUrl || faviconUrlFor(tab.url)
               )}" />`;
               // Reflects whichever kind is CURRENTLY active — the kind being typed
@@ -676,6 +710,10 @@ window.VimscopePicker = (function () {
             })
             .join("")
         );
+        rowEls = Array.from(listEl.children);
+        relativeSpanEls = relativeNumbersEnabled
+          ? rowEls.map((el) => el.querySelector(".rownum.relative"))
+          : [];
       }
 
       let filterLabel = "";
@@ -697,18 +735,18 @@ window.VimscopePicker = (function () {
       statusEl.textContent = `Vimscope — ${mode} — ${allTabs.length} tab${
         allTabs.length === 1 ? "" : "s"
       }${filterLabel}${selectionLabel}${bufferLabel}${pendingLabel}`;
-      listEl.querySelector('[data-index="' + cursor + '"]')?.scrollIntoView({ block: "nearest" });
+      rowEls[cursor]?.scrollIntoView({ block: "nearest" });
     }
 
-    // Relative numbers change on every row on every cursor move, but that's
-    // just a text-content update per row — cheap, and touches no favicons.
+    // Relative numbers change on every row on every cursor move, but with
+    // relativeSpanEls already cached this is just a textContent write per
+    // row — no DOM search at all.
     function updateRelativeNumbers() {
       if (!relativeNumbersEnabled) return;
-      listEl.querySelectorAll(".row[data-index]").forEach((rowEl) => {
-        const idx = parseInt(rowEl.getAttribute("data-index"), 10);
-        const span = rowEl.querySelector(".rownum.relative");
-        if (span) span.textContent = Math.abs(idx - cursor);
-      });
+      for (let i = 0; i < relativeSpanEls.length; i++) {
+        const span = relativeSpanEls[i];
+        if (span) span.textContent = Math.abs(i - cursor);
+      }
     }
 
     // Fast path for pure cursor movement: nothing else in a row's markup
@@ -720,11 +758,12 @@ window.VimscopePicker = (function () {
     // <img> element on every keystroke re-triggered a fresh, and often
     // freshly-failing, image request instead of just reusing the one
     // already sitting in the DOM). Nothing in the status bar depends on
-    // cursor either, so it's untouched here.
+    // cursor either, so it's untouched here. Rows are looked up in the
+    // rowEls cache (array index, O(1)) rather than queried from the DOM.
     function updateCursor(prevCursor) {
       if (prevCursor === cursor) return;
-      const prevEl = listEl.querySelector('[data-index="' + prevCursor + '"]');
-      const nextEl = listEl.querySelector('[data-index="' + cursor + '"]');
+      const prevEl = rowEls[prevCursor];
+      const nextEl = rowEls[cursor];
       if (prevEl) prevEl.classList.remove("active");
       if (nextEl) nextEl.classList.add("active");
       updateRelativeNumbers();
