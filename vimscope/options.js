@@ -123,6 +123,55 @@ function countTreeBookmarks(node) {
   return node.children.reduce((sum, child) => sum + countTreeBookmarks(child), 0);
 }
 
+// Same favicon endpoint picker.js uses for its own bookmark rows. options.html
+// is a privileged extension page (not a content script), so unlike picker.js
+// this doesn't need a web_accessible_resources grant — chrome-extension://<id>/_favicon/...
+// is same-origin here.
+function faviconUrlFor(url) {
+  return chrome.runtime.getURL("/_favicon/") + "?pageUrl=" + encodeURIComponent(url) + "&size=16";
+}
+
+// Builds a favicon + clickable title/URL block for a single deleted
+// bookmark (used both at the top level and nested inside expanded folder
+// contents). Opens in a new tab so clicking never navigates the options
+// page itself away.
+function renderBookmarkEntry(title, url) {
+  const wrap = document.createElement("div");
+  wrap.className = "bm-entry";
+
+  const favicon = document.createElement("img");
+  favicon.className = "bm-favicon";
+  favicon.src = faviconUrlFor(url);
+  favicon.alt = "";
+  favicon.addEventListener("error", () => {
+    favicon.style.visibility = "hidden";
+  });
+  wrap.appendChild(favicon);
+
+  const text = document.createElement("div");
+  text.className = "bm-entry-text";
+
+  const titleLine = document.createElement("div");
+  titleLine.className = "bm-title-line";
+
+  const link = document.createElement("a");
+  link.className = "bm-link";
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = title || url;
+  titleLine.appendChild(link);
+  text.appendChild(titleLine);
+
+  const urlLine = document.createElement("div");
+  urlLine.className = "bm-url";
+  urlLine.textContent = url;
+  text.appendChild(urlLine);
+
+  wrap.appendChild(text);
+  return wrap;
+}
+
 // Read-only recursive listing of a deleted folder's captured contents —
 // what you get by clicking a deleted folder's row. Indented one level per
 // nesting depth; each nested folder is itself just a label (not further
@@ -140,10 +189,11 @@ function renderTreeContents(children, depth) {
       folderLabel.textContent = `\u{1F4C1} ${child.title || "(untitled folder)"}`;
       item.appendChild(folderLabel);
       item.appendChild(renderTreeContents(child.children, depth + 1));
+    } else if (child.url) {
+      item.appendChild(renderBookmarkEntry(child.title, child.url));
     } else {
       const bookmarkLabel = document.createElement("div");
-      bookmarkLabel.textContent = child.title || child.url || "(untitled)";
-      if (child.url) bookmarkLabel.title = child.url;
+      bookmarkLabel.textContent = child.title || "(untitled)";
       item.appendChild(bookmarkLabel);
     }
     container.appendChild(item);
@@ -176,12 +226,11 @@ function renderRecentlyDeleted(entries) {
       const what = entry.title || entry.url || "(untitled)";
       const context = `${entry.parentTitle ? " — " + entry.parentTitle : ""} (${formatRelativeTime(entry.deletedAt)})`;
 
-      let label;
       if (isFolder) {
         // A folder's row is clickable to expand/collapse its captured
         // contents — a <button> rather than a <span> so it's keyboard-
         // operable too, styled back to look like plain text.
-        label = document.createElement("button");
+        const label = document.createElement("button");
         label.type = "button";
         label.className = "label label-folder";
         const count = countTreeBookmarks(entry.tree);
@@ -190,7 +239,7 @@ function renderRecentlyDeleted(entries) {
         arrow.textContent = "▸";
         label.appendChild(arrow);
         label.appendChild(
-          document.createTextNode(` ${what} (${count} bookmark${count === 1 ? "" : "s"})${context}`)
+          document.createTextNode(` \u{1F4C1} ${what} (${count} bookmark${count === 1 ? "" : "s"})${context}`)
         );
 
         let expanded = false;
@@ -206,13 +255,15 @@ function renderRecentlyDeleted(entries) {
             contentsEl = null;
           }
         });
+        main.appendChild(label);
       } else {
-        label = document.createElement("span");
-        label.className = "label";
-        label.textContent = `${what}${context}`;
-        if (entry.url) label.title = entry.url;
+        const entryEl = renderBookmarkEntry(what, entry.url);
+        const contextEl = document.createElement("span");
+        contextEl.className = "bm-context";
+        contextEl.textContent = context;
+        entryEl.querySelector(".bm-title-line").appendChild(contextEl);
+        main.appendChild(entryEl);
       }
-      main.appendChild(label);
 
       const restoreButton = document.createElement("button");
       restoreButton.className = "restore-btn";

@@ -78,6 +78,44 @@
       width: 1em;
       opacity: 0.6;
     }
+    .bm-entry {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .bm-favicon {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+    }
+    .bm-entry-text {
+      min-width: 0;
+      overflow: hidden;
+    }
+    .bm-title-line {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .bm-link {
+      text-decoration: none;
+    }
+    .bm-link:hover {
+      text-decoration: underline;
+    }
+    .bm-context {
+      opacity: 0.6;
+      margin-left: 2px;
+    }
+    .bm-url {
+      opacity: 0.55;
+      font-size: 11px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .deleted-row-main .restore-btn {
       flex: 0 0 auto;
       font-family: inherit;

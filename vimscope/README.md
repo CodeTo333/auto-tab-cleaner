@@ -36,6 +36,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added**: a deleted folder's entry on the recently-deleted options page is now expandable — click it to see a recursive listing of what was inside (bookmarks and nested folders), with a bookmark count shown up front, before deciding whether to restore it.
 
+**Added**: recently-deleted bookmark entries (both top-level rows and nested ones inside an expanded folder) now show a favicon and the visible URL, and the title is a real link that opens the site in a new tab — previously the URL was only reachable as a hover tooltip.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status
