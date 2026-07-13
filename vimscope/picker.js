@@ -223,6 +223,61 @@ window.VimscopePicker = (function () {
     // the fill already got to."
     let idleFillFolderId = null;
 
+    // --- Staged editing (dd/yy/p/P, :w/:wq/:q/:q!) ---
+    //
+    // Edits mutate the live in-memory tree directly (folderStack[0] and its
+    // descendants — the same object graph fetched once by load()), so the
+    // UI reflects staged changes immediately with no separate "shadow"
+    // representation to keep in sync. A pasted (yanked) node is a plain
+    // object with __pendingCreate: true and no real `id` — everything that
+    // reads `.id`/`.children` elsewhere in this file already treats those
+    // the same as a real node, since a pending node's shape otherwise
+    // matches (title, url, children for a folder).
+    //
+    // originalParentOf/originalIds are a one-time snapshot of the tree as
+    // fetched, taken in load() — computeSaveOps() below diffs the CURRENT
+    // live tree against this snapshot (by id) to figure out exactly what
+    // changed, rather than trying to maintain a hand-written operation log
+    // that would need updating for every composed dd+paste/undo case.
+    let originalParentOf = new Map(); // real bookmark id -> real parent id
+    let originalIds = new Set();
+    let pendingTempCounter = 0;
+
+    // { kind: "yank" | "cut", node, parent, index }. parent/index track
+    // where a CUT node currently sits once it's been pasted at least once
+    // (null beforehand) — needed so a repeat paste moves it again instead
+    // of trying to insert an already-placed node a second time. A yank
+    // buffer ignores parent/index entirely; every paste of a yank clones a
+    // fresh node (matches vim's own register semantics — cutting and
+    // re-pasting relocates the same thing, yanking and re-pasting
+    // duplicates it each time).
+    let buffer = null;
+
+    // Snapshot-based, not hand-written inverse operations — before each
+    // mutation, capture the pre-mutation children array of every folder
+    // it's about to touch (almost always just the current folder; both the
+    // source and destination folder when a cross-folder paste is involved)
+    // plus cursor/buffer state, and push that whole snapshot. Undo restores
+    // it wholesale; redo re-applies whatever undo popped. Simpler and far
+    // less error-prone than hand-deriving a precise inverse for every
+    // composed dd/paste/repeat-paste case, at the cost of a shallow array
+    // copy per mutation — cheap even for a large folder, since only the
+    // touched folder(s)' own children arrays are copied, not the whole tree.
+    let undoStack = [];
+    let redoStack = [];
+
+    // Non-null while the status bar is showing a transient message (save
+    // result, quit-confirmation prompt, etc.) instead of the normal
+    // path/item-count line — see setStatusOverride()/updateStatus().
+    let statusOverride = null;
+    let pendingQuitConfirm = false;
+    let pendingQuitConfirmTimer = null;
+
+    let pendingD = false;
+    let pendingDTimer = null;
+    let pendingY = false;
+    let pendingYTimer = null;
+
     chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
       relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
       render();
@@ -243,6 +298,10 @@ window.VimscopePicker = (function () {
       container,
       `
       <div class="status">Vimscope — bookmarks — loading…</div>
+      <div class="search-bar" style="display:none">
+        <span class="search-prefix">:</span>
+        <input class="search-input" type="text" autocomplete="off" spellcheck="false" />
+      </div>
       <div class="bm-layout">
         <div class="bm-list"></div>
         <div class="bm-preview"></div>
@@ -250,6 +309,8 @@ window.VimscopePicker = (function () {
     `
     );
     const statusEl = container.querySelector(".status");
+    const cmdBarEl = container.querySelector(".search-bar");
+    const cmdInputEl = container.querySelector(".search-input");
     const listEl = container.querySelector(".bm-list");
     const previewEl = container.querySelector(".bm-preview");
 
@@ -343,11 +404,28 @@ window.VimscopePicker = (function () {
     }
 
     function updateStatus() {
+      if (statusOverride) {
+        statusEl.textContent = statusOverride;
+        return;
+      }
       const children = currentChildren();
       const pathLabel = folderStack.map((f) => f.title || "Bookmarks").join(" / ");
+      const bufferLabel = buffer ? ` — buffer: ${buffer.kind} (${buffer.node.title || buffer.node.url || ""})` : "";
       statusEl.textContent = `Vimscope — bookmarks — ${pathLabel} — ${children.length} item${
         children.length === 1 ? "" : "s"
-      }`;
+      }${bufferLabel}`;
+    }
+
+    // Shows a message in place of the normal path/count status line until
+    // the next thing that would naturally replace it (any render()/
+    // updateCursor() call — i.e. essentially any subsequent action).
+    function setStatusOverride(message) {
+      statusOverride = message;
+      updateStatus();
+    }
+
+    function clearStatusOverride() {
+      statusOverride = null;
     }
 
     function scrollActiveIntoView() {
@@ -667,7 +745,14 @@ window.VimscopePicker = (function () {
     function ascend() {
       if (folderStack.length <= 1) return;
       const leaving = folderStack.pop();
-      const idx = currentChildren().findIndex((n) => n.id === leaving.id);
+      // leaving.id is null for a folder that only exists as a staged paste
+      // (__pendingCreate) — every such node still gets its own __tempId, so
+      // that's what identifies it here instead. Comparing raw `id` alone
+      // would match the wrong node whenever more than one pending folder
+      // shares id: null.
+      const idx = currentChildren().findIndex((n) =>
+        leaving.__tempId ? n.__tempId === leaving.__tempId : n.id === leaving.id
+      );
       cursor = idx >= 0 ? idx : 0;
       render();
     }
@@ -682,9 +767,336 @@ window.VimscopePicker = (function () {
       }
     }
 
+    // One-time snapshot of the fetched tree's shape, taken right after
+    // load() (and again after a successful :w, since ids can change —
+    // newly-created nodes get real ones). computeSaveOps() diffs the live,
+    // possibly-edited tree against this to figure out what changed.
+    function snapshotOriginal(root) {
+      originalParentOf = new Map();
+      originalIds = new Set();
+      const walk = (node) => {
+        if (node.id != null) {
+          originalIds.add(node.id);
+          if (node.parentId != null) originalParentOf.set(node.id, node.parentId);
+        }
+        (node.children || []).forEach(walk);
+      };
+      walk(root);
+    }
+
+    // v1 scope: a yanked bookmark clones fully (title + url); a yanked
+    // folder clones only the container, not its contents — full recursive
+    // duplication is a meaningfully bigger chunk of work (ordered recursive
+    // creates, many temp ids) that wasn't worth bundling into this pass.
+    // __tempId is this clone's own stable identity for this session (ascend()
+    // needs it, since a pending node has no real id yet to compare against).
+    function cloneForYank(node) {
+      const tempId = "pending:" + ++pendingTempCounter;
+      if (node.children) {
+        return { title: node.title, children: [], __pendingCreate: true, __tempId: tempId };
+      }
+      return { title: node.title, url: node.url, __pendingCreate: true, __tempId: tempId };
+    }
+
+    function captureSnapshot(folders) {
+      return {
+        cursor,
+        buffer: buffer ? { ...buffer } : null,
+        folderSnapshots: folders.map((folder) => ({ folder, children: folder.children.slice() }))
+      };
+    }
+
+    function pushUndoSnapshot(folders) {
+      undoStack.push(captureSnapshot(folders));
+      redoStack = [];
+    }
+
+    function restoreSnapshot(snap) {
+      for (const { folder, children } of snap.folderSnapshots) folder.children = children;
+      buffer = snap.buffer ? { ...snap.buffer } : null;
+      cursor = snap.cursor;
+      render();
+    }
+
+    function undo() {
+      if (!undoStack.length) return;
+      const entry = undoStack.pop();
+      redoStack.push(captureSnapshot(entry.folderSnapshots.map((s) => s.folder)));
+      restoreSnapshot(entry);
+    }
+
+    function redo() {
+      if (!redoStack.length) return;
+      const entry = redoStack.pop();
+      undoStack.push(captureSnapshot(entry.folderSnapshots.map((s) => s.folder)));
+      restoreSnapshot(entry);
+    }
+
+    // dd — stages a delete (removes the node from the live tree) and loads
+    // it into the cut buffer, so a following p/P repurposes this same
+    // removal as a move instead. Never touches the real chrome.bookmarks
+    // tree directly; that only happens on :w, via computeSaveOps().
+    function stageDelete() {
+      const children = currentChildren();
+      const node = children[cursor];
+      if (!node) return;
+      pushUndoSnapshot([currentFolder()]);
+      children.splice(cursor, 1);
+      buffer = { kind: "cut", node, parent: null, index: null };
+      cursor = Math.min(cursor, Math.max(0, children.length - 1));
+      render();
+    }
+
+    // yy — copies the cursor row into the buffer. Non-destructive, so
+    // unlike dd/p this doesn't push an undo entry (matches vim: yanking
+    // isn't itself an undoable edit). Bookmark yanks also mirror to the OS
+    // clipboard, same as tabs mode's yy — folders don't, since there's no
+    // single URL to write.
+    function stageYank() {
+      const node = currentChildren()[cursor];
+      if (!node) return;
+      buffer = { kind: "yank", node, parent: null, index: null };
+      if (node.url) {
+        navigator.clipboard.writeText(node.url).catch(() => {});
+      }
+      if (node.children) {
+        setStatusOverride("Yanked folder (contents not duplicated on paste)");
+      } else {
+        updateStatus();
+      }
+    }
+
+    // p/P — inserts the buffer directly after (p) or before (P) the cursor
+    // row in the CURRENT folder. A yank buffer clones a fresh node every
+    // paste (duplicate semantics); a cut buffer moves the same real node,
+    // removing it from wherever it currently sits first if this isn't the
+    // first paste since the dd that cut it. Locates the insertion point by
+    // re-finding the cursor's target NODE after any removal rather than
+    // doing index arithmetic — sidesteps the same class of "pastes based on
+    // which direction you're coming from" bug tabs-mode's own p/P once had,
+    // for free, since a node reference doesn't go stale when its neighbors
+    // shift.
+    function pasteBuffer(before) {
+      if (!buffer) return;
+      const touchedFolders = [currentFolder()];
+      if (buffer.kind === "cut" && buffer.parent && buffer.parent !== currentFolder()) {
+        touchedFolders.push(buffer.parent);
+      }
+      pushUndoSnapshot(touchedFolders);
+
+      const cursorNode = currentChildren()[cursor] ?? null;
+
+      let nodeToInsert;
+      if (buffer.kind === "yank") {
+        nodeToInsert = cloneForYank(buffer.node);
+      } else {
+        if (buffer.parent) {
+          const oldIdx = buffer.parent.children.indexOf(buffer.node);
+          if (oldIdx >= 0) buffer.parent.children.splice(oldIdx, 1);
+        }
+        nodeToInsert = buffer.node;
+      }
+
+      const children = currentChildren();
+      const targetIdx = cursorNode ? children.indexOf(cursorNode) : -1;
+      const insertIndex = targetIdx < 0 ? children.length : before ? targetIdx : targetIdx + 1;
+      children.splice(insertIndex, 0, nodeToInsert);
+
+      if (buffer.kind === "cut") {
+        buffer.parent = currentFolder();
+        buffer.index = insertIndex;
+      }
+
+      cursor = insertIndex;
+      render();
+    }
+
+    // Diffs the live (possibly staged-edited) tree against the
+    // originalParentOf/originalIds snapshot taken by snapshotOriginal(),
+    // producing the ordered list of real chrome.bookmarks calls needed to
+    // bring the real tree in line with what's currently shown. This is the
+    // "shadow diff" DESIGN.md calls for — deriving it from comparing two
+    // tree states rather than hand-tracking a mutable operation log means
+    // every composed case (delete-inside-a-since-deleted-folder, repeated
+    // paste, undo, ...) resolves itself automatically: a node that isn't
+    // reachable from the live tree anymore just never gets visited by the
+    // walk below, full stop.
+    function computeSaveOps() {
+      const seenIds = new Set();
+      const createOps = [];
+      const moveOps = [];
+
+      function walk(node, parentNode) {
+        const parentRef = parentNode.__tempId || parentNode.id;
+        if (node.__pendingCreate) {
+          createOps.push({
+            kind: "create",
+            tempId: node.__tempId,
+            parentId: parentRef,
+            index: parentNode.children.indexOf(node),
+            title: node.title || "",
+            url: node.url
+          });
+        } else {
+          seenIds.add(node.id);
+          const movedIntoPendingParent = !!parentNode.__tempId;
+          const movedToDifferentRealParent = !movedIntoPendingParent && originalParentOf.get(node.id) !== parentNode.id;
+          if (movedIntoPendingParent || movedToDifferentRealParent) {
+            moveOps.push({
+              kind: "move",
+              id: node.id,
+              parentId: parentRef,
+              index: parentNode.children.indexOf(node)
+            });
+          }
+        }
+        (node.children || []).forEach((child) => walk(child, node));
+      }
+
+      const root = folderStack[0];
+      (root.children || []).forEach((child) => walk(child, root));
+
+      const deleteOps = [...originalIds].filter((id) => !seenIds.has(id)).map((id) => ({ kind: "delete", id }));
+
+      // Order matters: deletes first (harmless if redundant — background.js
+      // ignores a delete for an already-gone id); creates next, in the
+      // top-down order the walk above naturally produces (a folder is
+      // always visited, and therefore pushed, before its children); moves
+      // last, since a move's parentId may reference a folder this same
+      // batch just created.
+      return [...deleteOps, ...createOps, ...moveOps];
+    }
+
+    function isDirty() {
+      return computeSaveOps().length > 0;
+    }
+
+    function saveChanges(onDone) {
+      const ops = computeSaveOps();
+      if (!ops.length) {
+        setStatusOverride("Nothing to save.");
+        if (onDone) onDone();
+        return;
+      }
+      setStatusOverride("Saving…");
+      chrome.runtime.sendMessage({ type: "vimscope:apply_bookmark_ops", ops }, (response) => {
+        if (destroyed) return;
+        const errorCount = response?.errors?.length || 0;
+        if (errorCount > 0) console.warn("Vimscope: bookmark save had errors", response.errors);
+        reloadFromReal(errorCount > 0 ? `Saved with ${errorCount} error(s) — see console.` : "Saved.");
+        if (onDone) onDone();
+      });
+    }
+
+    // Re-fetches the whole tree fresh after a save — the simplest way to
+    // get real ids for anything just created and confirm the tree actually
+    // matches what was requested, rather than trying to patch temp ids into
+    // the live tree by hand across a potentially-nested batch. Undo/redo
+    // history is cleared: it references node objects from before the
+    // reload, which the new tree doesn't share identity with.
+    function reloadFromReal(message) {
+      chrome.runtime.sendMessage({ type: "vimscope:get_bookmarks" }, (response) => {
+        if (destroyed) return;
+        const root = response?.tree?.[0];
+        if (!root) return;
+        const pathIds = folderStack.slice(1).map((f) => f.id);
+        const newStack = [root];
+        let node = root;
+        for (const id of pathIds) {
+          const found = (node.children || []).find((c) => c.id === id);
+          if (!found) break;
+          newStack.push(found);
+          node = found;
+        }
+        folderStack = newStack;
+        cursor = Math.min(cursor, Math.max(0, currentChildren().length - 1));
+        snapshotOriginal(root);
+        buffer = null;
+        undoStack = [];
+        redoStack = [];
+        if (message) setStatusOverride(message);
+        render();
+      });
+    }
+
+    function enterCommandMode() {
+      cmdInputEl.value = "";
+      cmdBarEl.style.display = "flex";
+      cmdInputEl.focus();
+    }
+
+    function exitCommandMode() {
+      cmdBarEl.style.display = "none";
+      container.focus();
+    }
+
+    function runCommand(cmd) {
+      if (cmd === "w") {
+        saveChanges();
+      } else if (cmd === "wq") {
+        saveChanges(() => onRequestClose());
+      } else if (cmd === "q") {
+        requestClose();
+      } else if (cmd === "q!") {
+        onRequestClose();
+      } else if (cmd) {
+        setStatusOverride(`Unknown command: :${cmd}`);
+      }
+    }
+
+    function handleCommandInputKey(event) {
+      event.stopPropagation();
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const cmd = cmdInputEl.value.trim();
+        exitCommandMode();
+        runCommand(cmd);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        exitCommandMode();
+      }
+    }
+
+    // Backs bare q/Esc as well as :q — warns (via the status line) instead
+    // of silently discarding staged edits, and requires a second press to
+    // actually close, mirroring the first-press-clears/second-press-closes
+    // convention already used elsewhere in this app (tabs mode's Esc/q,
+    // search-filter clearing, etc.) rather than a native confirm() dialog.
+    function requestClose() {
+      if (!isDirty()) {
+        onRequestClose();
+        return;
+      }
+      if (pendingQuitConfirm) {
+        clearTimeout(pendingQuitConfirmTimer);
+        pendingQuitConfirm = false;
+        onRequestClose();
+        return;
+      }
+      pendingQuitConfirm = true;
+      setStatusOverride("Unsaved changes — press q/Esc again to discard, or :w to save");
+      pendingQuitConfirmTimer = setTimeout(() => {
+        pendingQuitConfirm = false;
+        clearStatusOverride();
+        updateStatus();
+      }, CHORD_TIMEOUT_MS * 3);
+    }
+
     function handleKey(event) {
       event.stopPropagation();
       scheduleIdleFill();
+
+      // Any key other than a repeat q/Esc cancels a pending quit-confirm
+      // and dismisses whatever transient status message is showing —
+      // mirrors the existing pendingG-style "an unrelated key cancels the
+      // pending chord" convention.
+      if (event.key !== "q" && event.key !== "Escape") {
+        if (pendingQuitConfirm) {
+          pendingQuitConfirm = false;
+          clearTimeout(pendingQuitConfirmTimer);
+        }
+        clearStatusOverride();
+      }
 
       if (pendingG) {
         pendingG = false;
@@ -692,6 +1104,24 @@ window.VimscopePicker = (function () {
         if (event.key === "g") {
           event.preventDefault();
           jumpTop();
+        }
+        return;
+      }
+      if (pendingD) {
+        pendingD = false;
+        clearTimeout(pendingDTimer);
+        if (event.key === "d") {
+          event.preventDefault();
+          stageDelete();
+        }
+        return;
+      }
+      if (pendingY) {
+        pendingY = false;
+        clearTimeout(pendingYTimer);
+        if (event.key === "y") {
+          event.preventDefault();
+          stageYank();
         }
         return;
       }
@@ -713,6 +1143,11 @@ window.VimscopePicker = (function () {
       if (event.ctrlKey && event.key === "u") {
         event.preventDefault();
         moveCursor(-10);
+        return;
+      }
+      if (event.ctrlKey && event.key === "r") {
+        event.preventDefault();
+        redo();
         return;
       }
 
@@ -752,6 +1187,36 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           ascend();
           break;
+        case "d":
+          event.preventDefault();
+          pendingD = true;
+          pendingDTimer = setTimeout(() => {
+            pendingD = false;
+          }, CHORD_TIMEOUT_MS);
+          break;
+        case "y":
+          event.preventDefault();
+          pendingY = true;
+          pendingYTimer = setTimeout(() => {
+            pendingY = false;
+          }, CHORD_TIMEOUT_MS);
+          break;
+        case "p":
+          event.preventDefault();
+          pasteBuffer(false);
+          break;
+        case "P":
+          event.preventDefault();
+          pasteBuffer(true);
+          break;
+        case "u":
+          event.preventDefault();
+          undo();
+          break;
+        case ":":
+          event.preventDefault();
+          enterCommandMode();
+          break;
         case "Enter":
           event.preventDefault();
           activateOrOpenAll();
@@ -759,7 +1224,7 @@ window.VimscopePicker = (function () {
         case "Escape":
         case "q":
           event.preventDefault();
-          onRequestClose();
+          requestClose();
           break;
       }
     }
@@ -774,11 +1239,13 @@ window.VimscopePicker = (function () {
         }
         folderStack = [root];
         cursor = 0;
+        snapshotOriginal(root);
         render();
       });
     }
 
     container.addEventListener("keydown", handleKey);
+    cmdInputEl.addEventListener("keydown", handleCommandInputKey);
     load();
 
     return {
@@ -788,8 +1255,12 @@ window.VimscopePicker = (function () {
       destroy() {
         destroyed = true;
         clearTimeout(pendingGTimer);
+        clearTimeout(pendingDTimer);
+        clearTimeout(pendingYTimer);
+        clearTimeout(pendingQuitConfirmTimer);
         clearTimeout(idleFillTimer);
         container.removeEventListener("keydown", handleKey);
+        cmdInputEl.removeEventListener("keydown", handleCommandInputKey);
       }
     };
   }

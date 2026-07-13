@@ -144,6 +144,43 @@ async function handleMessage(message, sender) {
       return { tree };
     }
 
+    // Commits a batch of staged bookmark-mode edits (dd/yy/p/P, see
+    // createBookmarksPicker's computeSaveOps()) to the real chrome.bookmarks
+    // tree. Ops arrive pre-ordered by the caller: deletes, then creates
+    // (parent folders before their children — a create's parentId may
+    // reference an earlier create's tempId in this same batch, resolved via
+    // resolvedIds below), then moves. Each op is applied independently and
+    // failures are collected rather than aborting the batch — a delete
+    // targeting a node that's already gone (e.g. its parent folder was also
+    // deleted in this same batch) is expected and harmless, not a reason to
+    // leave the rest of the batch unapplied.
+    case "vimscope:apply_bookmark_ops": {
+      const resolvedIds = new Map();
+      const resolveParent = (parentId) =>
+        typeof parentId === "string" && parentId.startsWith("pending:") ? resolvedIds.get(parentId) : parentId;
+      const errors = [];
+      for (const op of message.ops || []) {
+        try {
+          if (op.kind === "delete") {
+            await chrome.bookmarks.removeTree(op.id);
+          } else if (op.kind === "create") {
+            const created = await chrome.bookmarks.create({
+              parentId: resolveParent(op.parentId),
+              index: op.index,
+              title: op.title,
+              url: op.url
+            });
+            resolvedIds.set(op.tempId, created.id);
+          } else if (op.kind === "move") {
+            await chrome.bookmarks.move(op.id, { parentId: resolveParent(op.parentId), index: op.index });
+          }
+        } catch (err) {
+          errors.push({ op, error: String(err?.message || err) });
+        }
+      }
+      return { ok: true, errors };
+    }
+
     // Moves an existing tab to just before/after a target tab. Recomputed
     // server-side from fresh indices (never trusts a client-supplied raw
     // index) because chrome.tabs.move's index parameter is resolved AFTER
