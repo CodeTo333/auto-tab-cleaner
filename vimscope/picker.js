@@ -10,6 +10,8 @@ window.VimscopePicker = (function () {
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
   const PREVIEW_MAX_ITEMS_KEY = "vimscopePreviewMaxItems";
   const DEFAULT_PREVIEW_MAX_ITEMS = 60;
+  const BULK_OPEN_CONFIRM_THRESHOLD_KEY = "vimscopeBulkOpenConfirmThreshold";
+  const DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD = 20;
 
   // Some sites (LeetCode, ChatGPT, etc.) enforce a Trusted Types CSP
   // (`require-trusted-types-for 'script'`), which blocks *any* script's
@@ -189,6 +191,7 @@ window.VimscopePicker = (function () {
     let pendingCount = "";
     let relativeNumbersEnabled = false;
     let previewMaxItems = DEFAULT_PREVIEW_MAX_ITEMS;
+    let bulkOpenConfirmThreshold = DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
     let destroyed = false;
     // The currently-rendered window, inclusive — only rows in
     // [windowStart, windowEnd] actually exist as DOM. Recomputed, centered
@@ -272,6 +275,11 @@ window.VimscopePicker = (function () {
     let statusOverride = null;
     let pendingQuitConfirm = false;
     let pendingQuitConfirmTimer = null;
+    // The folder node awaiting a second Enter to confirm opening all its
+    // (recursively counted) bookmarks as tabs — null when nothing's
+    // pending. See activateOrOpenAll().
+    let pendingBulkOpenConfirm = null;
+    let pendingBulkOpenConfirmTimer = null;
 
     // Unified operator+motion state for d/y — dd/yy (whole cursor row),
     // d{n}j/y{n}j and d{n}k/y{n}k (n rows down/up inclusive of cursor),
@@ -301,23 +309,29 @@ window.VimscopePicker = (function () {
           : DEFAULT_PREVIEW_MAX_ITEMS;
       renderPreview();
     });
+    chrome.storage.local.get(BULK_OPEN_CONFIRM_THRESHOLD_KEY).then((result) => {
+      bulkOpenConfirmThreshold =
+        Number.isFinite(result[BULK_OPEN_CONFIRM_THRESHOLD_KEY]) && result[BULK_OPEN_CONFIRM_THRESHOLD_KEY] > 0
+          ? result[BULK_OPEN_CONFIRM_THRESHOLD_KEY]
+          : DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
+    });
 
     setHTML(
       container,
       `
       <div class="status">Vimscope — bookmarks — loading…</div>
-      <div class="search-bar" style="display:none">
-        <span class="search-prefix">:</span>
-        <input class="search-input" type="text" autocomplete="off" spellcheck="false" />
-      </div>
       <div class="bm-layout">
+        <div class="search-bar cmd-bar" style="display:none">
+          <span class="search-prefix">:</span>
+          <input class="search-input" type="text" autocomplete="off" spellcheck="false" />
+        </div>
         <div class="bm-list"></div>
         <div class="bm-preview"></div>
       </div>
     `
     );
     const statusEl = container.querySelector(".status");
-    const cmdBarEl = container.querySelector(".search-bar");
+    const cmdBarEl = container.querySelector(".cmd-bar");
     const cmdInputEl = container.querySelector(".search-input");
     const listEl = container.querySelector(".bm-list");
     const previewEl = container.querySelector(".bm-preview");
@@ -771,11 +785,38 @@ window.VimscopePicker = (function () {
       render();
     }
 
+    // Enter on a folder opens every bookmark inside it (recursively) as a
+    // real tab — fine for a handful, a real hit to memory/responsiveness
+    // for a folder with dozens or hundreds. Above bulkOpenConfirmThreshold
+    // (options-page setting), the first Enter just arms a confirmation
+    // (status-bar message) instead of opening anything; a second Enter on
+    // the *same* folder within the window actually opens it. Moving to a
+    // different folder, or any other key, cancels the pending confirmation
+    // (handled in handleKey) rather than accidentally confirming it later.
     function activateOrOpenAll() {
       const node = currentChildren()[cursor];
       if (!node) return;
       if (node.children) {
-        openAllInFolder(node);
+        if (pendingBulkOpenConfirm === node) {
+          clearTimeout(pendingBulkOpenConfirmTimer);
+          pendingBulkOpenConfirm = null;
+          openAllInFolder(node);
+          return;
+        }
+        const urls = collectBookmarkUrls(node);
+        if (urls.length > bulkOpenConfirmThreshold) {
+          pendingBulkOpenConfirm = node;
+          setStatusOverride(
+            `This will open ${urls.length} tabs — press Enter again to confirm, or any other key to cancel`
+          );
+          pendingBulkOpenConfirmTimer = setTimeout(() => {
+            pendingBulkOpenConfirm = null;
+            clearStatusOverride();
+            updateStatus();
+          }, CHORD_TIMEOUT_MS * 3);
+        } else {
+          openAllInFolder(node);
+        }
       } else if (node.url) {
         openBookmark(node.url);
       }
@@ -1173,6 +1214,13 @@ window.VimscopePicker = (function () {
         }
         clearStatusOverride();
       }
+      // Same idea for a pending large-folder-open confirmation: only a
+      // repeat Enter (checked by identity against the same folder node in
+      // activateOrOpenAll()) confirms it, anything else cancels.
+      if (event.key !== "Enter" && pendingBulkOpenConfirm) {
+        pendingBulkOpenConfirm = null;
+        clearTimeout(pendingBulkOpenConfirmTimer);
+      }
 
       if (pendingG) {
         pendingG = false;
@@ -1377,6 +1425,7 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingQuitConfirmTimer);
+        clearTimeout(pendingBulkOpenConfirmTimer);
         clearTimeout(idleFillTimer);
         container.removeEventListener("keydown", handleKey);
         cmdInputEl.removeEventListener("keydown", handleCommandInputKey);

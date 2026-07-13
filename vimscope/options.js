@@ -9,6 +9,8 @@ const UNDO_CAP_KEY = "vimscopeUndoCap";
 const DEFAULT_UNDO_CAP = 1000;
 const PREVIEW_MAX_ITEMS_KEY = "vimscopePreviewMaxItems";
 const DEFAULT_PREVIEW_MAX_ITEMS = 60;
+const BULK_OPEN_CONFIRM_THRESHOLD_KEY = "vimscopeBulkOpenConfirmThreshold";
+const DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD = 20;
 
 const keepOpenCheckbox = document.getElementById("keep-open");
 const relativeNumbersCheckbox = document.getElementById("relative-numbers");
@@ -17,6 +19,7 @@ const selectionColorInput = document.getElementById("selection-color");
 const cursorStartCheckbox = document.getElementById("cursor-start-active");
 const undoCapInput = document.getElementById("undo-cap");
 const previewMaxItemsInput = document.getElementById("preview-max-items");
+const bulkOpenConfirmThresholdInput = document.getElementById("bulk-open-confirm-threshold");
 
 chrome.storage.local
   .get([
@@ -26,7 +29,8 @@ chrome.storage.local
     SELECTION_COLOR_KEY,
     CURSOR_START_KEY,
     UNDO_CAP_KEY,
-    PREVIEW_MAX_ITEMS_KEY
+    PREVIEW_MAX_ITEMS_KEY,
+    BULK_OPEN_CONFIRM_THRESHOLD_KEY
   ])
   .then((result) => {
     keepOpenCheckbox.checked = !!result[KEEP_OPEN_KEY];
@@ -38,6 +42,9 @@ chrome.storage.local
     previewMaxItemsInput.value = Number.isFinite(result[PREVIEW_MAX_ITEMS_KEY])
       ? result[PREVIEW_MAX_ITEMS_KEY]
       : DEFAULT_PREVIEW_MAX_ITEMS;
+    bulkOpenConfirmThresholdInput.value = Number.isFinite(result[BULK_OPEN_CONFIRM_THRESHOLD_KEY])
+      ? result[BULK_OPEN_CONFIRM_THRESHOLD_KEY]
+      : DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
   });
 
 keepOpenCheckbox.addEventListener("change", () => {
@@ -77,5 +84,15 @@ previewMaxItemsInput.addEventListener("change", () => {
   } else {
     previewMaxItemsInput.value = DEFAULT_PREVIEW_MAX_ITEMS;
     chrome.storage.local.set({ [PREVIEW_MAX_ITEMS_KEY]: DEFAULT_PREVIEW_MAX_ITEMS });
+  }
+});
+
+bulkOpenConfirmThresholdInput.addEventListener("change", () => {
+  const n = parseInt(bulkOpenConfirmThresholdInput.value, 10);
+  if (Number.isFinite(n) && n > 0) {
+    chrome.storage.local.set({ [BULK_OPEN_CONFIRM_THRESHOLD_KEY]: n });
+  } else {
+    bulkOpenConfirmThresholdInput.value = DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
+    chrome.storage.local.set({ [BULK_OPEN_CONFIRM_THRESHOLD_KEY]: DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD });
   }
 });

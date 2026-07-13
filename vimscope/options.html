@@ -118,6 +118,22 @@
 
   <hr />
 
+  <label class="row">
+    <span>Confirm before opening a folder with more than:</span>
+    <input type="number" id="bulk-open-confirm-threshold" min="1" step="1" /> <span>bookmarks</span>
+  </label>
+  <p class="hint">
+    Default 20. Pressing <code>Enter</code> on a bookmark folder opens every bookmark inside
+    it (recursively) as a real tab — for a large folder that can mean dozens or hundreds of
+    tabs opening at once, which is a real hit to memory and browser responsiveness. Above
+    this many bookmarks, you'll need to press <code>Enter</code> a second time to confirm
+    before it actually opens them. Lower this if you want the warning to kick in sooner;
+    raise it (or set it very high) if you're comfortable opening larger folders without
+    confirming.
+  </p>
+
+  <hr />
+
   <p><a href="keybindings.html">Configure global bare-key bindings (open tabs/search/bookmarks from any page) →</a></p>
 
   <hr />

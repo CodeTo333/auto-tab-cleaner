@@ -48,6 +48,14 @@
           flex: 0 0 auto;
           opacity: 0.7;
           font-size: 12px;
+          /* Truncate instead of wrap — a longer status line (e.g. a yank
+             buffer label appearing) must never grow this element's height,
+             since that would shrink .bm-list's available space and shift
+             which rows are in view without the scroll position itself
+             actually changing. */
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
         .search-bar {
           flex: 0 0 auto;
@@ -78,6 +86,23 @@
           display: flex;
           gap: 8px;
           overflow: hidden;
+          /* Positioning context for .cmd-bar (see below) — lets it overlay
+             the top of the list instead of pushing .bm-list/.bm-preview
+             down when it appears, which would otherwise shift which rows
+             are in view without the scroll position itself changing. */
+          position: relative;
+        }
+        /* : command input — a child of .bm-layout (not a normal-flow
+           sibling before it) specifically so showing/hiding it never
+           changes .bm-list's/.bm-preview's available height. Shares
+           .search-bar's cosmetic styling (background/padding/etc.), this
+           class only overrides positioning. */
+        .cmd-bar {
+          position: absolute;
+          top: 0;
+          left: 0;
+          right: 0;
+          z-index: 10;
         }
         .bm-list {
           flex: 1 1 50%;
