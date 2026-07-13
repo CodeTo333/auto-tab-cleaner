@@ -275,6 +275,12 @@ window.VimscopePicker = (function () {
     let statusOverride = null;
     let pendingQuitConfirm = false;
     let pendingQuitConfirmTimer = null;
+    // Set to the in-progress save's Promise while a :w/:wq is awaiting its
+    // chrome.runtime.sendMessage round-trip; null once it resolves. Lets
+    // requestClose() (q/Esc/:q) avoid computing a stale dirty-check against
+    // pre-save state if it's called in the brief window before that
+    // round-trip completes — see requestClose()'s comment.
+    let saveInFlight = null;
     // The folder node awaiting a second Enter to confirm opening all its
     // (recursively counted) bookmarks as tabs — null when nothing's
     // pending. See activateOrOpenAll().
@@ -1082,14 +1088,22 @@ window.VimscopePicker = (function () {
         return;
       }
       setStatusOverride("Saving…");
-      chrome.runtime.sendMessage({ type: "vimscope:apply_bookmark_ops", ops }, (response) => {
-        if (destroyed) return;
-        const errorCount = response?.errors?.length || 0;
-        if (errorCount > 0) console.warn("Vimscope: bookmark save had errors", response.errors);
-        applySaveResults(ops, response?.createdIds || {});
-        setStatusOverride(errorCount > 0 ? `Saved with ${errorCount} error(s) — see console.` : "Saved.");
-        render();
-        if (onDone) onDone();
+      saveInFlight = new Promise((resolveSave) => {
+        chrome.runtime.sendMessage({ type: "vimscope:apply_bookmark_ops", ops }, (response) => {
+          saveInFlight = null;
+          if (destroyed) {
+            resolveSave();
+            if (onDone) onDone();
+            return;
+          }
+          const errorCount = response?.errors?.length || 0;
+          if (errorCount > 0) console.warn("Vimscope: bookmark save had errors", response.errors);
+          applySaveResults(ops, response?.createdIds || {});
+          setStatusOverride(errorCount > 0 ? `Saved with ${errorCount} error(s) — see console.` : "Saved.");
+          render();
+          resolveSave();
+          if (onDone) onDone();
+        });
       });
     }
 
@@ -1182,7 +1196,20 @@ window.VimscopePicker = (function () {
     // actually lost, unlike an unresolved dd/x/d-motion that's still
     // pending when you quit. Explicit, deliberate scope: this is narrower
     // than the original "warn on any unsaved change" spec.
+    //
+    // If a :w/:wq is still awaiting its chrome.runtime.sendMessage
+    // round-trip, defer instead of computing the dirty-check right now —
+    // otherwise a q/Esc pressed in that brief async window would see the
+    // still-pending-delete pre-save state and show a confirmation warning
+    // for a delete that's actually already been saved for real by the time
+    // the message arrives, requiring an unnecessary second press.
     function requestClose() {
+      if (saveInFlight) {
+        saveInFlight.then(() => {
+          if (!destroyed) requestClose();
+        });
+        return;
+      }
       const deleteCount = computeSaveOps().filter((op) => op.kind === "delete").length;
       if (!deleteCount) {
         onRequestClose();

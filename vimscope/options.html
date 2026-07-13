@@ -43,22 +43,56 @@
       margin: 0 0 8px;
     }
     .deleted-row {
+      padding: 4px 0;
+      border-bottom: 1px solid #eee;
+    }
+    .deleted-row-main {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 4px 0;
-      border-bottom: 1px solid #eee;
     }
-    .deleted-row .label {
+    .deleted-row-main .label {
+      flex: 1 1 auto;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      text-align: left;
     }
-    .deleted-row button {
+    /* A deleted folder's row is a <button> (so it's expandable/keyboard-
+       operable) but should read as plain text, not look like a button. */
+    button.label-folder {
+      background: none;
+      border: none;
+      padding: 0;
+      color: inherit;
+      font-family: inherit;
+      font-size: inherit;
+      cursor: pointer;
+    }
+    button.label-folder:hover {
+      text-decoration: underline;
+    }
+    .deleted-arrow {
+      display: inline-block;
+      width: 1em;
+      opacity: 0.6;
+    }
+    .deleted-row-main .restore-btn {
       flex: 0 0 auto;
       font-family: inherit;
       font-size: 12px;
+    }
+    .deleted-contents {
+      margin-top: 4px;
+      font-size: 12px;
+      opacity: 0.8;
+    }
+    .deleted-tree-item {
+      padding: 2px 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .deleted-empty {
       opacity: 0.6;

@@ -115,6 +115,42 @@ function formatRelativeTime(ts) {
   return `${Math.round(diffHr / 24)}d ago`;
 }
 
+// Counts leaf bookmarks (not folders) in a stripped tree node, recursively
+// — matches how the picker's own bulk-open-confirm threshold counts a
+// folder's size, so the number shown here means the same thing.
+function countTreeBookmarks(node) {
+  if (!node.children) return node.url ? 1 : 0;
+  return node.children.reduce((sum, child) => sum + countTreeBookmarks(child), 0);
+}
+
+// Read-only recursive listing of a deleted folder's captured contents —
+// what you get by clicking a deleted folder's row. Indented one level per
+// nesting depth; each nested folder is itself just a label (not further
+// collapsible — these lists are for confirming what would come back on
+// restore, not for browsing at length).
+function renderTreeContents(children, depth) {
+  const container = document.createElement("div");
+  container.className = "deleted-contents";
+  container.style.paddingLeft = `${(depth + 1) * 16}px`;
+  children.forEach((child) => {
+    const item = document.createElement("div");
+    item.className = "deleted-tree-item";
+    if (child.children) {
+      const folderLabel = document.createElement("div");
+      folderLabel.textContent = `\u{1F4C1} ${child.title || "(untitled folder)"}`;
+      item.appendChild(folderLabel);
+      item.appendChild(renderTreeContents(child.children, depth + 1));
+    } else {
+      const bookmarkLabel = document.createElement("div");
+      bookmarkLabel.textContent = child.title || child.url || "(untitled)";
+      if (child.url) bookmarkLabel.title = child.url;
+      item.appendChild(bookmarkLabel);
+    }
+    container.appendChild(item);
+  });
+  return container;
+}
+
 function renderRecentlyDeleted(entries) {
   recentlyDeletedListEl.innerHTML = "";
   if (!entries.length) {
@@ -130,22 +166,61 @@ function renderRecentlyDeleted(entries) {
     .map((entry, index) => ({ entry, index }))
     .reverse()
     .forEach(({ entry, index }) => {
+      const isFolder = !!entry.tree.children;
       const row = document.createElement("div");
       row.className = "deleted-row";
 
-      const label = document.createElement("span");
-      label.className = "label";
+      const main = document.createElement("div");
+      main.className = "deleted-row-main";
+
       const what = entry.title || entry.url || "(untitled)";
-      label.textContent = `${what}${entry.parentTitle ? " — " + entry.parentTitle : ""} (${formatRelativeTime(
-        entry.deletedAt
-      )})`;
-      row.appendChild(label);
+      const context = `${entry.parentTitle ? " — " + entry.parentTitle : ""} (${formatRelativeTime(entry.deletedAt)})`;
 
-      const button = document.createElement("button");
-      button.textContent = "Restore";
-      button.addEventListener("click", () => restoreEntry(index));
-      row.appendChild(button);
+      let label;
+      if (isFolder) {
+        // A folder's row is clickable to expand/collapse its captured
+        // contents — a <button> rather than a <span> so it's keyboard-
+        // operable too, styled back to look like plain text.
+        label = document.createElement("button");
+        label.type = "button";
+        label.className = "label label-folder";
+        const count = countTreeBookmarks(entry.tree);
+        const arrow = document.createElement("span");
+        arrow.className = "deleted-arrow";
+        arrow.textContent = "▸";
+        label.appendChild(arrow);
+        label.appendChild(
+          document.createTextNode(` ${what} (${count} bookmark${count === 1 ? "" : "s"})${context}`)
+        );
 
+        let expanded = false;
+        let contentsEl = null;
+        label.addEventListener("click", () => {
+          expanded = !expanded;
+          arrow.textContent = expanded ? "▾" : "▸";
+          if (expanded) {
+            contentsEl = renderTreeContents(entry.tree.children, 0);
+            row.appendChild(contentsEl);
+          } else if (contentsEl) {
+            contentsEl.remove();
+            contentsEl = null;
+          }
+        });
+      } else {
+        label = document.createElement("span");
+        label.className = "label";
+        label.textContent = `${what}${context}`;
+        if (entry.url) label.title = entry.url;
+      }
+      main.appendChild(label);
+
+      const restoreButton = document.createElement("button");
+      restoreButton.className = "restore-btn";
+      restoreButton.textContent = "Restore";
+      restoreButton.addEventListener("click", () => restoreEntry(index));
+      main.appendChild(restoreButton);
+
+      row.appendChild(main);
       recentlyDeletedListEl.appendChild(row);
     });
 }

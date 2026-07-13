@@ -32,6 +32,10 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Fixed a real bug during testing**: `yy`-ing a bookmark shifted which rows were in view by one, and opening the `:` command bar pushed the whole list down. Same root cause both times — an element (the status line, the command bar) growing/appearing without a fixed height, which shrinks `.bm-list`'s available space exactly like an actual scroll would, even though `scrollTop` never changes. Fixed the status line by making it truncate instead of wrap (`white-space: nowrap` + ellipsis) so its height never grows regardless of message length, and moved the command bar to overlay the list (`position: absolute`) instead of sitting in normal document flow before it.
 
+**Fixed a real bug during testing**: quitting right after `:w` sometimes still needed a second `q`/`Esc` press, even though the delete had genuinely just saved. `:w`'s save is asynchronous — pressing `q` in the brief window before its response arrives saw the pre-save state and warned, even though the delete was already committed a few milliseconds later. Fixed by having `requestClose()` wait for an in-progress save to actually finish before checking whether anything's still unsaved, instead of racing it.
+
+**Added**: a deleted folder's entry on the recently-deleted options page is now expandable — click it to see a recursive listing of what was inside (bookmarks and nested folders), with a bookmark count shown up front, before deciding whether to restore it.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status
