@@ -150,15 +150,27 @@ window.VimscopePicker = (function () {
   // one handleKey would mostly be a pile of mode-checks. Staged editing
   // (:w/:wq/:q/:q!) is step 7 — this is deliberately view-only for now.
   function createBookmarksPicker({ container, windowId, onRequestClose }) {
-    // How many rows at the very top AND bottom of the list get their
-    // favicon requested immediately on render, before anything is
-    // observed/scrolled — top because that's what's on screen at open, and
-    // bottom specifically because G-to-the-end is a very common way to
-    // enter a large folder, and native scroll-triggered loading alone would
-    // otherwise only start requesting those icons after the jump already
-    // happened, which is the "icons trickle in after G" behavior this
-    // avoids.
-    const FAVICON_PRELOAD_EDGE = 30;
+    // Folders at or below this size are rendered in full, exactly as
+    // before — no windowing overhead at all for the common case. Above it,
+    // render() only builds DOM for a WINDOW_MARGIN-sized window around the
+    // cursor instead of every row. This is the actual fix for the
+    // persistent large-folder entry lag: every previous round of fixes
+    // (escapeHtml, getURL caching, deferred relative-number text, dropping
+    // the IntersectionObserver...) still built real DOM for all ~700 rows
+    // on every render() — cheaper per row each time, but still O(folder
+    // size) in total. Only *not building DOM you don't need* actually
+    // bounds that cost by viewport size instead.
+    const VIRTUALIZE_THRESHOLD = 150;
+    // Rows kept rendered above and below the cursor when virtualizing —
+    // generous headroom so ordinary j/k/Ctrl-d/Ctrl-u bursts stay on the
+    // fast (non-rebuilding) path; only a jump larger than this, or holding
+    // a direction long enough to walk off the edge, triggers a rebuild.
+    const WINDOW_MARGIN = 50;
+    // Spacer-height estimate used only before any real row has ever been
+    // measured in this picker session (i.e. the very first render, before
+    // getRowHeight() has anything to measure from) — self-corrects to the
+    // real measured height immediately after.
+    const FALLBACK_ROW_HEIGHT = 28;
     // Once the list has sat idle (no keypress) this long, start filling in
     // every remaining not-yet-loaded favicon in the background — there's no
     // reason not to, since anything still in this folder will likely be
@@ -178,21 +190,38 @@ window.VimscopePicker = (function () {
     let relativeNumbersEnabled = false;
     let previewMaxItems = DEFAULT_PREVIEW_MAX_ITEMS;
     let destroyed = false;
-    // Row elements (and, when relative numbers are on, their number spans)
-    // cached at render() time, indexed by row index — every DOM
-    // node here is created once per full render. Cursor movement then
-    // never has to search the DOM at all (no querySelector/querySelectorAll),
-    // which is what made large folders feel sluggish on rapid keypresses:
-    // that search cost scales with total folder size, not with what's
-    // actually on screen, so it was invisible in a 20-item folder and very
-    // noticeable in a 747-item one.
+    // The currently-rendered window, inclusive — only rows in
+    // [windowStart, windowEnd] actually exist as DOM. Recomputed, centered
+    // on the cursor, on every render(). For folders at or below
+    // VIRTUALIZE_THRESHOLD this always just covers the whole folder.
+    let windowStart = 0;
+    let windowEnd = -1;
+    let cachedRowHeight = null;
+    // rowEls/relativeSpanEls/faviconImgEls are sized to the FULL folder
+    // (currentChildren().length) but sparse — only indices inside the
+    // current window are ever populated; everything else stays `undefined`
+    // (not yet resolved) until a window that includes them is rendered.
+    // Every lookup already goes through a lazy getter (getRelativeSpan/
+    // getFaviconImg) or direct array access guarded with `?.`, both of
+    // which treat a missing entry as "not currently on screen" rather than
+    // an error — exactly the right behavior for a virtualized row.
     let rowEls = [];
     let relativeSpanEls = [];
     let faviconImgEls = [];
+    // Detached Image() objects created purely to warm the browser's HTTP
+    // cache for off-window rows (see runIdleFillBatch()) — kept referenced
+    // here for the picker's lifetime so nothing gets garbage-collected
+    // mid-request before its fetch completes.
+    let warmingImages = [];
     // Favicon loading state for the current folder's rows — see
-    // setupFavicons()/loadFavicon()/scheduleIdleFill() below.
+    // runIdleFillBatch()/loadFavicon()/scheduleIdleFill() below.
     let idleFillTimer = null;
     let idleFillIndex = 0;
+    // Which folder idleFillIndex's progress belongs to — lets render()
+    // distinguish "the folder actually changed, restart the fill from the
+    // top" from "just a same-folder window rebuild, keep going from where
+    // the fill already got to."
+    let idleFillFolderId = null;
 
     chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
       relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
@@ -241,16 +270,16 @@ window.VimscopePicker = (function () {
     }
 
     // Deferred — used by the main list. Ships with a blank placeholder src
-    // and the real URL parked in data-favicon-src; loadEdgeFavicons()/
-    // loadFaviconsInViewport() (see below) decide when each row's real icon
-    // actually loads. Tried the browser's native loading="lazy" first, but
-    // it behaved unreliably in this content-script-overlay/Shadow DOM
-    // context (favicons intermittently never loading at all); also tried a
-    // self-managed IntersectionObserver, but observing hundreds of rows
-    // added continuous browser-side bookkeeping that visibly competed with
-    // keydown handling during fast navigation. What's here now is simpler
-    // than either: a direct, bounded viewport check run only when the
-    // cursor actually moves.
+    // and the real URL parked in data-favicon-src; loadFaviconsInViewport()
+    // (see below) decides when each row's real icon actually loads. Tried
+    // the browser's native loading="lazy" first, but it behaved unreliably
+    // in this content-script-overlay/Shadow DOM context (favicons
+    // intermittently never loading at all); also tried a self-managed
+    // IntersectionObserver, but observing hundreds of rows added continuous
+    // browser-side bookkeeping that visibly competed with keydown handling
+    // during fast navigation. What's here now is simpler than either: a
+    // direct, bounded viewport check run only when the cursor actually
+    // moves (or a render happens).
     function iconHtmlLazy(node) {
       if (!node.url) return `<span class="bm-icon bm-folder-icon">▸</span>`;
       return `<img class="bm-icon favicon" src="${FAVICON_BLANK}" data-favicon-src="${escapeHtml(
@@ -325,43 +354,87 @@ window.VimscopePicker = (function () {
       rowEls[cursor]?.scrollIntoView({ block: "nearest" });
     }
 
-    // Full rebuild — every row's DOM (including its favicon <img>) gets
-    // recreated. Necessary whenever the underlying children actually change
-    // (folder navigation, initial load), but far too expensive to run on
-    // every single cursor keystroke in a folder with hundreds of items —
-    // that was the actual cause of the reported lag, not "just text."
+    // Full rebuild of the current window — called whenever the underlying
+    // children actually change (folder navigation, initial load) or the
+    // cursor moves outside the currently-rendered window. Never called on
+    // every keystroke; see updateCursor() for the fast path used instead
+    // when the cursor stays within the window. Builds DOM only
+    // for [windowStart, windowEnd], a bounded window centered on the
+    // cursor, instead of every row in the folder. Two spacer <div>s (real
+    // elements with an inline pixel height) stand in for the rows above and
+    // below the window, so the scrollbar and scroll position behave exactly
+    // as if the whole folder were rendered — listEl.scrollTop is real and
+    // accurate, computeViewportRange() below needs no changes at all.
+    // windowStart/windowEnd always span the entire folder when it's at or
+    // under VIRTUALIZE_THRESHOLD, so small/medium folders behave exactly as
+    // before (every row real, spacers both zero height).
     function render() {
       const children = currentChildren();
-      if (!children.length) {
+      const n = children.length;
+      if (!n) {
         setHTML(listEl, `<div class="empty">Empty folder</div>`);
         rowEls = [];
         relativeSpanEls = [];
         faviconImgEls = [];
+        windowStart = 0;
+        windowEnd = -1;
       } else {
-        setHTML(listEl, children.map((node, index) => renderRow(node, index)).join(""));
-        // listEl's direct children are exactly the row divs, in index order
-        // — reading them straight off the DOM once here is cheaper than,
-        // and gives the exact same result as, a data-index query per row.
-        rowEls = Array.from(listEl.children);
-        // Both sized but empty — filled lazily, on first actual request,
-        // by getRelativeSpan()/getFaviconImg() below. Eagerly
-        // querySelector-ing every row here (as this used to do, for both)
-        // was pure wasted work for anything outside the viewport, and was
-        // blocking the browser from painting the rows that WERE already
-        // ready to show — entering/leaving a 747-item folder felt delayed
-        // for exactly this reason, even though everything actually on
-        // screen was already fully built.
-        relativeSpanEls = relativeNumbersEnabled ? new Array(rowEls.length) : [];
-        faviconImgEls = new Array(rowEls.length);
+        windowStart = n <= VIRTUALIZE_THRESHOLD ? 0 : Math.max(0, cursor - WINDOW_MARGIN);
+        windowEnd = n <= VIRTUALIZE_THRESHOLD ? n - 1 : Math.min(n - 1, cursor + WINDOW_MARGIN);
+
+        const rowH = cachedRowHeight || FALLBACK_ROW_HEIGHT;
+        const topSpacerPx = windowStart * rowH;
+        const bottomSpacerPx = (n - 1 - windowEnd) * rowH;
+
+        let html = `<div class="bm-list-spacer" style="height:${topSpacerPx}px"></div>`;
+        for (let i = windowStart; i <= windowEnd; i++) html += renderRow(children[i], i);
+        html += `<div class="bm-list-spacer" style="height:${bottomSpacerPx}px"></div>`;
+        setHTML(listEl, html);
+
+        // listEl's direct children are [topSpacer, row(windowStart), ...,
+        // row(windowEnd), bottomSpacer] — a fixed +1 offset for the leading
+        // spacer, always present even when its height is 0.
+        const domChildren = Array.from(listEl.children);
+        rowEls = new Array(n);
+        for (let i = windowStart; i <= windowEnd; i++) {
+          rowEls[i] = domChildren[1 + (i - windowStart)];
+        }
+        relativeSpanEls = relativeNumbersEnabled ? new Array(n) : [];
+        faviconImgEls = new Array(n);
+        // Refine the estimate from a real, just-rendered row for next time
+        // — only matters once, since every row shares the same CSS height.
+        if (rowEls[windowStart]) cachedRowHeight = rowEls[windowStart].offsetHeight;
       }
       renderPreview();
       updateStatus();
       scrollActiveIntoView();
       updateRelativeNumbers(); // fills in the blank spans left by renderRow(), viewport-bounded
-      loadEdgeFavicons();
       loadFaviconsInViewport();
-      idleFillIndex = 0; // fresh folder — start any background fill from the top
+
+      // Only a genuine folder change restarts the idle-fill walk from the
+      // top — a same-folder window rebuild (cursor moved far enough to
+      // need a new window) should pick up the background fill where it
+      // left off, not throw away that progress.
+      const folderId = currentFolder()?.id ?? null;
+      if (folderId !== idleFillFolderId) {
+        idleFillFolderId = folderId;
+        idleFillIndex = 0;
+      }
       scheduleIdleFill();
+    }
+
+    // If the cursor just moved outside the currently-rendered window,
+    // rebuild it (centered on the new cursor) and return true — callers
+    // skip the updateCursor() fast path in that case, since render()
+    // already did everything a rebuild needs (scroll, relative numbers,
+    // favicons, preview, status). Returns false when the existing window
+    // still covers the cursor, meaning the fast path applies as normal.
+    function ensureCursorInWindow() {
+      if (cursor < windowStart || cursor > windowEnd) {
+        render();
+        return true;
+      }
+      return false;
     }
 
     // Lazily resolves and caches a row's relative-number span on first
@@ -395,35 +468,23 @@ window.VimscopePicker = (function () {
     // currently visible-ish. Returns null if there's nothing to compute
     // against yet.
     function computeViewportRange(buffer) {
-      const rowH = rowEls[0]?.offsetHeight;
+      // cachedRowHeight, not a measurement off rowEls[0] — row 0 may not
+      // even be in the currently-rendered window once virtualized.
+      const rowH = cachedRowHeight;
       if (!rowH || !rowEls.length) return null;
       return {
-        start: Math.max(0, Math.floor(listEl.scrollTop / rowH) - buffer),
-        end: Math.min(rowEls.length - 1, Math.ceil((listEl.scrollTop + listEl.clientHeight) / rowH) + buffer)
+        start: Math.max(windowStart, Math.floor(listEl.scrollTop / rowH) - buffer),
+        end: Math.min(windowEnd, Math.ceil((listEl.scrollTop + listEl.clientHeight) / rowH) + buffer)
       };
     }
 
-    // Top/bottom FAVICON_PRELOAD_EDGE rows — top because that's on screen
-    // at open, bottom specifically because G-to-the-end is a common way to
-    // enter a large folder and its icons shouldn't have to trickle in
-    // after the jump. Bounded by FAVICON_PRELOAD_EDGE, not folder size, so
-    // this is cheap regardless of how big the folder is.
-    function loadEdgeFavicons() {
-      const edge = FAVICON_PRELOAD_EDGE;
-      const n = rowEls.length;
-      for (let i = 0; i < n && i < edge; i++) loadFavicon(getFaviconImg(i));
-      for (let i = Math.max(edge, n - edge); i < n; i++) loadFavicon(getFaviconImg(i));
-    }
-
     // Loads favicons for whatever's currently in (or near) the scroll
-    // viewport — same range as updateRelativeNumbers, reused here rather
-    // than an IntersectionObserver. An observer sounded like the "correct"
-    // tool for this, but observing hundreds of rows meant continuous
-    // browser-side intersection bookkeeping that turned out to visibly
-    // compete with keydown handling during fast j/k — worse than not lazy
-    // loading at all. This direct, bounded check on every render()/
-    // updateCursor() call is simpler and doesn't run at all when the user
-    // isn't actually moving.
+    // viewport, within the rendered window. No separate "eager-load the
+    // edges" step is needed anymore now that the list is virtualized: the
+    // window is always centered on the cursor, so entering a folder (cursor
+    // at 0) already renders the top, and G-to-the-end (cursor at the last
+    // row) already renders the bottom — the thing that used to need special
+    // handling now just falls out of how windowing works.
     function loadFaviconsInViewport() {
       const range = computeViewportRange(15);
       if (!range) return;
@@ -435,19 +496,35 @@ window.VimscopePicker = (function () {
     // Loads a bounded batch of whatever's still unloaded, then reschedules
     // itself a short beat later until the whole folder is warm — draining
     // in small batches rather than all at once keeps this from blocking a
-    // keypress that interrupts it partway through.
+    // keypress that interrupts it partway through. Under virtualization,
+    // most indices this walks over have no rendered row at all (they're
+    // outside the current window) — for those there's no <img> to point at
+    // a real URL, so instead a detached Image() is used purely to warm the
+    // browser's HTTP cache for that favicon. When a window rebuild later
+    // actually renders that row, setting its real <img>'s src resolves
+    // from that warm cache near-instantly instead of a fresh fetch — same
+    // end result ("sit in the folder, everything's ready when you get
+    // there") without needing every row to exist as DOM up front.
     function runIdleFillBatch() {
       if (destroyed) return;
+      const children = currentChildren();
       let loadedInBatch = 0;
-      while (idleFillIndex < rowEls.length && loadedInBatch < FAVICON_IDLE_BATCH) {
-        const img = getFaviconImg(idleFillIndex);
-        if (img && !img.dataset.loaded) {
-          loadFavicon(img);
+      while (idleFillIndex < children.length && loadedInBatch < FAVICON_IDLE_BATCH) {
+        const node = children[idleFillIndex];
+        if (node.url) {
+          const img = getFaviconImg(idleFillIndex);
+          if (img) {
+            if (!img.dataset.loaded) loadFavicon(img);
+          } else {
+            const warmer = new Image();
+            warmer.src = faviconUrlFor(node.url);
+            warmingImages.push(warmer);
+          }
           loadedInBatch++;
         }
         idleFillIndex++;
       }
-      if (idleFillIndex < rowEls.length) {
+      if (idleFillIndex < children.length) {
         idleFillTimer = setTimeout(runIdleFillBatch, 50);
       }
     }
@@ -455,12 +532,12 @@ window.VimscopePicker = (function () {
     // Any keypress cancels/reschedules this — the fill only actually runs
     // once the folder has sat untouched for FAVICON_IDLE_DELAY_MS, so it
     // never competes with active navigation. Does NOT reset idleFillIndex
-    // (only render() does, for a genuinely new folder) — a keypress should
-    // just postpone the fill, not throw away whatever progress it already
-    // made through the list.
+    // (only render() does, and only on a genuine folder change — see its
+    // idleFillFolderId check) — a keypress should just postpone the fill,
+    // not throw away whatever progress it already made through the list.
     function scheduleIdleFill() {
       clearTimeout(idleFillTimer);
-      if (!rowEls.length) return;
+      if (!currentChildren().length) return;
       idleFillTimer = setTimeout(runIdleFillBatch, FAVICON_IDLE_DELAY_MS);
     }
 
@@ -503,19 +580,26 @@ window.VimscopePicker = (function () {
       updateStatus();
     }
 
+    // Every cursor-movement function follows the same pattern: move
+    // cursor, then either rebuild the window (if the new position fell
+    // outside it — ensureCursorInWindow() already did everything a
+    // rebuild needs) or take the existing fast path (both old and new
+    // position are guaranteed still in-window at that point).
     function moveCursor(delta) {
       const n = currentChildren().length;
       if (!n) return;
       const prev = cursor;
       cursor = Math.max(0, Math.min(n - 1, cursor + delta));
-      if (cursor !== prev) updateCursor(prev);
+      if (cursor === prev) return;
+      if (!ensureCursorInWindow()) updateCursor(prev);
     }
 
     function jumpTop() {
       if (!currentChildren().length) return;
       const prev = cursor;
       cursor = 0;
-      if (cursor !== prev) updateCursor(prev);
+      if (cursor === prev) return;
+      if (!ensureCursorInWindow()) updateCursor(prev);
     }
 
     function jumpBottom() {
@@ -523,7 +607,8 @@ window.VimscopePicker = (function () {
       if (!n) return;
       const prev = cursor;
       cursor = n - 1;
-      if (cursor !== prev) updateCursor(prev);
+      if (cursor === prev) return;
+      if (!ensureCursorInWindow()) updateCursor(prev);
     }
 
     function jumpToRowNumber(n) {
@@ -531,7 +616,8 @@ window.VimscopePicker = (function () {
       if (!len) return;
       const prev = cursor;
       cursor = Math.max(0, Math.min(len - 1, n - 1));
-      if (cursor !== prev) updateCursor(prev);
+      if (cursor === prev) return;
+      if (!ensureCursorInWindow()) updateCursor(prev);
     }
 
     function openBookmark(url) {

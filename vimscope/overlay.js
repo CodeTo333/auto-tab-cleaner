@@ -83,6 +83,14 @@
           flex: 1 1 50%;
           overflow-y: auto;
         }
+        /* Stand-ins for the off-window rows in a virtualized (large-folder)
+           render — height set inline per render, keeping scroll position
+           and scrollbar proportion accurate without those rows actually
+           existing as DOM. flex-shrink: 0 is defensive only; .bm-list
+           itself isn't a flex container, so this has no effect today. */
+        .bm-list-spacer {
+          flex-shrink: 0;
+        }
         .bm-preview {
           flex: 1 1 50%;
           overflow-y: auto;
