@@ -44,6 +44,18 @@ window.VimscopePicker = (function () {
     return div.innerHTML.replace(/"/g, "&quot;");
   }
 
+  // Chrome's internal favicon database, keyed by page URL rather than by
+  // tab — works for chrome://, chrome-extension://, and any other scheme,
+  // not just http(s), which is exactly the gap `tab.favIconUrl` leaves:
+  // Chrome doesn't populate favIconUrl for privileged pages even though its
+  // own tab strip clearly has an icon for them from somewhere. Requires
+  // "_favicon/*" under web_accessible_resources (see manifest.json) since
+  // this is requested from the content-script overlay, not an extension
+  // page — a foreign-origin request otherwise gets silently blocked.
+  function faviconUrlFor(url) {
+    return chrome.runtime.getURL("/_favicon/") + "?pageUrl=" + encodeURIComponent(url) + "&size=16";
+  }
+
   // Lightweight fzf-style fuzzy subsequence scorer: query chars must appear
   // in order in the haystack (case-insensitive), contiguous runs score
   // increasingly higher, a gap resets the run. Returns null (no match) if
@@ -162,10 +174,6 @@ window.VimscopePicker = (function () {
 
     function currentChildren() {
       return currentFolder()?.children || [];
-    }
-
-    function faviconUrlFor(url) {
-      return chrome.runtime.getURL("/_favicon/") + "?pageUrl=" + encodeURIComponent(url) + "&size=16";
     }
 
     function iconHtml(node) {
@@ -606,9 +614,17 @@ window.VimscopePicker = (function () {
           listEl,
           visibleTabs
             .map((tab, index) => {
-              const favicon = tab.favIconUrl
-                ? `<img class="favicon" src="${escapeHtml(tab.favIconUrl)}" />`
-                : `<span class="favicon favicon-placeholder"></span>`;
+              // tab.favIconUrl comes back empty for privileged pages (chrome://,
+              // chrome-extension://) even though the browser's own tab strip
+              // clearly has an icon for them from somewhere — that "somewhere"
+              // is Chrome's internal favicon database, keyed by page URL
+              // rather than by tab, which the _favicon endpoint (already used
+              // unconditionally by bookmarks mode) exposes for any URL scheme,
+              // not just http(s). Falls back to it instead of a blank
+              // placeholder whenever favIconUrl is missing.
+              const favicon = `<img class="favicon" src="${escapeHtml(
+                tab.favIconUrl || faviconUrlFor(tab.url)
+              )}" />`;
               // Reflects whichever kind is CURRENTLY active — the kind being typed
               // (searchMode) if a search bar is open, otherwise the committed one.
               // Using committedKind alone here was the bug: it doesn't update until
