@@ -233,6 +233,22 @@
   <hr />
 
   <label class="row">
+    <span>Bookmarks — confirm before <code>D</code> deletes more than:</span>
+    <input type="number" id="bulk-delete-confirm-threshold" min="1" step="1" /> <span>bookmarks</span>
+  </label>
+  <p class="hint">
+    Default 20. <code>D</code> in bookmarks mode closes the cursor row through the end of the
+    current folder, inclusive — for a folder with several large subfolders that can mean
+    permanently deleting dozens or hundreds of bookmarks at once. Above this many bookmarks
+    (counted recursively), you'll need to press <code>D</code> a second time to confirm
+    before it actually deletes them. Lower this if you want the warning to kick in sooner;
+    raise it (or set it very high) if you're comfortable deleting larger ranges without
+    confirming.
+  </p>
+
+  <hr />
+
+  <label class="row">
     <span>Tab history (<code>o</code>/<code>O</code>) limit per window:</span>
     <input type="number" id="tab-history-limit" min="1" step="1" />
   </label>

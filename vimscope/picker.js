@@ -12,6 +12,8 @@ window.VimscopePicker = (function () {
   const DEFAULT_PREVIEW_MAX_ITEMS = 60;
   const BULK_OPEN_CONFIRM_THRESHOLD_KEY = "vimscopeBulkOpenConfirmThreshold";
   const DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD = 20;
+  const BULK_DELETE_CONFIRM_THRESHOLD_KEY = "vimscopeBulkDeleteConfirmThreshold";
+  const DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD = 20;
   // Written by background.js's chrome.tabs.onActivated listener (see there
   // for why); read directly here via chrome.storage.session, since content
   // scripts can access chrome.storage without a message-passing relay,
@@ -197,6 +199,7 @@ window.VimscopePicker = (function () {
     let relativeNumbersEnabled = false;
     let previewMaxItems = DEFAULT_PREVIEW_MAX_ITEMS;
     let bulkOpenConfirmThreshold = DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
+    let bulkDeleteConfirmThreshold = DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD;
     let destroyed = false;
     // The currently-rendered window, inclusive — only rows in
     // [windowStart, windowEnd] actually exist as DOM. Recomputed, centered
@@ -310,6 +313,14 @@ window.VimscopePicker = (function () {
     // pending. See activateOrOpenAll().
     let pendingBulkOpenConfirm = null;
     let pendingBulkOpenConfirmTimer = null;
+    // True while a D awaits a second D to confirm deleting more than
+    // bulkDeleteConfirmThreshold (recursively counted) bookmarks — a simple
+    // boolean rather than an object-identity check like
+    // pendingBulkOpenConfirm, since D always targets "cursor to the end of
+    // whatever folder is currently open," not a specific row that could be
+    // ambiguous between two presses. See stageDeleteToEnd().
+    let pendingBulkDeleteConfirm = false;
+    let pendingBulkDeleteConfirmTimer = null;
 
     // Unified operator+motion state for d/y — dd/yy (whole cursor row),
     // d{n}j/y{n}j and d{n}k/y{n}k (n rows down/up inclusive of cursor),
@@ -348,6 +359,12 @@ window.VimscopePicker = (function () {
         Number.isFinite(result[BULK_OPEN_CONFIRM_THRESHOLD_KEY]) && result[BULK_OPEN_CONFIRM_THRESHOLD_KEY] > 0
           ? result[BULK_OPEN_CONFIRM_THRESHOLD_KEY]
           : DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
+    });
+    chrome.storage.local.get(BULK_DELETE_CONFIRM_THRESHOLD_KEY).then((result) => {
+      bulkDeleteConfirmThreshold =
+        Number.isFinite(result[BULK_DELETE_CONFIRM_THRESHOLD_KEY]) && result[BULK_DELETE_CONFIRM_THRESHOLD_KEY] > 0
+          ? result[BULK_DELETE_CONFIRM_THRESHOLD_KEY]
+          : DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD;
     });
 
     setHTML(
@@ -1082,9 +1099,37 @@ window.VimscopePicker = (function () {
     // buffer, like x — not a cut, so nothing here can be pasted back) of a
     // fixed range rather than a bare/selection-aware target set. Doesn't
     // take a count, same as tabs mode's D.
+    //
+    // Above bulkDeleteConfirmThreshold (options-page setting, counted
+    // recursively — a handful of rows can still contain hundreds of
+    // bookmarks if any of them are folders, same convention as
+    // activateOrOpenAll()'s bulk-open-confirm), the first D just arms a
+    // confirmation (status-bar message) instead of deleting anything; a
+    // second D within the window actually deletes. Any other key cancels
+    // the pending confirmation (handled in handleKey), same pattern as
+    // pendingBulkOpenConfirm/pendingQuitConfirm.
     function stageDeleteToEnd() {
       const children = currentChildren();
       if (!children.length) return;
+      if (pendingBulkDeleteConfirm) {
+        clearTimeout(pendingBulkDeleteConfirmTimer);
+        pendingBulkDeleteConfirm = false;
+        deleteRange(cursor, children.length - 1, false);
+        return;
+      }
+      const count = children.slice(cursor).reduce((sum, n) => sum + collectBookmarkUrls(n).length, 0);
+      if (count > bulkDeleteConfirmThreshold) {
+        pendingBulkDeleteConfirm = true;
+        setStatusOverride(
+          `This will delete ${count} bookmark${count === 1 ? "" : "s"} — press D again to confirm, or any other key to cancel`
+        );
+        pendingBulkDeleteConfirmTimer = setTimeout(() => {
+          pendingBulkDeleteConfirm = false;
+          clearStatusOverride();
+          updateStatus();
+        }, CHORD_TIMEOUT_MS * 3);
+        return;
+      }
       deleteRange(cursor, children.length - 1, false);
     }
 
@@ -1447,6 +1492,12 @@ window.VimscopePicker = (function () {
         pendingBulkOpenConfirm = null;
         clearTimeout(pendingBulkOpenConfirmTimer);
       }
+      // Same idea for a pending bulk-delete (D) confirmation: only a
+      // repeat D confirms it, anything else cancels.
+      if (event.key !== "D" && pendingBulkDeleteConfirm) {
+        pendingBulkDeleteConfirm = false;
+        clearTimeout(pendingBulkDeleteConfirmTimer);
+      }
 
       if (pendingG) {
         pendingG = false;
@@ -1672,6 +1723,7 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingQuitConfirmTimer);
         clearTimeout(pendingBulkOpenConfirmTimer);
+        clearTimeout(pendingBulkDeleteConfirmTimer);
         clearTimeout(idleFillTimer);
         container.removeEventListener("keydown", handleKey);
         cmdInputEl.removeEventListener("keydown", handleCommandInputKey);
