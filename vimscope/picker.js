@@ -232,21 +232,29 @@ window.VimscopePicker = (function () {
       scrollActiveIntoView();
     }
 
+    // Relative numbers change on every row on every cursor move, but that's
+    // just a text-content update per row — cheap. Does NOT touch favicon
+    // <img> elements at all, so it stays fast even in a 700+ item folder.
+    function updateRelativeNumbers() {
+      if (!relativeNumbersEnabled) return;
+      listEl.querySelectorAll(".row[data-index]").forEach((rowEl) => {
+        const idx = parseInt(rowEl.getAttribute("data-index"), 10);
+        const span = rowEl.querySelector(".rownum.relative");
+        if (span) span.textContent = Math.abs(idx - cursor);
+      });
+    }
+
     // Fast path for cursor movement: touches only the two rows whose
-    // .active class actually changed, instead of rebuilding the whole list
-    // (and re-decoding every favicon image) on every j/k/gg/G/Ctrl-d/Ctrl-u
-    // press. Falls back to a full render when relative numbers are on,
-    // since that mode genuinely changes every row's displayed number, not
-    // just which one is active.
+    // .active class actually changed (plus, if relative numbers are on, a
+    // textContent-only pass over every row's number span) instead of
+    // rebuilding the whole list — and re-decoding every favicon image —
+    // on every j/k/gg/G/Ctrl-d/Ctrl-u press.
     function updateCursor(prevCursor) {
-      if (relativeNumbersEnabled) {
-        render();
-        return;
-      }
       const prevEl = listEl.querySelector('[data-index="' + prevCursor + '"]');
       const nextEl = listEl.querySelector('[data-index="' + cursor + '"]');
       if (prevEl) prevEl.classList.remove("active");
       if (nextEl) nextEl.classList.add("active");
+      updateRelativeNumbers();
       scrollActiveIntoView();
       renderPreview();
       updateStatus();

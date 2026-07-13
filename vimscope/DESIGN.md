@@ -108,6 +108,21 @@ Implement this as a small explicit state machine (not a pile of ifs) — e.g. a 
 
 **Known limitation — global shortcut collisions** *(noted 2026-07-12)*: any key combo another extension has registered as a `chrome.commands` shortcut (e.g. Ctrl-D remapped by Dark Reader) is intercepted by Chrome at the browser level before it's ever delivered to the page as a DOM `keydown` — Vimscope's `preventDefault`/`stopPropagation` never even get a chance to run for that combo, and there is no extension API to see or override another extension's registered shortcut. This isn't fixable from inside Vimscope. If a user hits this, the fix is on their end: rebind or clear the colliding shortcut at `brave://extensions/shortcuts`. Not a reason to avoid vim-conventional keys like `Ctrl-d`/`Ctrl-u` by default — just a real constraint worth knowing about.
 
+### Remappable in-picker keymap *(planned, not yet built — requested 2026-07-12)*
+
+Distinct from `keybindings.html`'s existing global bare-key remapping (which only covers the three page-wide triggers — open tabs/search/bookmarks — on the content-script experiment branch). This is about making the vim-style keys *inside* the picker itself user-configurable: `j`/`k`/`gg`/`G`/`dd`/`yy`/`D`/`p`/`P`/`x`/`u`/`Ctrl-r`/etc., all ~30 of them across both modes.
+
+**Performance**: negligible. A `keymap[event.key] → actionName` lookup, then dispatch on `actionName`, costs nothing meaningful next to the DOM work already happening per keystroke (see the render-vs-updateCursor split above, which is where the actual cost lives). Remapping is not a reason to avoid this.
+
+**The real cost is architectural, not runtime.** Both `handleKey` implementations (tabs-mode and bookmarks-mode, in `picker.js`) are currently a `switch (event.key)` over literal characters, interleaved with a few small state machines — the `pendingOperator`/`pendingOperatorCount`/`pendingOperatorG` chain that composes `d`/`y` with `d`/`y`/`g`/`j`/`k` for `dd`/`dgg`/`d5j`/etc., and the `pendingG` chord timer for `gg`. Doing this well means:
+
+- **Separating actions from keys.** Every `case "j":` becomes an action name (`moveDown`) resolved through a user's keymap, not a literal character check. Mechanical but touches both `handleKey` functions end to end.
+- **Deciding what a "binding" is.** Is `dd` one atomic binding (its own action name), or does the operator+motion grammar become generic — an *operator* key (`d`) composing with any *motion* key (`j`/`k`/`gg`/`5j`), the way vim itself treats `d` + any motion, including ones Vimscope doesn't hardcode today? The generic version is more powerful and more "actually vim," but is a different, larger piece of engineering than paper over the existing hardcoded `dd`/`d{n}j`/`d{n}k`/`dgg` cases with a lookup table.
+- **Collision handling.** Two actions bound to the same key needs a defined behavior (reject at save time vs. last-wins), and remapping has to coexist with search-mode's own near-total claim on the alphabet (typing a filter query) without letting a remapped normal-mode key leak into text entry.
+- **Two separate keymaps** (tabs mode, bookmarks mode) or one shared one — bookmarks mode doesn't have `dd`/`yy`/bulk-select yet (staged editing is §4's Bookmarks-mode section / step 7), so a shared keymap has to tolerate "this action doesn't apply in this mode" gracefully.
+
+**Recommendation**: scope this as its own build step, after step 7 (bookmarks staged editing) rather than folded into it — remapping bookmarks-mode actions that don't exist yet is premature. Worth designing the action-list and the keymap data model (a `chrome.storage.local`-backed `{ actionName: key }` map per mode, plus a settings-page editor, likely modeled after `keybindings.html`'s existing single-key-input pattern) before writing dispatch code, the same way step 7's staged-diff layer is called out for its own isolated design-and-test pass in §12.
+
 ### Tabs mode — window scoping *(resolved)*
 
 Default: the picker lists only the tabs of the currently focused window (the launch window) — not every tab across every window. This is window-scoped by default, with an opt-in toggle for the broader view.
@@ -367,6 +382,7 @@ User presses hotkey
 12. Extension-owned `blank.html` and wiring it into the empty-list fallback + picker auto-reopen.
 13. Window scoping: current-window-only default, all-windows toggle with numbered headers, 1-9 jump, `dd`-closes-window/`x`-no-op on headers, `window_close` undo entry.
 14. Polish: redo (`Ctrl-r`), Esc-to-close, edge cases (empty tab list, deeply nested bookmark folders, very long titles, tabs with no favicon).
+15. Remappable in-picker keymap (`j`/`k`/`dd`/`yy`/`D`/etc., both modes) — after step 7, since it needs bookmarks-mode actions that don't exist until staged editing lands. See §4's "Remappable in-picker keymap" note for the design questions to resolve first.
 
 ## 13. Resolved Decisions Log
 
@@ -401,4 +417,4 @@ User presses hotkey
 
 ## 14. Still Open
 
-Nothing currently open — all §14 items from the original spec were resolved on 2026-07-12 (see §13).
+- **Remappable in-picker keymap** *(requested 2026-07-12)*: making `j`/`k`/`dd`/`yy`/`D`/etc. user-configurable, not just the three global bare-key triggers `keybindings.html` already covers. See §4's "Remappable in-picker keymap" subsection for the design questions (action/key separation, generic operator+motion composition vs. hardcoded pairs, collision handling, per-mode keymaps) that need resolving before implementation starts. Scoped as build-order step 15, after bookmarks staged editing (step 7).
