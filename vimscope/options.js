@@ -2,6 +2,8 @@ const KEEP_OPEN_KEY = "vimscopeKeepOpenAfterActivate";
 const RELATIVE_NUMBERS_KEY = "vimscopeRelativeNumbers";
 const RELATIVE_NUMBER_COLOR_KEY = "vimscopeRelativeNumberColor";
 const DEFAULT_RELATIVE_NUMBER_COLOR = "#f38ba8";
+const SELECTION_COLOR_KEY = "vimscopeSelectionColor";
+const DEFAULT_SELECTION_COLOR = "#cba6f7";
 const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
 const UNDO_CAP_KEY = "vimscopeUndoCap";
 const DEFAULT_UNDO_CAP = 1000;
@@ -9,15 +11,24 @@ const DEFAULT_UNDO_CAP = 1000;
 const keepOpenCheckbox = document.getElementById("keep-open");
 const relativeNumbersCheckbox = document.getElementById("relative-numbers");
 const relativeNumberColorInput = document.getElementById("relative-number-color");
+const selectionColorInput = document.getElementById("selection-color");
 const cursorStartCheckbox = document.getElementById("cursor-start-active");
 const undoCapInput = document.getElementById("undo-cap");
 
 chrome.storage.local
-  .get([KEEP_OPEN_KEY, RELATIVE_NUMBERS_KEY, RELATIVE_NUMBER_COLOR_KEY, CURSOR_START_KEY, UNDO_CAP_KEY])
+  .get([
+    KEEP_OPEN_KEY,
+    RELATIVE_NUMBERS_KEY,
+    RELATIVE_NUMBER_COLOR_KEY,
+    SELECTION_COLOR_KEY,
+    CURSOR_START_KEY,
+    UNDO_CAP_KEY
+  ])
   .then((result) => {
     keepOpenCheckbox.checked = !!result[KEEP_OPEN_KEY];
     relativeNumbersCheckbox.checked = !!result[RELATIVE_NUMBERS_KEY];
     relativeNumberColorInput.value = result[RELATIVE_NUMBER_COLOR_KEY] || DEFAULT_RELATIVE_NUMBER_COLOR;
+    selectionColorInput.value = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
     cursorStartCheckbox.checked = CURSOR_START_KEY in result ? !!result[CURSOR_START_KEY] : true;
     undoCapInput.value = Number.isFinite(result[UNDO_CAP_KEY]) ? result[UNDO_CAP_KEY] : DEFAULT_UNDO_CAP;
   });
@@ -32,6 +43,10 @@ relativeNumbersCheckbox.addEventListener("change", () => {
 
 relativeNumberColorInput.addEventListener("input", () => {
   chrome.storage.local.set({ [RELATIVE_NUMBER_COLOR_KEY]: relativeNumberColorInput.value });
+});
+
+selectionColorInput.addEventListener("input", () => {
+  chrome.storage.local.set({ [SELECTION_COLOR_KEY]: selectionColorInput.value });
 });
 
 cursorStartCheckbox.addEventListener("change", () => {

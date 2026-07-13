@@ -5,6 +5,8 @@ window.VimscopePicker = (function () {
   const RELATIVE_NUMBERS_KEY = "vimscopeRelativeNumbers";
   const RELATIVE_NUMBER_COLOR_KEY = "vimscopeRelativeNumberColor";
   const DEFAULT_RELATIVE_NUMBER_COLOR = "#f38ba8";
+  const SELECTION_COLOR_KEY = "vimscopeSelectionColor";
+  const DEFAULT_SELECTION_COLOR = "#cba6f7";
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
 
   // Some sites (LeetCode, ChatGPT, etc.) enforce a Trusted Types CSP
@@ -111,8 +113,14 @@ window.VimscopePicker = (function () {
     let cursor = 0;
     let pendingG = false;
     let pendingGTimer = null;
-    let pendingD = false;
-    let pendingDTimer = null;
+    // Unified operator+motion state for d/y — dd/yy (whole cursor row),
+    // d{n}j/y{n}j and d{n}k/y{n}k (n rows down/up inclusive of cursor), and
+    // dgg/ygg (cursor to top inclusive), all share this one pending state
+    // instead of parallel per-key mechanisms.
+    let pendingOperator = null; // "d" | "y" | null
+    let pendingOperatorCount = "";
+    let pendingOperatorG = false; // operator + g, waiting for a second g
+    let pendingOperatorTimer = null;
     let pendingCount = "";
     let buffer = null; // { kind: "yank" | "cut", items: [{tabId, url, title}], pasted? }
     let pendingCloseTabId = null;
@@ -139,6 +147,10 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get(RELATIVE_NUMBER_COLOR_KEY).then((result) => {
       const color = result[RELATIVE_NUMBER_COLOR_KEY] || DEFAULT_RELATIVE_NUMBER_COLOR;
       container.style.setProperty("--vimscope-relative-number-color", color);
+    });
+    chrome.storage.local.get(SELECTION_COLOR_KEY).then((result) => {
+      const color = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
+      container.style.setProperty("--vimscope-selection-color", color);
     });
 
     setHTML(
@@ -397,6 +409,30 @@ window.VimscopePicker = (function () {
       }, FLASH_MS);
     }
 
+    function clearPendingOperator() {
+      pendingOperator = null;
+      pendingOperatorCount = "";
+      pendingOperatorG = false;
+      clearTimeout(pendingOperatorTimer);
+    }
+
+    // On timeout mid-chord: "d" alone never did anything by itself before
+    // (it always required a second key), so it just cancels silently. "y"
+    // alone previously yanked the cursor row *instantly* — since it now has
+    // to wait briefly to see if a motion follows, this timeout is what
+    // preserves that behavior for a genuinely bare "y", just delayed by up
+    // to CHORD_TIMEOUT_MS instead of firing immediately. In normal fast
+    // typing this is never felt: pressing any other real key right after
+    // "y" resolves the chord on that keystroke, not the timeout.
+    function scheduleOperatorTimeout() {
+      clearTimeout(pendingOperatorTimer);
+      pendingOperatorTimer = setTimeout(() => {
+        const op = pendingOperator;
+        clearPendingOperator();
+        if (op === "y") handleYank();
+      }, CHORD_TIMEOUT_MS);
+    }
+
     // Returns the tabs a single-row action (dd/x/yy) should act on: the
     // current bulk selection if non-empty, otherwise just the cursor row —
     // this is what lets the exact same handlers serve both the single-row
@@ -541,8 +577,15 @@ window.VimscopePicker = (function () {
       renderList();
     }
 
-    function handleYank() {
-      const targets = getActionTargets();
+    function clampRange(startIdx, endIdx) {
+      const lo = Math.max(0, Math.min(startIdx, endIdx));
+      const hi = Math.min(visibleTabs.length - 1, Math.max(startIdx, endIdx));
+      return [lo, hi];
+    }
+
+    // Shared by yy, y{n}j/k, ygg, and bulk-selection y — yanks a set of
+    // tabs into the buffer (duplicate-on-paste semantics, §5).
+    function yankTargets(targets) {
       if (!targets.length) return;
       buffer = {
         kind: "yank",
@@ -554,8 +597,12 @@ window.VimscopePicker = (function () {
       flashRows(tabIds);
     }
 
-    function handleDD() {
-      const targets = getActionTargets();
+    // Shared by dd, d{n}j/k, dgg, and bulk-selection dd — cuts a set of
+    // tabs into the buffer (move-on-paste, delete-on-exit-if-unpasted, §5).
+    // The active-tab-of-launch-window exception stays scoped to just that
+    // one tab even within a multi-tab cut: it alone goes pending, the rest
+    // just sit in the buffer normally.
+    function cutTargets(targets) {
       if (!targets.length) return;
       const activeTarget = targets.find((t) => t.active);
       buffer = {
@@ -568,8 +615,12 @@ window.VimscopePicker = (function () {
       renderList();
     }
 
-    function handleX() {
-      const targets = getActionTargets();
+    // Shared by x, D, and bulk-selection x — closes a set of tabs
+    // immediately (as one undo entry for the whole batch), except the
+    // launch window's own active tab if it's among them, which goes
+    // through the pending-close-until-replacement flow instead (and is
+    // placed in the cut buffer too, so p/P can resolve it as a move).
+    function closeTargets(targets) {
       if (!targets.length) return;
       const activeTarget = targets.find((t) => t.active);
       const otherTargets = targets.filter((t) => !t.active);
@@ -595,39 +646,40 @@ window.VimscopePicker = (function () {
       }
     }
 
-    // D: close the cursor's row through the end of the visible list,
-    // inclusive — vim's own delete-to-end-of-line, applied to rows. Same
-    // active-tab-of-launch-window exception handling a bulk dd/x would need:
-    // every non-active tab in range closes immediately (as one undo entry
-    // for the whole batch), while the launch window's own active tab (if in
-    // range) goes through the normal pending-close-until-replacement flow
-    // instead of being force-closed, and is also placed in the cut buffer
-    // so p/P can resolve it as a move instead of a close, same as dd/x.
-    function handleRangeClose() {
+    function yankRange(startIdx, endIdx) {
       if (!visibleTabs.length) return;
-      const targets = visibleTabs.slice(cursor);
-      const activeTarget = targets.find((t) => t.active);
-      const otherTargets = targets.filter((t) => !t.active);
+      const [lo, hi] = clampRange(startIdx, endIdx);
+      yankTargets(visibleTabs.slice(lo, hi + 1));
+    }
 
-      selectedIds.clear();
+    function cutRange(startIdx, endIdx) {
+      if (!visibleTabs.length) return;
+      const [lo, hi] = clampRange(startIdx, endIdx);
+      cutTargets(visibleTabs.slice(lo, hi + 1));
+    }
 
-      if (activeTarget) {
-        buffer = {
-          kind: "cut",
-          items: [{ tabId: activeTarget.id, url: activeTarget.url, title: activeTarget.title }],
-          pasted: false
-        };
-        pendingCloseTabId = activeTarget.id;
-      }
+    function closeRange(startIdx, endIdx) {
+      if (!visibleTabs.length) return;
+      const [lo, hi] = clampRange(startIdx, endIdx);
+      closeTargets(visibleTabs.slice(lo, hi + 1));
+    }
 
-      if (otherTargets.length) {
-        const tabIds = otherTargets.map((t) => t.id);
-        chrome.runtime.sendMessage({ type: "vimscope:close_tabs", tabIds }, () => {
-          refresh({ preferTabId: activeTarget ? activeTarget.id : null });
-        });
-      } else {
-        renderList();
-      }
+    function handleYank() {
+      yankTargets(getActionTargets());
+    }
+
+    function handleDD() {
+      cutTargets(getActionTargets());
+    }
+
+    function handleX() {
+      closeTargets(getActionTargets());
+    }
+
+    // D: close the cursor's row through the end of the visible list,
+    // inclusive — vim's own delete-to-end-of-line, applied to rows.
+    function handleRangeClose() {
+      closeRange(cursor, visibleTabs.length - 1);
     }
 
     // Sequentially creates one tab per URL, each landing right after the
@@ -787,13 +839,60 @@ window.VimscopePicker = (function () {
         return;
       }
 
-      if (pendingD) {
-        pendingD = false;
-        clearTimeout(pendingDTimer);
-        if (event.key === "d") {
+      // d/y operator+motion: dd/yy (whole cursor row), d{n}j/y{n}j and
+      // d{n}k/y{n}k (n rows down/up inclusive of cursor, n defaulting to 1),
+      // dgg/ygg (cursor to top inclusive) — mirrors vim's own operator+motion
+      // grammar, just applied to rows instead of characters/lines. An
+      // unrecognized key while an operator is pending cancels it outright
+      // (matching vim: an invalid motion just cancels, it doesn't also fire
+      // as if it'd been pressed on its own).
+      if (pendingOperator) {
+        const op = pendingOperator;
+
+        if (pendingOperatorG) {
           event.preventDefault();
-          handleDD();
+          clearPendingOperator();
+          if (event.key === "g") {
+            if (op === "d") cutRange(0, cursor);
+            else yankRange(0, cursor);
+          }
+          return;
         }
+
+        if (/^[0-9]$/.test(event.key) && !(pendingOperatorCount === "" && event.key === "0")) {
+          event.preventDefault();
+          pendingOperatorCount += event.key;
+          scheduleOperatorTimeout();
+          return;
+        }
+
+        if (event.key === op) {
+          event.preventDefault();
+          clearPendingOperator();
+          if (op === "d") handleDD();
+          else handleYank();
+          return;
+        }
+
+        if (event.key === "g") {
+          event.preventDefault();
+          pendingOperatorG = true;
+          scheduleOperatorTimeout();
+          return;
+        }
+
+        if (event.key === "j" || event.key === "k") {
+          event.preventDefault();
+          const n = pendingOperatorCount === "" ? 1 : Math.max(1, parseInt(pendingOperatorCount, 10));
+          clearPendingOperator();
+          const [startIdx, endIdx] = event.key === "j" ? [cursor, cursor + n] : [cursor - n, cursor];
+          if (op === "d") cutRange(startIdx, endIdx);
+          else yankRange(startIdx, endIdx);
+          return;
+        }
+
+        event.preventDefault();
+        clearPendingOperator();
         return;
       }
 
@@ -857,10 +956,10 @@ window.VimscopePicker = (function () {
           break;
         case "d":
           event.preventDefault();
-          pendingD = true;
-          pendingDTimer = setTimeout(() => {
-            pendingD = false;
-          }, CHORD_TIMEOUT_MS);
+          pendingOperator = "d";
+          pendingOperatorCount = "";
+          pendingOperatorG = false;
+          scheduleOperatorTimeout();
           break;
         case "D":
           event.preventDefault();
@@ -872,7 +971,10 @@ window.VimscopePicker = (function () {
           break;
         case "y":
           event.preventDefault();
-          handleYank();
+          pendingOperator = "y";
+          pendingOperatorCount = "";
+          pendingOperatorG = false;
+          scheduleOperatorTimeout();
           break;
         case "p":
           event.preventDefault();
@@ -967,7 +1069,7 @@ window.VimscopePicker = (function () {
       destroy() {
         destroyed = true;
         clearTimeout(pendingGTimer);
-        clearTimeout(pendingDTimer);
+        clearTimeout(pendingOperatorTimer);
         container.removeEventListener("keydown", handleKey);
         searchInputEl.removeEventListener("keydown", handleSearchInputKey);
         searchInputEl.removeEventListener("input", onSearchInput);
