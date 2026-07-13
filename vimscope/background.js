@@ -6,6 +6,9 @@ const REDO_KEY = "vimscopeRedoStack";
 const UNDO_CAP_KEY = "vimscopeUndoCap";
 const DEFAULT_UNDO_CAP = 1000;
 
+const RECENTLY_DELETED_KEY = "vimscopeRecentlyDeleted";
+const RECENTLY_DELETED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
 chrome.commands.onCommand.addListener((command) => {
   if (command === "open-tab-scope") {
     openPicker("tabs");
@@ -159,10 +162,25 @@ async function handleMessage(message, sender) {
       const resolveParent = (parentId) =>
         typeof parentId === "string" && parentId.startsWith("pending:") ? resolvedIds.get(parentId) : parentId;
       const errors = [];
+      // tempId -> real id for every successful create, so the caller can
+      // patch its in-memory (still-pending) node objects in place rather
+      // than needing to re-fetch the whole tree — that's what lets
+      // bookmarks-mode's undo/redo keep working across a save at all,
+      // since the live tree's node objects never get replaced.
+      const createdIds = {};
+      const deletedEntries = [];
       for (const op of message.ops || []) {
         try {
           if (op.kind === "delete") {
+            const snapshot = await captureDeletionSnapshot(op.id);
             await chrome.bookmarks.removeTree(op.id);
+            // Only counts as "deleted" for the recently-deleted list once
+            // removeTree above has actually succeeded — capturing the
+            // snapshot first (data has to be read before it's gone) but
+            // logging it before confirming the delete itself worked would
+            // show a false "recently deleted" entry for something that's
+            // still really there if removeTree happened to fail.
+            if (snapshot) deletedEntries.push(snapshot);
           } else if (op.kind === "create") {
             const created = await chrome.bookmarks.create({
               parentId: resolveParent(op.parentId),
@@ -171,6 +189,7 @@ async function handleMessage(message, sender) {
               url: op.url
             });
             resolvedIds.set(op.tempId, created.id);
+            createdIds[op.tempId] = created.id;
           } else if (op.kind === "move") {
             await chrome.bookmarks.move(op.id, { parentId: resolveParent(op.parentId), index: op.index });
           }
@@ -178,7 +197,8 @@ async function handleMessage(message, sender) {
           errors.push({ op, error: String(err?.message || err) });
         }
       }
-      return { ok: true, errors };
+      if (deletedEntries.length) await recordRecentlyDeleted(deletedEntries);
+      return { ok: true, errors, createdIds };
     }
 
     // Moves an existing tab to just before/after a target tab. Recomputed
@@ -229,6 +249,63 @@ function serializeTab(tab) {
     active: tab.active,
     pinned: tab.pinned
   };
+}
+
+// Strips real bookmark ids/parentId out of a chrome.bookmarks.getSubTree()
+// result, recursively — what's left (title, url, children) is exactly
+// enough to recreate the node faithfully via chrome.bookmarks.create()
+// later, without accidentally referencing an id that may no longer (or
+// may never again) exist.
+function stripBookmarkIds(node) {
+  const clean = { title: node.title };
+  if (node.url) clean.url = node.url;
+  if (node.children) clean.children = node.children.map(stripBookmarkIds);
+  return clean;
+}
+
+// Captures a restorable snapshot of a bookmark/folder right before it's
+// deleted, appending it to deletedEntries (the caller writes the batch to
+// storage once, after the whole ops loop finishes). Best-effort: if the
+// node's already gone by the time we look (e.g. an earlier op in the same
+// batch already removed it transitively via its parent folder), there's
+// nothing to snapshot and this silently does nothing — the delete call
+// right after this one will likewise just no-op.
+// Reads a node's current data before it's deleted — has to happen before
+// the delete, obviously, but is kept separate from actually recording it
+// (see the "delete" case above) so a snapshot only gets logged once the
+// deletion itself is confirmed to have succeeded.
+async function captureDeletionSnapshot(id) {
+  try {
+    const [node] = await chrome.bookmarks.getSubTree(id);
+    let parentTitle = "";
+    if (node.parentId) {
+      try {
+        const [parentNode] = await chrome.bookmarks.get(node.parentId);
+        parentTitle = parentNode?.title || "";
+      } catch (err) {
+        // parent already gone too — leave parentTitle blank, the options
+        // page's restore falls back to a sensible default location anyway.
+      }
+    }
+    return {
+      title: node.title,
+      url: node.url,
+      parentId: node.parentId || null,
+      parentTitle,
+      deletedAt: Date.now(),
+      tree: stripBookmarkIds(node)
+    };
+  } catch (err) {
+    // Node already gone — nothing to capture.
+    return null;
+  }
+}
+
+async function recordRecentlyDeleted(entries) {
+  const result = await chrome.storage.local.get(RECENTLY_DELETED_KEY);
+  const cutoff = Date.now() - RECENTLY_DELETED_RETENTION_MS;
+  const existing = (result[RECENTLY_DELETED_KEY] || []).filter((e) => e.deletedAt >= cutoff);
+  await chrome.storage.local.set({ [RECENTLY_DELETED_KEY]: [...existing, ...entries] });
 }
 
 async function getStack(key) {

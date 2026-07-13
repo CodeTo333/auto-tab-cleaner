@@ -1086,40 +1086,48 @@ window.VimscopePicker = (function () {
         if (destroyed) return;
         const errorCount = response?.errors?.length || 0;
         if (errorCount > 0) console.warn("Vimscope: bookmark save had errors", response.errors);
-        reloadFromReal(errorCount > 0 ? `Saved with ${errorCount} error(s) — see console.` : "Saved.");
+        applySaveResults(ops, response?.createdIds || {});
+        setStatusOverride(errorCount > 0 ? `Saved with ${errorCount} error(s) — see console.` : "Saved.");
+        render();
         if (onDone) onDone();
       });
     }
 
-    // Re-fetches the whole tree fresh after a save — the simplest way to
-    // get real ids for anything just created and confirm the tree actually
-    // matches what was requested, rather than trying to patch temp ids into
-    // the live tree by hand across a potentially-nested batch. Undo/redo
-    // history is cleared: it references node objects from before the
-    // reload, which the new tree doesn't share identity with.
-    function reloadFromReal(message) {
-      chrome.runtime.sendMessage({ type: "vimscope:get_bookmarks" }, (response) => {
-        if (destroyed) return;
-        const root = response?.tree?.[0];
-        if (!root) return;
-        const pathIds = folderStack.slice(1).map((f) => f.id);
-        const newStack = [root];
-        let node = root;
-        for (const id of pathIds) {
-          const found = (node.children || []).find((c) => c.id === id);
-          if (!found) break;
-          newStack.push(found);
-          node = found;
+    // Patches real ids onto the nodes that were just created (clearing
+    // their __pendingCreate/__tempId markers) and re-baselines
+    // originalParentOf/originalIds to the just-committed state — without
+    // replacing folderStack or any node object. That's deliberate: every
+    // existing undoStack/redoStack entry holds references to these exact
+    // folder objects and their .children arrays, so leaving them alone
+    // means undo/redo keeps working seamlessly across a save, including
+    // undoing something that was *just* saved (computeSaveOps() on the
+    // next :w correctly sees that a previously-committed node is no longer
+    // reachable and generates the delete/move needed to reverse it for
+    // real — undo and the staged-diff model compose for free here, no
+    // special-casing needed). A node whose create failed (see errors, if
+    // any) is deliberately left __pendingCreate so the next :w retries it.
+    //
+    // Also clears the buffer if it's a cut whose node just got deleted for
+    // real (cut, never pasted anywhere, then saved) — otherwise it'd hold
+    // a node object carrying an id that no longer exists in the real
+    // bookmarks tree, and a later paste would silently resurrect a
+    // reference to nothing.
+    function applySaveResults(ops, createdIds) {
+      if (buffer && buffer.kind === "cut") {
+        const deletedIds = new Set(ops.filter((op) => op.kind === "delete").map((op) => op.id));
+        if (buffer.nodes.some((n) => deletedIds.has(n.id))) buffer = null;
+      }
+      function walk(node) {
+        if (node.__pendingCreate && createdIds[node.__tempId] != null) {
+          node.id = createdIds[node.__tempId];
+          delete node.__pendingCreate;
+          delete node.__tempId;
         }
-        folderStack = newStack;
-        cursor = Math.min(cursor, Math.max(0, currentChildren().length - 1));
-        snapshotOriginal(root);
-        buffer = null;
-        undoStack = [];
-        redoStack = [];
-        if (message) setStatusOverride(message);
-        render();
-      });
+        (node.children || []).forEach(walk);
+      }
+      const root = folderStack[0];
+      (root.children || []).forEach(walk);
+      snapshotOriginal(root);
     }
 
     function enterCommandMode() {

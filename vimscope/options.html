@@ -38,6 +38,32 @@
       border-top: 1px solid #ccc;
       margin: 20px 0;
     }
+    h2 {
+      font-size: 15px;
+      margin: 0 0 8px;
+    }
+    .deleted-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 0;
+      border-bottom: 1px solid #eee;
+    }
+    .deleted-row .label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .deleted-row button {
+      flex: 0 0 auto;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    .deleted-empty {
+      opacity: 0.6;
+      font-size: 13px;
+    }
   </style>
 </head>
 <body>
@@ -134,11 +160,22 @@
 
   <hr />
 
+  <h2>Recently deleted bookmarks</h2>
+  <p class="hint" style="margin-left: 0">
+    A safety net independent of bookmarks-mode's own in-session undo: anything deleted via a
+    <code>:w</code>/<code>:wq</code> save is kept here for 7 days. Restoring recreates the
+    bookmark — or the whole folder, recursively, contents included — as a brand new entry; it
+    won't have the same internal id it had before, but the title/URL/structure will match.
+  </p>
+  <div id="recently-deleted-list"></div>
+
+  <hr />
+
   <p><a href="keybindings.html">Configure global bare-key bindings (open tabs/search/bookmarks from any page) →</a></p>
 
   <hr />
 
-  <p>More settings (bookmark start folder, bulk-open strategy, recently-deleted bookmarks) land in a later build step.</p>
+  <p>More settings (bookmark start folder, bulk-open strategy) land in a later build step.</p>
 
   <script src="options.js"></script>
 </body>
