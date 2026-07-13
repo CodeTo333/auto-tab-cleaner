@@ -12,6 +12,11 @@ window.VimscopePicker = (function () {
   const DEFAULT_PREVIEW_MAX_ITEMS = 60;
   const BULK_OPEN_CONFIRM_THRESHOLD_KEY = "vimscopeBulkOpenConfirmThreshold";
   const DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD = 20;
+  // Written by background.js's chrome.tabs.onActivated listener (see there
+  // for why); read directly here via chrome.storage.session, since content
+  // scripts can access chrome.storage without a message-passing relay,
+  // unlike chrome.tabs itself.
+  const TAB_HISTORY_KEY = "vimscopeTabHistory";
 
   // Some sites (LeetCode, ChatGPT, etc.) enforce a Trusted Types CSP
   // (`require-trusted-types-for 'script'`), which blocks *any* script's
@@ -953,11 +958,22 @@ window.VimscopePicker = (function () {
     // version of this, bare "y" has no historical instant-yank behavior to
     // preserve here (bookmarks-mode yy has always been a two-key chord), so
     // there's no special action to take on timeout, only cleanup.
+    //
+    // Uses double the base CHORD_TIMEOUT_MS (unlike tabs-mode's identical-
+    // looking function, which has to stay at the base value — see there),
+    // since d{n}j/d{n}k/{n}dd is a genuinely 3+-keystroke chord (operator,
+    // one or more count digits, then the motion) with an actual decision
+    // (how many? which direction?) in the middle, not just two quick repeats
+    // of the same key like dd/yy. Reported as "d5j/d5k sometimes just moves
+    // the cursor instead of deleting" — i.e. indistinguishable from a bare
+    // 5j, which is exactly what happens if this timer fires and silently
+    // clears pendingOperator in the gap between typing the count and the
+    // motion key, before the motion key ever arrives.
     function scheduleOperatorTimeout() {
       clearTimeout(pendingOperatorTimer);
       pendingOperatorTimer = setTimeout(() => {
         clearPendingOperator();
-      }, CHORD_TIMEOUT_MS);
+      }, CHORD_TIMEOUT_MS * 2);
     }
 
     // Shared by dd, d{n}j/d{n}k, dgg, and x — removes children[lo..hi] from
@@ -1067,7 +1083,11 @@ window.VimscopePicker = (function () {
       const nodes = children.slice(lo, hi + 1);
       buffer = { kind: "yank", nodes, parent: null, index: null };
       const urls = nodes.filter((n) => n.url).map((n) => n.url);
-      if (urls.length) navigator.clipboard.writeText(urls.join("\n")).catch(() => {});
+      // A blank line between each URL rather than a single newline — more
+      // useful for the actual common case of yanking several at once, where
+      // stacking them with no visual separation reads as one indistinct
+      // block. Single-URL yanks are unaffected either way.
+      if (urls.length) navigator.clipboard.writeText(urls.join("\n\n")).catch(() => {});
       updateStatus();
     }
 
@@ -1078,7 +1098,11 @@ window.VimscopePicker = (function () {
       if (!targets.length) return;
       buffer = { kind: "yank", nodes: targets, parent: null, index: null };
       const urls = targets.filter((n) => n.url).map((n) => n.url);
-      if (urls.length) navigator.clipboard.writeText(urls.join("\n")).catch(() => {});
+      // A blank line between each URL rather than a single newline — more
+      // useful for the actual common case of yanking several at once, where
+      // stacking them with no visual separation reads as one indistinct
+      // block. Single-URL yanks are unaffected either way.
+      if (urls.length) navigator.clipboard.writeText(urls.join("\n\n")).catch(() => {});
       // Same reasoning as cutTargets: only clear what was actually yanked,
       // not the whole Set, so an unrelated selection in another folder
       // survives a plain yy elsewhere.
@@ -1656,6 +1680,17 @@ window.VimscopePicker = (function () {
     let regexError = false;
     let selectedIds = new Set();
 
+    // o/O tab-activation history navigation (vim-jumplist style — see
+    // background.js's chrome.tabs.onActivated listener for how this window's
+    // history log is built). Fetched lazily, once per picker session, on the
+    // first o/O press — tabHistoryList is null until then. tabHistoryIndex
+    // points at whichever entry the cursor is currently "on" within that
+    // log; initialized to the last (most recent) entry, which is normally
+    // the tab you were on when you opened the picker, so the very first o
+    // press correctly lands one step BEFORE that rather than on it.
+    let tabHistoryList = null;
+    let tabHistoryIndex = -1;
+
     chrome.storage.local.get(KEEP_OPEN_KEY).then((result) => {
       keepOpenAfterActivate = !!result[KEEP_OPEN_KEY];
     });
@@ -1937,6 +1972,45 @@ window.VimscopePicker = (function () {
       updateCursor(prev);
     }
 
+    // Lazily fetches this window's tab-activation history log (see
+    // background.js) once per picker session — o/O just reuse the same
+    // in-memory list/pointer on every subsequent press rather than
+    // re-fetching, since nothing else can activate a different tab while
+    // this modal picker has the keyboard's attention.
+    async function ensureTabHistoryLoaded() {
+      if (tabHistoryList) return;
+      const result = await chrome.storage.session.get(TAB_HISTORY_KEY);
+      const all = result[TAB_HISTORY_KEY] || {};
+      tabHistoryList = all[String(windowId)] || [];
+      tabHistoryIndex = tabHistoryList.length - 1;
+    }
+
+    // o (direction -1) steps back to the previous tab you were actually on;
+    // O (direction +1) steps forward again — a vim-jumplist-style history,
+    // not a jumplist built from moves inside the picker itself. Walks past
+    // any logged tab that's since been closed (or is currently filtered out
+    // of visibleTabs by an active search) rather than stopping there, since
+    // landing the cursor on a row that doesn't exist wouldn't make sense.
+    // Deliberately does NOT wrap — running past either end of the log is a
+    // no-op, leaving tabHistoryIndex right where it was, so the next press
+    // in the opposite direction still resumes from the last real position.
+    async function navigateHistory(direction) {
+      await ensureTabHistoryLoaded();
+      if (destroyed || !tabHistoryList.length) return;
+      let i = tabHistoryIndex + direction;
+      while (i >= 0 && i < tabHistoryList.length) {
+        const idx = visibleTabs.findIndex((t) => t.id === tabHistoryList[i].tabId);
+        if (idx >= 0) {
+          tabHistoryIndex = i;
+          const prev = cursor;
+          cursor = idx;
+          updateCursor(prev);
+          return;
+        }
+        i += direction;
+      }
+    }
+
     // Cycles the cursor among matchIds specifically (skipping non-matching
     // rows), with wraparound — this is what makes n/N meaningfully distinct
     // from j/k, and is essential for regex mode, where the list isn't
@@ -2207,7 +2281,11 @@ window.VimscopePicker = (function () {
         kind: "yank",
         items: targets.map((t) => ({ tabId: t.id, url: t.url, title: t.title }))
       };
-      navigator.clipboard?.writeText(targets.map((t) => t.url).join("\n")).catch(() => {});
+      // Blank line between each URL, not a single newline — matches
+      // bookmarks-mode's own yank; more useful for the actual common case of
+      // yanking several at once, where stacking them with no visual
+      // separation reads as one indistinct block.
+      navigator.clipboard?.writeText(targets.map((t) => t.url).join("\n\n")).catch(() => {});
       const tabIds = targets.map((t) => t.id);
       selectedIds.clear();
       flashRows(tabIds);
@@ -2603,6 +2681,14 @@ window.VimscopePicker = (function () {
         case "-":
           event.preventDefault();
           jumpToActiveTab();
+          break;
+        case "o":
+          event.preventDefault();
+          navigateHistory(-1);
+          break;
+        case "O":
+          event.preventDefault();
+          navigateHistory(1);
           break;
         case " ":
           event.preventDefault();

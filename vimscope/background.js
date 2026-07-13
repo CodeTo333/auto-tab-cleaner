@@ -9,6 +9,56 @@ const DEFAULT_UNDO_CAP = 1000;
 const RECENTLY_DELETED_KEY = "vimscopeRecentlyDeleted";
 const RECENTLY_DELETED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
+// chrome.storage.session defaults to TRUSTED_CONTEXTS only (background/
+// extension pages) — content scripts like picker.js can't read it at all
+// until a privileged context explicitly widens that. Session data itself is
+// wiped on browser restart, and this access-level grant goes with it, so
+// this needs to run unconditionally on every service worker startup, not
+// just once in an onInstalled listener.
+chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" });
+
+// Per-window log of real tab activations (chrome.tabs.onActivated), oldest
+// first, backing tabs-mode's o/O history navigation (picker.js) — a
+// vim-jumplist-style "go back/forward through the tabs you've actually been
+// on," not a jumplist built from cursor movements inside the picker itself.
+// Lives in chrome.storage.session rather than .local: this is throwaway,
+// browsing-session-scoped state (survives a Manifest V3 service worker
+// restart, but deliberately not a browser restart or cross-device sync) —
+// nobody wants "recently active tabs from three days ago" resurrecting.
+// Content scripts (picker.js) can read chrome.storage.session directly, so
+// there's no need for a message-passing round-trip on the read side — only
+// the WRITE side needs to live here, since chrome.tabs.onActivated itself
+// isn't available outside a background/extension-page context.
+const TAB_HISTORY_KEY = "vimscopeTabHistory";
+const TAB_HISTORY_MAX_PER_WINDOW = 50;
+
+chrome.tabs.onActivated.addListener(async (activeInfo) => {
+  const result = await chrome.storage.session.get(TAB_HISTORY_KEY);
+  const history = result[TAB_HISTORY_KEY] || {};
+  const winKey = String(activeInfo.windowId);
+  const list = history[winKey] || [];
+  // Skip a duplicate consecutive entry — onActivated can occasionally
+  // re-fire for the same tab with nothing in between, which isn't a real
+  // "visited somewhere else and came back" revisit.
+  if (list.length && list[list.length - 1].tabId === activeInfo.tabId) return;
+  list.push({ tabId: activeInfo.tabId, timestamp: Date.now() });
+  if (list.length > TAB_HISTORY_MAX_PER_WINDOW) list.splice(0, list.length - TAB_HISTORY_MAX_PER_WINDOW);
+  history[winKey] = list;
+  await chrome.storage.session.set({ [TAB_HISTORY_KEY]: history });
+});
+
+// Cleans up a closed window's history entry — without this, a long browsing
+// session that opens/closes many windows over time would leave this object
+// growing forever in storage.
+chrome.windows.onRemoved.addListener(async (windowId) => {
+  const result = await chrome.storage.session.get(TAB_HISTORY_KEY);
+  const history = result[TAB_HISTORY_KEY] || {};
+  const winKey = String(windowId);
+  if (!(winKey in history)) return;
+  delete history[winKey];
+  await chrome.storage.session.set({ [TAB_HISTORY_KEY]: history });
+});
+
 chrome.commands.onCommand.addListener((command) => {
   if (command === "open-tab-scope") {
     openPicker("tabs");
