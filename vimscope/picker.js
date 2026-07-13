@@ -119,7 +119,18 @@ window.VimscopePicker = (function () {
     let cursor = 0;
     let pendingG = false;
     let pendingGTimer = null;
+    let pendingCount = "";
+    let relativeNumbersEnabled = false;
     let destroyed = false;
+
+    chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
+      relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
+      render();
+    });
+    chrome.storage.local.get(RELATIVE_NUMBER_COLOR_KEY).then((result) => {
+      const color = result[RELATIVE_NUMBER_COLOR_KEY] || DEFAULT_RELATIVE_NUMBER_COLOR;
+      container.style.setProperty("--vimscope-relative-number-color", color);
+    });
 
     setHTML(
       container,
@@ -155,11 +166,18 @@ window.VimscopePicker = (function () {
     function renderRow(node, index) {
       const classes = ["row"];
       if (index === cursor) classes.push("active");
+      const relativeHtml = relativeNumbersEnabled
+        ? `<span class="rownum relative">${Math.abs(index - cursor)}</span>`
+        : "";
       const title = escapeHtml(node.title || node.url || "(untitled)");
       const suffix = node.children
         ? `<span class="marker">${node.children.length} item${node.children.length === 1 ? "" : "s"}</span>`
         : "";
-      return `<div class="${classes.join(" ")}" data-index="${index}">${iconHtml(node)}<span class="bm-item-title">${title}</span>${suffix}</div>`;
+      return `<div class="${classes.join(
+        " "
+      )}" data-index="${index}">${relativeHtml}<span class="rownum">${index + 1}</span>${iconHtml(
+        node
+      )}<span class="bm-item-title">${title}</span>${suffix}</div>`;
     }
 
     function renderPreview() {
@@ -185,6 +203,23 @@ window.VimscopePicker = (function () {
       }
     }
 
+    function updateStatus() {
+      const children = currentChildren();
+      const pathLabel = folderStack.map((f) => f.title || "Bookmarks").join(" / ");
+      statusEl.textContent = `Vimscope — bookmarks — ${pathLabel} — ${children.length} item${
+        children.length === 1 ? "" : "s"
+      }`;
+    }
+
+    function scrollActiveIntoView() {
+      listEl.querySelector('[data-index="' + cursor + '"]')?.scrollIntoView({ block: "nearest" });
+    }
+
+    // Full rebuild — every row's DOM (including its favicon <img>) gets
+    // recreated. Necessary whenever the underlying children actually change
+    // (folder navigation, initial load), but far too expensive to run on
+    // every single cursor keystroke in a folder with hundreds of items —
+    // that was the actual cause of the reported lag, not "just text."
     function render() {
       const children = currentChildren();
       if (!children.length) {
@@ -193,33 +228,59 @@ window.VimscopePicker = (function () {
         setHTML(listEl, children.map((node, index) => renderRow(node, index)).join(""));
       }
       renderPreview();
-      const pathLabel = folderStack.map((f) => f.title || "Bookmarks").join(" / ");
-      statusEl.textContent = `Vimscope — bookmarks — ${pathLabel} — ${children.length} item${
-        children.length === 1 ? "" : "s"
-      }`;
-      listEl.querySelector('[data-index="' + cursor + '"]')?.scrollIntoView({ block: "nearest" });
+      updateStatus();
+      scrollActiveIntoView();
+    }
+
+    // Fast path for cursor movement: touches only the two rows whose
+    // .active class actually changed, instead of rebuilding the whole list
+    // (and re-decoding every favicon image) on every j/k/gg/G/Ctrl-d/Ctrl-u
+    // press. Falls back to a full render when relative numbers are on,
+    // since that mode genuinely changes every row's displayed number, not
+    // just which one is active.
+    function updateCursor(prevCursor) {
+      if (relativeNumbersEnabled) {
+        render();
+        return;
+      }
+      const prevEl = listEl.querySelector('[data-index="' + prevCursor + '"]');
+      const nextEl = listEl.querySelector('[data-index="' + cursor + '"]');
+      if (prevEl) prevEl.classList.remove("active");
+      if (nextEl) nextEl.classList.add("active");
+      scrollActiveIntoView();
+      renderPreview();
+      updateStatus();
     }
 
     function moveCursor(delta) {
       const n = currentChildren().length;
       if (!n) return;
+      const prev = cursor;
       cursor = Math.max(0, Math.min(n - 1, cursor + delta));
-      render();
+      if (cursor !== prev) updateCursor(prev);
     }
 
     function jumpTop() {
-      if (currentChildren().length) {
-        cursor = 0;
-        render();
-      }
+      if (!currentChildren().length) return;
+      const prev = cursor;
+      cursor = 0;
+      if (cursor !== prev) updateCursor(prev);
     }
 
     function jumpBottom() {
       const n = currentChildren().length;
-      if (n) {
-        cursor = n - 1;
-        render();
-      }
+      if (!n) return;
+      const prev = cursor;
+      cursor = n - 1;
+      if (cursor !== prev) updateCursor(prev);
+    }
+
+    function jumpToRowNumber(n) {
+      const len = currentChildren().length;
+      if (!len) return;
+      const prev = cursor;
+      cursor = Math.max(0, Math.min(len - 1, n - 1));
+      if (cursor !== prev) updateCursor(prev);
     }
 
     function openBookmark(url) {
@@ -297,25 +358,53 @@ window.VimscopePicker = (function () {
         return;
       }
 
+      if (/^[1-9]$/.test(event.key) || (pendingCount !== "" && event.key === "0")) {
+        event.preventDefault();
+        pendingCount += event.key;
+        return;
+      }
+      const hadExplicitCount = pendingCount !== "";
+      const count = hadExplicitCount ? Math.max(1, parseInt(pendingCount, 10)) : 1;
+      pendingCount = "";
+
+      if (event.ctrlKey && event.key === "d") {
+        event.preventDefault();
+        moveCursor(10);
+        return;
+      }
+      if (event.ctrlKey && event.key === "u") {
+        event.preventDefault();
+        moveCursor(-10);
+        return;
+      }
+
       switch (event.key) {
         case "j":
           event.preventDefault();
-          moveCursor(1);
+          moveCursor(count);
           break;
         case "k":
           event.preventDefault();
-          moveCursor(-1);
+          moveCursor(-count);
           break;
         case "g":
           event.preventDefault();
-          pendingG = true;
-          pendingGTimer = setTimeout(() => {
-            pendingG = false;
-          }, CHORD_TIMEOUT_MS);
+          if (hadExplicitCount) {
+            jumpToRowNumber(count);
+          } else {
+            pendingG = true;
+            pendingGTimer = setTimeout(() => {
+              pendingG = false;
+            }, CHORD_TIMEOUT_MS);
+          }
           break;
         case "G":
           event.preventDefault();
-          jumpBottom();
+          if (hadExplicitCount) {
+            jumpToRowNumber(count);
+          } else {
+            jumpBottom();
+          }
           break;
         case "l":
           event.preventDefault();
