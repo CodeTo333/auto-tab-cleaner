@@ -56,6 +56,12 @@ window.VimscopePicker = (function () {
     return chrome.runtime.getURL("/_favicon/") + "?pageUrl=" + encodeURIComponent(url) + "&size=16";
   }
 
+  // 1x1 transparent GIF — the placeholder src for a favicon <img> whose
+  // real load has been deferred (see the bookmarks-mode favicon loader
+  // below). Using this instead of leaving src unset avoids the browser's
+  // "broken image" glyph showing before the real icon has been requested.
+  const FAVICON_BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+
   // Lightweight fzf-style fuzzy subsequence scorer: query chars must appear
   // in order in the haystack (case-insensitive), contiguous runs score
   // increasingly higher, a gap resets the run. Returns null (no match) if
@@ -129,6 +135,26 @@ window.VimscopePicker = (function () {
   // one handleKey would mostly be a pile of mode-checks. Staged editing
   // (:w/:wq/:q/:q!) is step 7 — this is deliberately view-only for now.
   function createBookmarksPicker({ container, windowId, onRequestClose }) {
+    // How many rows at the very top AND bottom of the list get their
+    // favicon requested immediately on render, before anything is
+    // observed/scrolled — top because that's what's on screen at open, and
+    // bottom specifically because G-to-the-end is a very common way to
+    // enter a large folder, and native scroll-triggered loading alone would
+    // otherwise only start requesting those icons after the jump already
+    // happened, which is the "icons trickle in after G" behavior this
+    // avoids.
+    const FAVICON_PRELOAD_EDGE = 30;
+    // Once the list has sat idle (no keypress) this long, start filling in
+    // every remaining not-yet-loaded favicon in the background — there's no
+    // reason not to, since anything still in this folder will likely be
+    // seen eventually, and doing it now means it's already warm by the time
+    // navigation resumes instead of loading in visibly as you scroll.
+    const FAVICON_IDLE_DELAY_MS = 900;
+    // Rows loaded per idle-fill pass, re-scheduled a short beat apart
+    // rather than all at once, so a resumed keypress can still cut in and
+    // cancel the fill promptly instead of it blocking the main thread.
+    const FAVICON_IDLE_BATCH = 40;
+
     let folderStack = []; // root -> ... -> current folder, each a bookmarks.BookmarkTreeNode
     let cursor = 0;
     let pendingG = false;
@@ -147,6 +173,11 @@ window.VimscopePicker = (function () {
     // noticeable in a 747-item one.
     let rowEls = [];
     let relativeSpanEls = [];
+    // Favicon loading state for the current folder's rows — see
+    // setupFavicons()/loadFavicon()/scheduleIdleFill() below.
+    let faviconObserver = null;
+    let idleFillTimer = null;
+    let idleFillIndex = 0;
 
     chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
       relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
@@ -186,14 +217,28 @@ window.VimscopePicker = (function () {
       return currentFolder()?.children || [];
     }
 
+    // Eager — used only by the preview pane, which is already capped at
+    // previewMaxItems (default 60) rows, small enough that loading all of
+    // it immediately is fine.
     function iconHtml(node) {
       if (!node.url) return `<span class="bm-icon bm-folder-icon">▸</span>`;
-      // loading="lazy" defers the actual network fetch/decode until a row
-      // is near the visible viewport — the DOM node itself is cheap to
-      // create, but requesting/decoding hundreds of favicons all at once on
-      // initial render is real work, and this is most of what made opening
-      // a 747-item folder feel laggy in the first place.
-      return `<img class="bm-icon favicon" loading="lazy" src="${escapeHtml(faviconUrlFor(node.url))}" />`;
+      return `<img class="bm-icon favicon" src="${escapeHtml(faviconUrlFor(node.url))}" />`;
+    }
+
+    // Deferred — used by the main list. Ships with a blank placeholder src
+    // and the real URL parked in data-favicon-src; setupFavicons() (called
+    // once per full render()) decides when each row's real icon actually
+    // loads. Tried the browser's native loading="lazy" first, but it
+    // behaved unreliably in this content-script-overlay/Shadow DOM context
+    // (favicons intermittently never loading at all); this self-managed
+    // IntersectionObserver-based version is fully in our control and also
+    // lets us eager-load both edges of the list and background-fill the
+    // rest on idle, neither of which the native attribute could do anyway.
+    function iconHtmlLazy(node) {
+      if (!node.url) return `<span class="bm-icon bm-folder-icon">▸</span>`;
+      return `<img class="bm-icon favicon" src="${FAVICON_BLANK}" data-favicon-src="${escapeHtml(
+        faviconUrlFor(node.url)
+      )}" />`;
     }
 
     function renderRow(node, index) {
@@ -208,7 +253,7 @@ window.VimscopePicker = (function () {
         : "";
       return `<div class="${classes.join(
         " "
-      )}" data-index="${index}">${relativeHtml}<span class="rownum">${index + 1}</span>${iconHtml(
+      )}" data-index="${index}">${relativeHtml}<span class="rownum">${index + 1}</span>${iconHtmlLazy(
         node
       )}<span class="bm-item-title">${title}</span>${suffix}</div>`;
     }
@@ -282,6 +327,83 @@ window.VimscopePicker = (function () {
       renderPreview();
       updateStatus();
       scrollActiveIntoView();
+      setupFavicons();
+    }
+
+    function loadFavicon(img) {
+      if (!img || img.dataset.loaded) return;
+      const src = img.dataset.faviconSrc;
+      if (!src) return;
+      img.src = src;
+      img.dataset.loaded = "1";
+    }
+
+    // Runs once per full render(): eager-loads both edges of the list
+    // immediately (top, because that's what's on screen at open; bottom,
+    // because G-to-the-end is common enough in a big folder that its icons
+    // shouldn't have to trickle in after the jump), then hands every
+    // remaining row to an IntersectionObserver so its icon loads as it
+    // nears the visible area, and finally arms the idle-fill timer to
+    // eventually load everything else too if the folder just sits open.
+    function setupFavicons() {
+      if (faviconObserver) faviconObserver.disconnect();
+      idleFillIndex = 0;
+      clearTimeout(idleFillTimer);
+      if (!rowEls.length) return;
+      if (!faviconObserver) {
+        faviconObserver = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (entry.isIntersecting) {
+                loadFavicon(entry.target);
+                faviconObserver.unobserve(entry.target);
+              }
+            }
+          },
+          { root: listEl, rootMargin: "150% 0px" }
+        );
+      }
+      const edge = FAVICON_PRELOAD_EDGE;
+      const n = rowEls.length;
+      rowEls.forEach((rowEl, i) => {
+        const img = rowEl.querySelector(".favicon[data-favicon-src]");
+        if (!img) return;
+        if (i < edge || i >= n - edge) {
+          loadFavicon(img);
+        } else {
+          faviconObserver.observe(img);
+        }
+      });
+      scheduleIdleFill();
+    }
+
+    // Loads a bounded batch of whatever's still unloaded, then reschedules
+    // itself a short beat later until the whole folder is warm — draining
+    // in small batches rather than all at once keeps this from blocking a
+    // keypress that interrupts it partway through.
+    function runIdleFillBatch() {
+      if (destroyed) return;
+      let loadedInBatch = 0;
+      while (idleFillIndex < rowEls.length && loadedInBatch < FAVICON_IDLE_BATCH) {
+        const img = rowEls[idleFillIndex].querySelector(".favicon[data-favicon-src]");
+        if (img && !img.dataset.loaded) {
+          loadFavicon(img);
+          faviconObserver?.unobserve(img);
+          loadedInBatch++;
+        }
+        idleFillIndex++;
+      }
+      if (idleFillIndex < rowEls.length) {
+        idleFillTimer = setTimeout(runIdleFillBatch, 50);
+      }
+    }
+
+    // Any keypress cancels/reschedules this — the fill only actually runs
+    // once the folder has sat untouched for FAVICON_IDLE_DELAY_MS, so it
+    // never competes with active navigation.
+    function scheduleIdleFill() {
+      clearTimeout(idleFillTimer);
+      idleFillTimer = setTimeout(runIdleFillBatch, FAVICON_IDLE_DELAY_MS);
     }
 
     // Relative numbers change on every row on every cursor move, but with
@@ -411,6 +533,7 @@ window.VimscopePicker = (function () {
 
     function handleKey(event) {
       event.stopPropagation();
+      scheduleIdleFill();
 
       if (pendingG) {
         pendingG = false;
@@ -514,6 +637,8 @@ window.VimscopePicker = (function () {
       destroy() {
         destroyed = true;
         clearTimeout(pendingGTimer);
+        clearTimeout(idleFillTimer);
+        faviconObserver?.disconnect();
         container.removeEventListener("keydown", handleKey);
       }
     };
@@ -656,7 +781,16 @@ window.VimscopePicker = (function () {
               // unconditionally by bookmarks mode) exposes for any URL scheme,
               // not just http(s). Falls back to it instead of a blank
               // placeholder whenever favIconUrl is missing.
-              const favicon = `<img class="favicon" loading="lazy" src="${escapeHtml(
+              // NOT loading="lazy" — tried that here too, but it behaved
+              // unreliably in this content-script-overlay/Shadow DOM
+              // context (favicons intermittently never loading at all,
+              // stuck showing the browser's broken-image glyph). Tab
+              // counts are typically small enough that eager loading here
+              // was never the actual bottleneck anyway — see bookmarks
+              // mode's self-managed IntersectionObserver-based loader for
+              // where that complexity is actually warranted (747-item
+              // folders).
+              const favicon = `<img class="favicon" src="${escapeHtml(
                 tab.favIconUrl || faviconUrlFor(tab.url)
               )}" />`;
               // Reflects whichever kind is CURRENTLY active — the kind being typed
