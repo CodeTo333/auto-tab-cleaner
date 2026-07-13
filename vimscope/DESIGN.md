@@ -91,7 +91,7 @@ Implement this as a small explicit state machine (not a pile of ifs) — e.g. a 
 | `/` | enter search-mode; fuzzy-filters (narrows the list) against title AND url, fzf-style |
 | `?` | enter search-mode; vim-regex pattern search against title AND url — does **not** narrow the list, just marks/jumps between matches like real vim `/pattern` *(added 2026-07-12 — see §13)* |
 | `n` / `N` | next / previous search match |
-| `Space` | toggle bulk-select on current row (visual highlight; selection persists while filtering) *(implemented 2026-07-12 — see §9)* |
+| `Space` | toggle bulk-select on current row (visual highlight; selection persists while filtering) *(implemented 2026-07-12 — see §9)*, then advance the cursor to the next row *(added 2026-07-12)* — selecting a contiguous run is the common case, so `Space Space Space...` walks down toggling as it goes, matching the usual reason to reach for this key in the first place; a no-op past the last row rather than wrapping or erroring |
 | `dd` | context-sensitive — see "Tabs mode" and "Bookmarks mode" sections below; in tabs-mode, behavior further depends on row type (tab row: cut-to-move by default, real close only on the launch window's active tab; window-header row in all-windows view: closes the whole window) |
 | `x` | tabs-mode: on a tab row, close (or bulk selection) — shares the active-tab-of-launch-window exception with `dd`; immediate on every other row. No-op on a window-header row — `x` never closes a whole window. bookmarks-mode: delete (staged) |
 | `yy` or `y` | yank (copy) current row (or selection). Flashes the row briefly (yellow background, fading out) as visual confirmation the yank registered |

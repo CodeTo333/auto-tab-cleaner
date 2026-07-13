@@ -954,7 +954,11 @@ window.VimscopePicker = (function () {
       if (!tab) return;
       if (selectedIds.has(tab.id)) selectedIds.delete(tab.id);
       else selectedIds.add(tab.id);
-      renderList();
+      // Advance to the next row after toggling — selecting a run of tabs is
+      // the overwhelmingly common case (Space, Space, Space...), so this
+      // saves a j after every single toggle. moveCursor already clamps at
+      // the list end and re-renders, so this is a no-op past the last row.
+      moveCursor(1);
     }
 
     function clampRange(startIdx, endIdx) {
