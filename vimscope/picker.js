@@ -320,14 +320,28 @@ window.VimscopePicker = (function () {
         // — reading them straight off the DOM once here is cheaper than,
         // and gives the exact same result as, a data-index query per row.
         rowEls = Array.from(listEl.children);
-        relativeSpanEls = relativeNumbersEnabled
-          ? rowEls.map((el) => el.querySelector(".rownum.relative"))
-          : [];
+        // Sized but empty — each slot is filled lazily, on first actual
+        // use, by getRelativeSpan() below. Eagerly querySelector-ing every
+        // row here (as this used to do) was pure wasted work for anything
+        // outside the viewport, and was blocking the browser from painting
+        // the rows that WERE already ready to show — entering/leaving a
+        // 747-item folder felt delayed for exactly this reason, even
+        // though everything actually on screen was already fully built.
+        relativeSpanEls = relativeNumbersEnabled ? new Array(rowEls.length) : [];
       }
       renderPreview();
       updateStatus();
       scrollActiveIntoView();
       setupFavicons();
+    }
+
+    // Lazily resolves and caches a row's relative-number span on first
+    // request, instead of every row being queried up front at render time.
+    function getRelativeSpan(i) {
+      if (relativeSpanEls[i] === undefined) {
+        relativeSpanEls[i] = rowEls[i]?.querySelector(".rownum.relative") || null;
+      }
+      return relativeSpanEls[i];
     }
 
     function loadFavicon(img) {
@@ -338,13 +352,21 @@ window.VimscopePicker = (function () {
       img.dataset.loaded = "1";
     }
 
-    // Runs once per full render(): eager-loads both edges of the list
+    // Runs once per full render(). Eager-loads both edges of the list
     // immediately (top, because that's what's on screen at open; bottom,
     // because G-to-the-end is common enough in a big folder that its icons
-    // shouldn't have to trickle in after the jump), then hands every
-    // remaining row to an IntersectionObserver so its icon loads as it
-    // nears the visible area, and finally arms the idle-fill timer to
-    // eventually load everything else too if the folder just sits open.
+    // shouldn't have to trickle in after the jump) — this part is cheap
+    // (bounded by FAVICON_PRELOAD_EDGE, not folder size) and runs
+    // synchronously so those icons start loading right away.
+    //
+    // Handing every OTHER row to the IntersectionObserver, though, means a
+    // querySelector per row — real work that scales with folder size and
+    // was itself blocking the browser's first paint on folder entry/exit,
+    // even though the rows actually on screen (handled above, or already
+    // covered by the edge pass) were fully ready to draw. That part is
+    // deferred to right after the next paint (double rAF), and re-checks
+    // that this is still the same render before touching anything, in case
+    // the user already navigated elsewhere by the time it runs.
     function setupFavicons() {
       if (faviconObserver) faviconObserver.disconnect();
       idleFillIndex = 0;
@@ -363,18 +385,28 @@ window.VimscopePicker = (function () {
           { root: listEl, rootMargin: "150% 0px" }
         );
       }
+
       const edge = FAVICON_PRELOAD_EDGE;
       const n = rowEls.length;
-      rowEls.forEach((rowEl, i) => {
+      const generation = rowEls;
+      const edgeRowEls = n <= edge * 2 ? rowEls : rowEls.slice(0, edge).concat(rowEls.slice(n - edge));
+      for (const rowEl of edgeRowEls) {
         const img = rowEl.querySelector(".favicon[data-favicon-src]");
-        if (!img) return;
-        if (i < edge || i >= n - edge) {
-          loadFavicon(img);
-        } else {
-          faviconObserver.observe(img);
-        }
-      });
+        if (img) loadFavicon(img);
+      }
       scheduleIdleFill();
+
+      if (n <= edge * 2) return; // the edge pass above already covered every row
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (destroyed || rowEls !== generation) return;
+          for (let i = edge; i < n - edge; i++) {
+            const img = rowEls[i].querySelector(".favicon[data-favicon-src]");
+            if (img && !img.dataset.loaded) faviconObserver.observe(img);
+          }
+        });
+      });
     }
 
     // Loads a bounded batch of whatever's still unloaded, then reschedules
@@ -425,7 +457,7 @@ window.VimscopePicker = (function () {
         Math.ceil((listEl.scrollTop + listEl.clientHeight) / rowH) + buffer
       );
       for (let i = startIdx; i <= endIdx; i++) {
-        const span = relativeSpanEls[i];
+        const span = getRelativeSpan(i);
         if (span) span.textContent = Math.abs(i - cursor);
       }
     }
@@ -857,9 +889,10 @@ window.VimscopePicker = (function () {
             .join("")
         );
         rowEls = Array.from(listEl.children);
-        relativeSpanEls = relativeNumbersEnabled
-          ? rowEls.map((el) => el.querySelector(".rownum.relative"))
-          : [];
+        // Sized but empty — filled lazily by getRelativeSpan() below, on
+        // first actual use, instead of querySelector-ing every row up
+        // front (see bookmarks mode's render() for the full rationale).
+        relativeSpanEls = relativeNumbersEnabled ? new Array(rowEls.length) : [];
       }
 
       let filterLabel = "";
@@ -884,6 +917,15 @@ window.VimscopePicker = (function () {
       rowEls[cursor]?.scrollIntoView({ block: "nearest" });
     }
 
+    // Lazily resolves and caches a row's relative-number span on first
+    // request, instead of every row being queried up front at render time.
+    function getRelativeSpan(i) {
+      if (relativeSpanEls[i] === undefined) {
+        relativeSpanEls[i] = rowEls[i]?.querySelector(".rownum.relative") || null;
+      }
+      return relativeSpanEls[i];
+    }
+
     // Relative numbers change on every row on every cursor move, but a
     // row's number is only useful while actually visible — so rather than
     // touching all of relativeSpanEls (a cost that still scales with total
@@ -902,7 +944,7 @@ window.VimscopePicker = (function () {
         Math.ceil((listEl.scrollTop + listEl.clientHeight) / rowH) + buffer
       );
       for (let i = startIdx; i <= endIdx; i++) {
-        const span = relativeSpanEls[i];
+        const span = getRelativeSpan(i);
         if (span) span.textContent = Math.abs(i - cursor);
       }
     }
