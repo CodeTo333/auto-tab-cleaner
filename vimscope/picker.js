@@ -243,6 +243,7 @@ window.VimscopePicker = (function () {
     // changed, rather than trying to maintain a hand-written operation log
     // that would need updating for every composed dd+paste/undo case.
     let originalParentOf = new Map(); // real bookmark id -> real parent id
+    let originalIndexOf = new Map(); // real bookmark id -> index within its original parent
     let originalIds = new Set();
     let pendingTempCounter = 0;
 
@@ -834,13 +835,17 @@ window.VimscopePicker = (function () {
     // possibly-edited tree against this to figure out what changed.
     function snapshotOriginal(root) {
       originalParentOf = new Map();
+      originalIndexOf = new Map();
       originalIds = new Set();
       const walk = (node) => {
         if (node.id != null) {
           originalIds.add(node.id);
           if (node.parentId != null) originalParentOf.set(node.id, node.parentId);
         }
-        (node.children || []).forEach(walk);
+        (node.children || []).forEach((child, index) => {
+          if (child.id != null) originalIndexOf.set(child.id, index);
+          walk(child);
+        });
       };
       // Only walk root's children, not root itself — computeSaveOps()'s own
       // walk starts the same way (root is passed only as a parentNode, never
@@ -1059,14 +1064,25 @@ window.VimscopePicker = (function () {
           });
         } else {
           seenIds.add(node.id);
+          const currentIndex = parentNode.children.indexOf(node);
           const movedIntoPendingParent = !!parentNode.__tempId;
           const movedToDifferentRealParent = !movedIntoPendingParent && originalParentOf.get(node.id) !== parentNode.id;
-          if (movedIntoPendingParent || movedToDifferentRealParent) {
+          // Same real parent, but a different position within it — e.g. a
+          // dd immediately followed by a p in the same folder, which is a
+          // pure reorder rather than a cross-folder move. originalParentOf
+          // alone can't see this (the parent id never changed), so it needs
+          // its own check against originalIndexOf; without it, this class of
+          // edit produced zero ops at all, silently dropped by both :w and
+          // the auto-save-on-quit path, unlike a cross-folder dd+p or any
+          // yy+p (which always creates a fresh node and so always registers).
+          const reorderedWithinSameParent =
+            !movedIntoPendingParent && !movedToDifferentRealParent && originalIndexOf.get(node.id) !== currentIndex;
+          if (movedIntoPendingParent || movedToDifferentRealParent || reorderedWithinSameParent) {
             moveOps.push({
               kind: "move",
               id: node.id,
               parentId: parentRef,
-              index: parentNode.children.indexOf(node)
+              index: currentIndex
             });
           }
         }

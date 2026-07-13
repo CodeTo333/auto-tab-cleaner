@@ -42,6 +42,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added**: quitting with a bare `q`/`Esc` when nothing's pending delete but a move/create is (cut→paste, yank→paste) now auto-saves that edit before closing instead of silently discarding it — you can `dd`/`p` or `yy`/`p` and just hit `q`, no need for `:w`/`:wq` first. Quitting with a pending delete still warns and needs a second press, unchanged.
 
+**Fixed a real bug during testing**: a `dd` immediately followed by `p` inside the *same* folder (a pure reorder) wasn't being saved at all — not on `:w`, not on quit. Move detection only ever compared a node's parent against its original parent, never its position, so a same-parent reorder produced zero diff ops (a `yy`+`p` never hit this, since yanking always creates a fresh node regardless of destination). Fixed by also snapshotting each node's original index within its parent and flagging a same-parent index change as a move too.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status
