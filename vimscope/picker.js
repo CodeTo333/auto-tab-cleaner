@@ -257,6 +257,18 @@ window.VimscopePicker = (function () {
     // duplicates it each time).
     let buffer = null;
 
+    // Space-toggled bulk selection, mirroring tabs-mode's own (see
+    // createPicker) — but keyed by node object reference instead of an id,
+    // since a pasted-but-not-yet-saved node has no real id yet
+    // (__pendingCreate) and this codebase already treats object identity as
+    // the source of truth everywhere else (buffer, undo/redo snapshots).
+    // Scoped naturally to whichever folder a node actually belongs to: a
+    // selection made in one folder stays selected if you navigate back to
+    // it, but getActionTargets() only ever returns whichever of these are
+    // among the CURRENT folder's children, so acting (dd/x/yy) elsewhere
+    // never reaches back into a different folder's selection.
+    let selectedNodes = new Set();
+
     // Snapshot-based, not hand-written inverse operations — before each
     // mutation, capture the pre-mutation children array of every folder
     // it's about to touch (almost always just the current folder; both the
@@ -308,6 +320,10 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get(RELATIVE_NUMBER_COLOR_KEY).then((result) => {
       const color = result[RELATIVE_NUMBER_COLOR_KEY] || DEFAULT_RELATIVE_NUMBER_COLOR;
       container.style.setProperty("--vimscope-relative-number-color", color);
+    });
+    chrome.storage.local.get(SELECTION_COLOR_KEY).then((result) => {
+      const color = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
+      container.style.setProperty("--vimscope-selection-color", color);
     });
     chrome.storage.local.get(PREVIEW_MAX_ITEMS_KEY).then((result) => {
       previewMaxItems =
@@ -380,6 +396,7 @@ window.VimscopePicker = (function () {
     function renderRow(node, index) {
       const classes = ["row"];
       if (index === cursor) classes.push("active");
+      if (selectedNodes.has(node)) classes.push("selected");
       // Left blank at render time, not computed here for every row — an
       // off-screen row's relative number is never useful until it's
       // actually visible, so computing Math.abs(index-cursor) and building
@@ -446,9 +463,15 @@ window.VimscopePicker = (function () {
               : `${buffer.nodes.length} items`
           })`
         : "";
+      // Counts only this folder's selected children, not selectedNodes.size
+      // globally — matches exactly what dd/x/yy would act on right now if
+      // pressed, since a selection made elsewhere is inert here (see
+      // getActionTargets()).
+      const selectedHere = children.reduce((n, child) => n + (selectedNodes.has(child) ? 1 : 0), 0);
+      const selectionLabel = selectedHere > 0 ? ` — ${selectedHere} selected` : "";
       statusEl.textContent = `Vimscope — bookmarks — ${pathLabel} — ${children.length} item${
         children.length === 1 ? "" : "s"
-      }${bufferLabel}`;
+      }${selectionLabel}${bufferLabel}`;
     }
 
     // Shows a message in place of the normal path/count status line until
@@ -953,14 +976,78 @@ window.VimscopePicker = (function () {
       render();
     }
 
+    // Space — toggles the cursor row into/out of the bulk selection and
+    // advances to the next row, mirroring tabs-mode's own toggleSelected()
+    // (selecting a run of rows is the overwhelmingly common case, so this
+    // saves a j after every single press). Clamps at the folder's end
+    // rather than wrapping. Not routed through moveCursor()'s fast path —
+    // like tabs mode, the .selected class and the status bar's selection
+    // count both need a full render() here anyway, so the cursor advance
+    // rides along in that same render.
+    function toggleSelected() {
+      const children = currentChildren();
+      const node = children[cursor];
+      if (!node) return;
+      if (selectedNodes.has(node)) selectedNodes.delete(node);
+      else selectedNodes.add(node);
+      if (children.length) cursor = Math.max(0, Math.min(children.length - 1, cursor + 1));
+      render();
+    }
+
+    // Returns the nodes a bare dd/x/yy (no count, no motion) should act on:
+    // the current folder's selected subset if non-empty, otherwise just the
+    // cursor row — lets the exact same handlers serve both the single-row
+    // and "Space to select several, then act once" flows, same convention
+    // as tabs-mode's own getActionTargets(). Counted/ranged forms
+    // ({n}dd/d{n}j/d{n}k/dgg and their y equivalents) go through
+    // cutRange()/yankRange() instead and always ignore selection entirely —
+    // also matching tabs mode, where an explicit count/motion always means
+    // "act on exactly this range," not "act on whatever's selected."
+    function getActionTargets() {
+      const children = currentChildren();
+      const selected = children.filter((n) => selectedNodes.has(n));
+      if (selected.length) return selected;
+      const node = children[cursor];
+      return node ? [node] : [];
+    }
+
+    // Shared by bare dd/x and bulk-selection dd/x — removes an arbitrary
+    // (possibly non-contiguous) set of target nodes from the current
+    // folder's children, keeping relative order. setBuffer mirrors
+    // deleteRange's own parameter (true for dd, loading the cut into the
+    // buffer so a following p/P repurposes it as a move; false for x, an
+    // immediate delete that doesn't touch the buffer). Node-based rather
+    // than index-range based like deleteRange, since a Space-built
+    // selection is rarely contiguous the way an operator+motion range
+    // always is.
+    function cutTargets(targets, setBuffer) {
+      if (!targets.length) return;
+      const children = currentChildren();
+      pushUndoSnapshot([currentFolder()]);
+      const targetSet = new Set(targets);
+      for (let i = children.length - 1; i >= 0; i--) {
+        if (targetSet.has(children[i])) children.splice(i, 1);
+      }
+      if (setBuffer) buffer = { kind: "cut", nodes: targets, parent: null, index: null };
+      // Only clears exactly what was acted on, not the whole Set — a plain
+      // dd/x with nothing selected in THIS folder falls back to just the
+      // cursor row (see getActionTargets()), and clearing everything here
+      // would otherwise silently wipe out an unrelated selection sitting in
+      // some other folder that this action never touched.
+      targets.forEach((n) => selectedNodes.delete(n));
+      cursor = Math.min(cursor, Math.max(0, children.length - 1));
+      render();
+    }
+
     function stageDelete() {
-      deleteRange(cursor, cursor, true);
+      cutTargets(getActionTargets(), true);
     }
 
     // x — immediate delete, no buffer (doesn't touch whatever's already
-    // yanked/cut, matching tabs-mode's x exactly).
+    // yanked/cut, matching tabs-mode's x exactly). Selection-aware like
+    // dd/yy: acts on the whole bulk selection when non-empty.
     function stageDeleteX() {
-      deleteRange(cursor, cursor, false);
+      cutTargets(getActionTargets(), false);
     }
 
     function cutRange(startIdx, endIdx) {
@@ -984,8 +1071,23 @@ window.VimscopePicker = (function () {
       updateStatus();
     }
 
+    // Shared by bare yy and bulk-selection yy — yanks an arbitrary set of
+    // target nodes into the buffer, same non-contiguous-safe approach as
+    // cutTargets.
+    function yankTargets(targets) {
+      if (!targets.length) return;
+      buffer = { kind: "yank", nodes: targets, parent: null, index: null };
+      const urls = targets.filter((n) => n.url).map((n) => n.url);
+      if (urls.length) navigator.clipboard.writeText(urls.join("\n")).catch(() => {});
+      // Same reasoning as cutTargets: only clear what was actually yanked,
+      // not the whole Set, so an unrelated selection in another folder
+      // survives a plain yy elsewhere.
+      targets.forEach((n) => selectedNodes.delete(n));
+      updateStatus();
+    }
+
     function stageYank() {
-      yankRange(cursor, cursor);
+      yankTargets(getActionTargets());
     }
 
     // p/P — inserts the buffer's node(s) directly after (p) or before (P)
@@ -1328,7 +1430,19 @@ window.VimscopePicker = (function () {
 
         if (event.key === op) {
           event.preventDefault();
-          const n = pendingOperatorCount === "" ? 1 : Math.max(1, parseInt(pendingOperatorCount, 10));
+          // A truly bare dd/yy (no count typed at all) is selection-aware —
+          // acts on the whole bulk selection if non-empty, same as tabs
+          // mode. An explicit count ({n}dd/{n}yy) always means "act on
+          // exactly n rows starting here," ignoring selection entirely —
+          // same split tabs mode itself makes between bare dd/yy and its
+          // own counted/ranged forms.
+          if (pendingOperatorCount === "") {
+            clearPendingOperator();
+            if (op === "d") stageDelete();
+            else stageYank();
+            return;
+          }
+          const n = Math.max(1, parseInt(pendingOperatorCount, 10));
           clearPendingOperator();
           if (op === "d") cutRange(cursor, cursor + n - 1);
           else yankRange(cursor, cursor + n - 1);
@@ -1443,6 +1557,10 @@ window.VimscopePicker = (function () {
         case "P":
           event.preventDefault();
           pasteBuffer(true);
+          break;
+        case " ":
+          event.preventDefault();
+          toggleSelected();
           break;
         case "u":
           event.preventDefault();
