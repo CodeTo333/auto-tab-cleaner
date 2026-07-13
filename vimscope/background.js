@@ -121,7 +121,14 @@ async function handleMessage(message, sender) {
     }
 
     case "vimscope:create_tab": {
-      const createOptions = { windowId: message.windowId, index: message.index, active: false };
+      // index omitted (rather than defaulted) when the caller doesn't care
+      // where it lands — bookmarks-mode opens don't need precise placement
+      // the way tabs-mode yank-paste does. active defaults false (existing
+      // yank-paste callers never set it, so they keep their prior
+      // behavior); bookmarks-mode passes active:true for a single opened
+      // bookmark, matching what clicking one normally does.
+      const createOptions = { windowId: message.windowId, active: !!message.active };
+      if (message.index != null) createOptions.index = message.index;
       if (message.url) createOptions.url = message.url;
       const newTab = await chrome.tabs.create(createOptions);
       await recordAction({
@@ -130,6 +137,11 @@ async function handleMessage(message, sender) {
         tab: { url: newTab.url, index: newTab.index, pinned: newTab.pinned, windowId: newTab.windowId }
       });
       return { ok: true, tab: serializeTab(newTab) };
+    }
+
+    case "vimscope:get_bookmarks": {
+      const tree = await chrome.bookmarks.getTree();
+      return { tree };
     }
 
     // Moves an existing tab to just before/after a target tab. Recomputed

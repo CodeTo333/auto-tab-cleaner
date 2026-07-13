@@ -202,6 +202,15 @@ Bookmarks-mode uses a staged diff — edits (moves, deletes, pastes) accumulate 
 
 **Starting folder** *(resolved 2026-07-12)*: fixed options-page setting, not a per-invocation choice. Default is the bookmarks root; changeable on the options page. No context-menu "open in folder X" entry point.
 
+**Implementation, step 6 (read-only tree browsing)** *(2026-07-12)*:
+- Built as a genuinely separate implementation (`createBookmarksPicker`, alongside the tabs-mode `createPicker`) rather than shoehorned into the tabs-mode state machine — the data model (descend/ascend a tree) and the actions that make sense on it (none of `dd`/`x`/`yy`/undo/search apply yet) are different enough that sharing one `handleKey` would mostly have been mode-checks. `createPicker` just branches to it immediately when `mode === "bookmarks"`.
+- **Whole tree fetched once**, via a new `vimscope:get_bookmarks` message wrapping `chrome.bookmarks.getTree()`, rather than fetching per folder as you navigate — a bookmarks tree is small enough (even a heavy user's is at most a few thousand nodes) that one round-trip up front is simpler and more responsive than a request on every `h`/`l`. All tree-walking (descend/ascend/preview) happens client-side against that one snapshot.
+- **Navigation**: `folderStack` (root → ... → current folder) tracks the descent path; `l` on a folder pushes it and resets the cursor to the top, `h` pops and restores the cursor onto whichever folder you just came *from* (ranger's own "remember where you were" convention) rather than always resetting to row 1.
+- **Preview pane**: shows the cursor row's folder contents one level down, live as the cursor moves — exactly the spec's "(auto)" row. A bookmark under the cursor shows its URL instead; an empty folder says so.
+- **Favicons**: bookmark rows resolve icons via `chrome.runtime.getURL("/_favicon/") + "?pageUrl=" + encodeURIComponent(url) + "&size=16"`, per §2's note — this works for bookmarked URLs whether or not they're currently open in a tab, unlike `tab.favIconUrl` (tabs-mode's approach), which only exists for actually-open tabs.
+- **Opening bookmarks reuses `vimscope:create_tab`**, extended with an optional `active` flag (existing tabs-mode callers never set it, so they're unaffected) — a single opened bookmark activates its new tab (matching a normal click); `Enter` on a folder recursively collects every bookmark under it and opens them all inactive, using the **"normal" open strategy only** (§8's default — real, fully-loaded tabs, no discard trick). The other three load strategies (memory-saving/full-load-discard/cached) are step 9.
+- Not yet built: staged editing (`:w`/`:wq`/`:q`/`:q!`, step 7), the configurable default-start-folder option (step 8's options page), and the deleted-bookmark safety net (also step 8).
+
 **Deleted-bookmark safety net:** in addition to the staged-diff's own in-session undo, keep a 7-day rolling backup of committed bookmark deletions (i.e. things removed via a `:w` that actually hit the real tree) — a simple `chrome.storage.local` list of `{ title, url, parentPath, deletedAt }` entries, pruned of anything older than 7 days on each save. Surface this as a small "Recently Deleted" view in the options page (list + a "restore" button that re-creates the bookmark via `chrome.bookmarks.create`) rather than building it into the modal keybinding surface — it's a safety net, not a workflow you should need often.
 
 ## 5. Yank / Paste Semantics
@@ -347,7 +356,7 @@ User presses hotkey
 3. Tabs mode, mutation: `dd`/`x` close, `yy`/`p` yank/paste, undo log + `u`. ✅ done — including `Ctrl-r` redo, though see the two implementation notes below.
 4. Search: `/`, fuzzy filter, `n`/`N`, bulk-select-all-matches. ✅ done (see §6 implementation notes)
 5. Bulk select: `Space`, group `dd`/`y`. ✅ done (content-script-experiment branch) — see §9
-6. Bookmarks mode, read-only: tree navigation, `h`/`l`, folder preview pane, `gg`/`G` within a folder level.
+6. Bookmarks mode, read-only: tree navigation, `h`/`l`, folder preview pane, `gg`/`G` within a folder level. ✅ done — see §4, Bookmarks mode
 7. Bookmarks mode, staged edits + `:w`/`:wq`/`:q`: this is the hard part — build and test the diff/patch layer in isolation before wiring it to keys.
 8. Options page: memory-saving vs cached toggle, default bookmark start folder.
 9. Discard-mode bulk-open for bookmark folders, with the create→wait→discard pipeline.

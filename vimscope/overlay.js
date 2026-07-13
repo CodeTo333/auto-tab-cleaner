@@ -73,6 +73,43 @@
           flex: 1 1 auto;
           overflow-y: auto;
         }
+        .bm-layout {
+          flex: 1 1 auto;
+          display: flex;
+          gap: 8px;
+          overflow: hidden;
+        }
+        .bm-list {
+          flex: 1 1 50%;
+          overflow-y: auto;
+        }
+        .bm-preview {
+          flex: 1 1 50%;
+          overflow-y: auto;
+          opacity: 0.75;
+          border-left: 1px solid #45475a;
+          padding-left: 8px;
+        }
+        .bm-icon {
+          flex: 0 0 auto;
+          width: 16px;
+          height: 16px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .bm-folder-icon {
+          opacity: 0.6;
+        }
+        .bm-item-title {
+          flex: 1 1 auto;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .preview-row {
+          opacity: 0.9;
+        }
         .empty {
           opacity: 0.6;
           padding: 8px;

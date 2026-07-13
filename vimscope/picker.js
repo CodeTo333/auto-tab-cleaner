@@ -107,7 +107,270 @@ window.VimscopePicker = (function () {
     return html;
   }
 
+  // Ranger-style read-only bookmark tree browser (build step 6). Kept
+  // entirely separate from the tabs-mode picker below rather than sharing
+  // its state machine — the data model (a tree of folders/bookmarks you
+  // descend into) and the actions that make sense on it (none of dd/x/yy/
+  // undo/search apply yet) are different enough that interleaving them into
+  // one handleKey would mostly be a pile of mode-checks. Staged editing
+  // (:w/:wq/:q/:q!) is step 7 — this is deliberately view-only for now.
+  function createBookmarksPicker({ container, windowId, onRequestClose }) {
+    let folderStack = []; // root -> ... -> current folder, each a bookmarks.BookmarkTreeNode
+    let cursor = 0;
+    let pendingG = false;
+    let pendingGTimer = null;
+    let destroyed = false;
+
+    setHTML(
+      container,
+      `
+      <div class="status">Vimscope — bookmarks — loading…</div>
+      <div class="bm-layout">
+        <div class="bm-list"></div>
+        <div class="bm-preview"></div>
+      </div>
+    `
+    );
+    const statusEl = container.querySelector(".status");
+    const listEl = container.querySelector(".bm-list");
+    const previewEl = container.querySelector(".bm-preview");
+
+    function currentFolder() {
+      return folderStack[folderStack.length - 1];
+    }
+
+    function currentChildren() {
+      return currentFolder()?.children || [];
+    }
+
+    function faviconUrlFor(url) {
+      return chrome.runtime.getURL("/_favicon/") + "?pageUrl=" + encodeURIComponent(url) + "&size=16";
+    }
+
+    function iconHtml(node) {
+      if (!node.url) return `<span class="bm-icon bm-folder-icon">▸</span>`;
+      return `<img class="bm-icon favicon" src="${escapeHtml(faviconUrlFor(node.url))}" />`;
+    }
+
+    function renderRow(node, index) {
+      const classes = ["row"];
+      if (index === cursor) classes.push("active");
+      const title = escapeHtml(node.title || node.url || "(untitled)");
+      const suffix = node.children
+        ? `<span class="marker">${node.children.length} item${node.children.length === 1 ? "" : "s"}</span>`
+        : "";
+      return `<div class="${classes.join(" ")}" data-index="${index}">${iconHtml(node)}<span class="bm-item-title">${title}</span>${suffix}</div>`;
+    }
+
+    function renderPreview() {
+      const node = currentChildren()[cursor];
+      if (!node) {
+        setHTML(previewEl, `<div class="empty">—</div>`);
+      } else if (!node.children) {
+        setHTML(previewEl, `<div class="empty">${escapeHtml(node.url || "")}</div>`);
+      } else if (!node.children.length) {
+        setHTML(previewEl, `<div class="empty">Empty folder</div>`);
+      } else {
+        setHTML(
+          previewEl,
+          node.children
+            .map(
+              (child) =>
+                `<div class="row preview-row">${iconHtml(child)}<span class="bm-item-title">${escapeHtml(
+                  child.title || child.url || "(untitled)"
+                )}</span></div>`
+            )
+            .join("")
+        );
+      }
+    }
+
+    function render() {
+      const children = currentChildren();
+      if (!children.length) {
+        setHTML(listEl, `<div class="empty">Empty folder</div>`);
+      } else {
+        setHTML(listEl, children.map((node, index) => renderRow(node, index)).join(""));
+      }
+      renderPreview();
+      const pathLabel = folderStack.map((f) => f.title || "Bookmarks").join(" / ");
+      statusEl.textContent = `Vimscope — bookmarks — ${pathLabel} — ${children.length} item${
+        children.length === 1 ? "" : "s"
+      }`;
+      listEl.querySelector('[data-index="' + cursor + '"]')?.scrollIntoView({ block: "nearest" });
+    }
+
+    function moveCursor(delta) {
+      const n = currentChildren().length;
+      if (!n) return;
+      cursor = Math.max(0, Math.min(n - 1, cursor + delta));
+      render();
+    }
+
+    function jumpTop() {
+      if (currentChildren().length) {
+        cursor = 0;
+        render();
+      }
+    }
+
+    function jumpBottom() {
+      const n = currentChildren().length;
+      if (n) {
+        cursor = n - 1;
+        render();
+      }
+    }
+
+    function openBookmark(url) {
+      chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: true }, () => onRequestClose());
+    }
+
+    function collectBookmarkUrls(node) {
+      const urls = [];
+      const walk = (n) => {
+        if (n.children) {
+          for (const child of n.children) walk(child);
+        } else if (n.url) {
+          urls.push(n.url);
+        }
+      };
+      walk(node);
+      return urls;
+    }
+
+    // "normal" open strategy only (§8 default) — the load-strategy setting
+    // (memory-saving/full-load-discard/cached) is step 9.
+    function openAllInFolder(node) {
+      const urls = collectBookmarkUrls(node);
+      if (!urls.length) return;
+      Promise.all(
+        urls.map(
+          (url) =>
+            new Promise((resolve) => {
+              chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: false }, resolve);
+            })
+        )
+      ).then(() => onRequestClose());
+    }
+
+    function descend() {
+      const node = currentChildren()[cursor];
+      if (!node) return;
+      if (node.children) {
+        folderStack.push(node);
+        cursor = 0;
+        render();
+      } else if (node.url) {
+        openBookmark(node.url);
+      }
+    }
+
+    function ascend() {
+      if (folderStack.length <= 1) return;
+      const leaving = folderStack.pop();
+      const idx = currentChildren().findIndex((n) => n.id === leaving.id);
+      cursor = idx >= 0 ? idx : 0;
+      render();
+    }
+
+    function activateOrOpenAll() {
+      const node = currentChildren()[cursor];
+      if (!node) return;
+      if (node.children) {
+        openAllInFolder(node);
+      } else if (node.url) {
+        openBookmark(node.url);
+      }
+    }
+
+    function handleKey(event) {
+      event.stopPropagation();
+
+      if (pendingG) {
+        pendingG = false;
+        clearTimeout(pendingGTimer);
+        if (event.key === "g") {
+          event.preventDefault();
+          jumpTop();
+        }
+        return;
+      }
+
+      switch (event.key) {
+        case "j":
+          event.preventDefault();
+          moveCursor(1);
+          break;
+        case "k":
+          event.preventDefault();
+          moveCursor(-1);
+          break;
+        case "g":
+          event.preventDefault();
+          pendingG = true;
+          pendingGTimer = setTimeout(() => {
+            pendingG = false;
+          }, CHORD_TIMEOUT_MS);
+          break;
+        case "G":
+          event.preventDefault();
+          jumpBottom();
+          break;
+        case "l":
+          event.preventDefault();
+          descend();
+          break;
+        case "h":
+          event.preventDefault();
+          ascend();
+          break;
+        case "Enter":
+          event.preventDefault();
+          activateOrOpenAll();
+          break;
+        case "Escape":
+        case "q":
+          event.preventDefault();
+          onRequestClose();
+          break;
+      }
+    }
+
+    function load() {
+      chrome.runtime.sendMessage({ type: "vimscope:get_bookmarks" }, (response) => {
+        if (destroyed) return;
+        const root = response?.tree?.[0];
+        if (!root) {
+          statusEl.textContent = "Vimscope — bookmarks — failed to load";
+          return;
+        }
+        folderStack = [root];
+        cursor = 0;
+        render();
+      });
+    }
+
+    container.addEventListener("keydown", handleKey);
+    load();
+
+    return {
+      focus() {
+        container.focus();
+      },
+      destroy() {
+        destroyed = true;
+        clearTimeout(pendingGTimer);
+        container.removeEventListener("keydown", handleKey);
+      }
+    };
+  }
+
   function createPicker({ container, mode, windowId, onRequestClose, displayType, startInSearch }) {
+    if (mode === "bookmarks") {
+      return createBookmarksPicker({ container, windowId, onRequestClose, displayType });
+    }
+
     let allTabs = [];
     let visibleTabs = [];
     let cursor = 0;
@@ -1045,11 +1308,6 @@ window.VimscopePicker = (function () {
     }
 
     function load() {
-      if (mode !== "tabs") {
-        statusEl.textContent = `Vimscope — ${mode} — not implemented yet`;
-        setHTML(listEl, `<div class="empty">Bookmarks mode is coming in a later build step.</div>`);
-        return;
-      }
       chrome.storage.local.get(CURSOR_START_KEY).then((result) => {
         if (destroyed) return;
         const startOnActive = CURSOR_START_KEY in result ? !!result[CURSOR_START_KEY] : true;
