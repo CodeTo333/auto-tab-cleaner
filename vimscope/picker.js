@@ -274,6 +274,12 @@ window.VimscopePicker = (function () {
     // never reaches back into a different folder's selection.
     let selectedNodes = new Set();
 
+    // Yank feedback (the same yellow .row.flash CSS tabs mode's own
+    // yankTargets() uses — already generic/shared between both modes'
+    // rows, so no new CSS was needed). Keyed by node object reference, same
+    // reasoning as selectedNodes.
+    let flashingNodes = new Set();
+
     // Snapshot-based, not hand-written inverse operations — before each
     // mutation, capture the pre-mutation children array of every folder
     // it's about to touch (almost always just the current folder; both the
@@ -402,6 +408,7 @@ window.VimscopePicker = (function () {
       const classes = ["row"];
       if (index === cursor) classes.push("active");
       if (selectedNodes.has(node)) classes.push("selected");
+      if (flashingNodes.has(node)) classes.push("flash");
       // Left blank at render time, not computed here for every row — an
       // off-screen row's relative number is never useful until it's
       // actually visible, so computing Math.abs(index-cursor) and building
@@ -1070,44 +1077,70 @@ window.VimscopePicker = (function () {
       deleteRange(startIdx, endIdx, true);
     }
 
+    // D — closes the cursor row through the end of the current folder,
+    // inclusive, matching tabs-mode's own D exactly: an immediate delete (no
+    // buffer, like x — not a cut, so nothing here can be pasted back) of a
+    // fixed range rather than a bare/selection-aware target set. Doesn't
+    // take a count, same as tabs mode's D.
+    function stageDeleteToEnd() {
+      const children = currentChildren();
+      if (!children.length) return;
+      deleteRange(cursor, children.length - 1, false);
+    }
+
+    // Flashes the same yellow .row.flash CSS tabs-mode's own yank feedback
+    // uses (already generic/shared between both modes' rows, so no new CSS
+    // was needed) on whichever of the given nodes are currently rendered.
+    // Toggles the cached row element's class directly rather than a full
+    // render() — cheaper, and consistent with this file's general
+    // preference for touching only what actually changed (see
+    // updateCursor() vs render()); a node currently outside the rendered
+    // virtualization window has nothing visible to flash, and self-corrects
+    // if a window rebuild brings it into view mid-flash, since renderRow()
+    // itself also checks flashingNodes.
+    function flashRows(nodes) {
+      const children = currentChildren();
+      const indices = nodes.map((n) => children.indexOf(n)).filter((i) => i >= 0);
+      flashingNodes = new Set(nodes);
+      indices.forEach((i) => rowEls[i]?.classList.add("flash"));
+      setTimeout(() => {
+        if (destroyed) return;
+        flashingNodes = new Set();
+        indices.forEach((i) => rowEls[i]?.classList.remove("flash"));
+      }, FLASH_MS);
+    }
+
     // yy/y{n}j/y{n}k/ygg — copies children[lo..hi] into the buffer.
     // Non-destructive, so unlike dd/p this doesn't push an undo entry
-    // (matches vim: yanking isn't itself an undoable edit). Bookmark URLs
-    // in the range are mirrored to the OS clipboard, one per line — folders
-    // contribute nothing to that (no single URL to write), same as tabs
-    // mode's yy.
+    // (matches vim: yanking isn't itself an undoable edit). Delegates to
+    // yankTargets (below) for the actual buffer/clipboard/flash work, same
+    // as tabs-mode's own yankRange.
     function yankRange(startIdx, endIdx) {
       const children = currentChildren();
       if (!children.length) return;
       const [lo, hi] = clampRange(startIdx, endIdx);
-      const nodes = children.slice(lo, hi + 1);
-      buffer = { kind: "yank", nodes, parent: null, index: null };
-      const urls = nodes.filter((n) => n.url).map((n) => n.url);
-      // A blank line between each URL rather than a single newline — more
-      // useful for the actual common case of yanking several at once, where
-      // stacking them with no visual separation reads as one indistinct
-      // block. Single-URL yanks are unaffected either way.
-      if (urls.length) navigator.clipboard.writeText(urls.join("\n\n")).catch(() => {});
-      updateStatus();
+      yankTargets(children.slice(lo, hi + 1));
     }
 
-    // Shared by bare yy and bulk-selection yy — yanks an arbitrary set of
-    // target nodes into the buffer, same non-contiguous-safe approach as
-    // cutTargets.
+    // Shared by bare yy, bulk-selection yy, and yankRange's ranged/counted
+    // forms — yanks an arbitrary set of target nodes into the buffer, same
+    // non-contiguous-safe approach as cutTargets. Bookmark URLs are
+    // mirrored to the OS clipboard (a blank line between each — more useful
+    // than a single newline once you're actually yanking several at once,
+    // where stacking them with no visual separation reads as one
+    // indistinct block; a single-URL yank is unaffected either way) and the
+    // yanked rows flash yellow, matching tabs mode's own yy feedback.
     function yankTargets(targets) {
       if (!targets.length) return;
       buffer = { kind: "yank", nodes: targets, parent: null, index: null };
       const urls = targets.filter((n) => n.url).map((n) => n.url);
-      // A blank line between each URL rather than a single newline — more
-      // useful for the actual common case of yanking several at once, where
-      // stacking them with no visual separation reads as one indistinct
-      // block. Single-URL yanks are unaffected either way.
       if (urls.length) navigator.clipboard.writeText(urls.join("\n\n")).catch(() => {});
       // Same reasoning as cutTargets: only clear what was actually yanked,
       // not the whole Set, so an unrelated selection in another folder
       // survives a plain yy elsewhere.
       targets.forEach((n) => selectedNodes.delete(n));
       updateStatus();
+      flashRows(targets);
     }
 
     function stageYank() {
@@ -1562,6 +1595,10 @@ window.VimscopePicker = (function () {
           pendingOperatorCount = hadExplicitCount ? String(count) : "";
           pendingOperatorG = false;
           scheduleOperatorTimeout();
+          break;
+        case "D":
+          event.preventDefault();
+          stageDeleteToEnd();
           break;
         case "x":
           event.preventDefault();

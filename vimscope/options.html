@@ -232,6 +232,19 @@
 
   <hr />
 
+  <label class="row">
+    <span>Tab history (<code>o</code>/<code>O</code>) limit per window:</span>
+    <input type="number" id="tab-history-limit" min="1" step="1" />
+  </label>
+  <p class="hint">
+    Default 100. In tabs mode, <code>o</code>/<code>O</code> step back/forward through the
+    tabs you've actually been active on in that window, oldest entries dropped once this
+    limit is reached. Raise this if you want a longer history to step back through; lower
+    it if you're on more limited hardware.
+  </p>
+
+  <hr />
+
   <h2>Recently deleted bookmarks</h2>
   <p class="hint" style="margin-left: 0">
     A safety net independent of bookmarks-mode's own in-session undo: anything deleted via a

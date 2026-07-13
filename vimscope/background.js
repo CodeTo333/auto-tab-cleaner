@@ -30,11 +30,19 @@ chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONT
 // the WRITE side needs to live here, since chrome.tabs.onActivated itself
 // isn't available outside a background/extension-page context.
 const TAB_HISTORY_KEY = "vimscopeTabHistory";
-const TAB_HISTORY_MAX_PER_WINDOW = 50;
+const TAB_HISTORY_LIMIT_KEY = "vimscopeTabHistoryLimit";
+const DEFAULT_TAB_HISTORY_LIMIT = 100;
 
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
-  const result = await chrome.storage.session.get(TAB_HISTORY_KEY);
-  const history = result[TAB_HISTORY_KEY] || {};
+  const [sessionResult, localResult] = await Promise.all([
+    chrome.storage.session.get(TAB_HISTORY_KEY),
+    chrome.storage.local.get(TAB_HISTORY_LIMIT_KEY)
+  ]);
+  const limit =
+    Number.isFinite(localResult[TAB_HISTORY_LIMIT_KEY]) && localResult[TAB_HISTORY_LIMIT_KEY] > 0
+      ? localResult[TAB_HISTORY_LIMIT_KEY]
+      : DEFAULT_TAB_HISTORY_LIMIT;
+  const history = sessionResult[TAB_HISTORY_KEY] || {};
   const winKey = String(activeInfo.windowId);
   const list = history[winKey] || [];
   // Skip a duplicate consecutive entry — onActivated can occasionally
@@ -42,7 +50,7 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   // "visited somewhere else and came back" revisit.
   if (list.length && list[list.length - 1].tabId === activeInfo.tabId) return;
   list.push({ tabId: activeInfo.tabId, timestamp: Date.now() });
-  if (list.length > TAB_HISTORY_MAX_PER_WINDOW) list.splice(0, list.length - TAB_HISTORY_MAX_PER_WINDOW);
+  if (list.length > limit) list.splice(0, list.length - limit);
   history[winKey] = list;
   await chrome.storage.session.set({ [TAB_HISTORY_KEY]: history });
 });
