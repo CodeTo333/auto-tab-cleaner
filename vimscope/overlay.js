@@ -121,16 +121,16 @@
           padding: 4px 6px;
           border-radius: 4px;
           white-space: nowrap;
-          transition: background-color 0.25s ease;
         }
+        /* Deliberately no transition here: cursor movement toggles .active
+           on a live element (see updateCursor() in picker.js) and needs to
+           feel instant, not fade in — a background-color transition on
+           .row previously made every j/k/gg/G/Ctrl-d/Ctrl-u look laggy.
+           Every other row state (flash/cut/pending/selected/match) is
+           applied via a full HTML rebuild, which never animates regardless
+           of any transition rule, so there's nothing to preserve here. */
         .row.active {
           background: #313244;
-        }
-        /* Bookmarks-mode cursor moves should feel instant, not fade in —
-           the 0.25s transition above exists for tabs-mode's yank flash and
-           would otherwise make every j/k/gg/Ctrl-d/Ctrl-u look laggy here. */
-        .bm-list .row {
-          transition: none;
         }
         .row.selected {
           background-color: color-mix(in srgb, var(--vimscope-selection-color, #cba6f7) 28%, transparent);

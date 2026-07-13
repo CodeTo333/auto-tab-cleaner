@@ -406,34 +406,46 @@ window.VimscopePicker = (function () {
       idleFillTimer = setTimeout(runIdleFillBatch, FAVICON_IDLE_DELAY_MS);
     }
 
-    // Relative numbers change on every row on every cursor move, but with
-    // relativeSpanEls already cached this is just a textContent write per
-    // row — no DOM search at all, so it costs the same whether the folder
-    // has 20 items or 747.
+    // Relative numbers change on every row on every cursor move, but a
+    // row's number is only ever useful while it's actually visible — so
+    // rather than touching all of relativeSpanEls (a cost that still scales
+    // with total folder size even without any DOM search), only the rows
+    // within the current scroll viewport (plus a small buffer for
+    // smoothness) get updated. Must run AFTER scrollActiveIntoView() so the
+    // viewport math reflects where the list just scrolled to, not where it
+    // was before this move.
     function updateRelativeNumbers() {
-      if (!relativeNumbersEnabled) return;
-      for (let i = 0; i < relativeSpanEls.length; i++) {
+      if (!relativeNumbersEnabled || !relativeSpanEls.length) return;
+      const rowH = rowEls[0]?.offsetHeight;
+      if (!rowH) return;
+      const buffer = 15;
+      const startIdx = Math.max(0, Math.floor(listEl.scrollTop / rowH) - buffer);
+      const endIdx = Math.min(
+        relativeSpanEls.length - 1,
+        Math.ceil((listEl.scrollTop + listEl.clientHeight) / rowH) + buffer
+      );
+      for (let i = startIdx; i <= endIdx; i++) {
         const span = relativeSpanEls[i];
         if (span) span.textContent = Math.abs(i - cursor);
       }
     }
 
     // Fast path for cursor movement: touches only the two rows whose
-    // .active class actually changed (plus, if relative numbers are on, a
-    // textContent-only pass over every row's number span) instead of
-    // rebuilding the whole list — and re-decoding every favicon image —
-    // on every j/k/gg/G/Ctrl-d/Ctrl-u press. Looks rows up in the rowEls
-    // cache (array index, O(1)) rather than querying the DOM, which is what
-    // made rapid keypresses feel like they were skipping frames specifically
-    // in large folders — a querySelector search costs more the bigger the
+    // .active class actually changed (plus, if relative numbers are on, the
+    // number spans currently in view) instead of rebuilding the whole list
+    // — and re-decoding every favicon image — on every
+    // j/k/gg/G/Ctrl-d/Ctrl-u press. Looks rows up in the rowEls cache
+    // (array index, O(1)) rather than querying the DOM, which is what made
+    // rapid keypresses feel like they were skipping frames specifically in
+    // large folders — a querySelector search costs more the bigger the
     // folder is, even though what's actually on screen is the same either way.
     function updateCursor(prevCursor) {
       const prevEl = rowEls[prevCursor];
       const nextEl = rowEls[cursor];
       if (prevEl) prevEl.classList.remove("active");
       if (nextEl) nextEl.classList.add("active");
-      updateRelativeNumbers();
       scrollActiveIntoView();
+      updateRelativeNumbers();
       renderPreview();
       updateStatus();
     }
@@ -872,12 +884,24 @@ window.VimscopePicker = (function () {
       rowEls[cursor]?.scrollIntoView({ block: "nearest" });
     }
 
-    // Relative numbers change on every row on every cursor move, but with
-    // relativeSpanEls already cached this is just a textContent write per
-    // row — no DOM search at all.
+    // Relative numbers change on every row on every cursor move, but a
+    // row's number is only useful while actually visible — so rather than
+    // touching all of relativeSpanEls (a cost that still scales with total
+    // list size even without any DOM search), only the rows within the
+    // current scroll viewport (plus a small buffer for smoothness) get
+    // updated. Must run AFTER the scroll happens so the viewport math
+    // reflects where the list just scrolled to.
     function updateRelativeNumbers() {
-      if (!relativeNumbersEnabled) return;
-      for (let i = 0; i < relativeSpanEls.length; i++) {
+      if (!relativeNumbersEnabled || !relativeSpanEls.length) return;
+      const rowH = rowEls[0]?.offsetHeight;
+      if (!rowH) return;
+      const buffer = 15;
+      const startIdx = Math.max(0, Math.floor(listEl.scrollTop / rowH) - buffer);
+      const endIdx = Math.min(
+        relativeSpanEls.length - 1,
+        Math.ceil((listEl.scrollTop + listEl.clientHeight) / rowH) + buffer
+      );
+      for (let i = startIdx; i <= endIdx; i++) {
         const span = relativeSpanEls[i];
         if (span) span.textContent = Math.abs(i - cursor);
       }
@@ -900,8 +924,8 @@ window.VimscopePicker = (function () {
       const nextEl = rowEls[cursor];
       if (prevEl) prevEl.classList.remove("active");
       if (nextEl) nextEl.classList.add("active");
-      updateRelativeNumbers();
       nextEl?.scrollIntoView({ block: "nearest" });
+      updateRelativeNumbers();
     }
 
     function moveCursor(delta) {
