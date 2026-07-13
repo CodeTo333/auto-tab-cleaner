@@ -273,10 +273,18 @@ window.VimscopePicker = (function () {
     let pendingQuitConfirm = false;
     let pendingQuitConfirmTimer = null;
 
-    let pendingD = false;
-    let pendingDTimer = null;
-    let pendingY = false;
-    let pendingYTimer = null;
+    // Unified operator+motion state for d/y — dd/yy (whole cursor row),
+    // d{n}j/y{n}j and d{n}k/y{n}k (n rows down/up inclusive of cursor),
+    // {n}dd/{n}yy (n rows starting at cursor — a count typed before the
+    // operator is seeded straight into pendingOperatorCount), and dgg/ygg
+    // (cursor to top inclusive) all share this one pending state instead of
+    // parallel per-key mechanisms — mirrors tabs mode's own operator+motion
+    // grammar (see createPicker), adapted to act on the live tree instead
+    // of real tabs.
+    let pendingOperator = null; // "d" | "y" | null
+    let pendingOperatorCount = "";
+    let pendingOperatorG = false;
+    let pendingOperatorTimer = null;
 
     chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
       relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
@@ -410,7 +418,13 @@ window.VimscopePicker = (function () {
       }
       const children = currentChildren();
       const pathLabel = folderStack.map((f) => f.title || "Bookmarks").join(" / ");
-      const bufferLabel = buffer ? ` — buffer: ${buffer.kind} (${buffer.node.title || buffer.node.url || ""})` : "";
+      const bufferLabel = buffer
+        ? ` — buffer: ${buffer.kind} (${
+            buffer.nodes.length === 1
+              ? buffer.nodes[0].title || buffer.nodes[0].url || ""
+              : `${buffer.nodes.length} items`
+          })`
+        : "";
       statusEl.textContent = `Vimscope — bookmarks — ${pathLabel} — ${children.length} item${
         children.length === 1 ? "" : "s"
       }${bufferLabel}`;
@@ -784,18 +798,32 @@ window.VimscopePicker = (function () {
       walk(root);
     }
 
-    // v1 scope: a yanked bookmark clones fully (title + url); a yanked
-    // folder clones only the container, not its contents — full recursive
-    // duplication is a meaningfully bigger chunk of work (ordered recursive
-    // creates, many temp ids) that wasn't worth bundling into this pass.
-    // __tempId is this clone's own stable identity for this session (ascend()
-    // needs it, since a pending node has no real id yet to compare against).
+    // Recursively deep-clones a node for pasting a yank — every descendant
+    // (not just the top-level node) gets its own fresh __tempId, marked
+    // __pendingCreate. computeSaveOps()'s walk already recurses into every
+    // node's .children regardless of pendingCreate status and resolves a
+    // create op's parentId from its parent's __tempId, so nested creates
+    // (a whole cloned folder tree) fall out of the existing single-node
+    // logic for free — no special-casing needed beyond cloning recursively
+    // here.
     function cloneForYank(node) {
       const tempId = "pending:" + ++pendingTempCounter;
       if (node.children) {
-        return { title: node.title, children: [], __pendingCreate: true, __tempId: tempId };
+        return {
+          title: node.title,
+          children: node.children.map(cloneForYank),
+          __pendingCreate: true,
+          __tempId: tempId
+        };
       }
       return { title: node.title, url: node.url, __pendingCreate: true, __tempId: tempId };
+    }
+
+    function clampRange(startIdx, endIdx) {
+      const n = currentChildren().length;
+      const lo = Math.max(0, Math.min(startIdx, endIdx));
+      const hi = Math.min(n - 1, Math.max(startIdx, endIdx));
+      return [lo, hi];
     }
 
     function captureSnapshot(folders) {
@@ -832,50 +860,86 @@ window.VimscopePicker = (function () {
       restoreSnapshot(entry);
     }
 
-    // dd — stages a delete (removes the node from the live tree) and loads
-    // it into the cut buffer, so a following p/P repurposes this same
-    // removal as a move instead. Never touches the real chrome.bookmarks
-    // tree directly; that only happens on :w, via computeSaveOps().
-    function stageDelete() {
+    function clearPendingOperator() {
+      pendingOperator = null;
+      pendingOperatorCount = "";
+      pendingOperatorG = false;
+      clearTimeout(pendingOperatorTimer);
+    }
+
+    // On timeout mid-chord, just cancel silently — unlike tabs-mode's own
+    // version of this, bare "y" has no historical instant-yank behavior to
+    // preserve here (bookmarks-mode yy has always been a two-key chord), so
+    // there's no special action to take on timeout, only cleanup.
+    function scheduleOperatorTimeout() {
+      clearTimeout(pendingOperatorTimer);
+      pendingOperatorTimer = setTimeout(() => {
+        clearPendingOperator();
+      }, CHORD_TIMEOUT_MS);
+    }
+
+    // Shared by dd, d{n}j/d{n}k, dgg, and x — removes children[lo..hi] from
+    // the live tree. setBuffer distinguishes dd/d-motions (which load the
+    // cut into the buffer so a following p/P repurposes the same removal as
+    // a move — vim's own register semantics) from x (an immediate delete
+    // that doesn't touch the buffer at all, same as tabs-mode's x/dd split).
+    function deleteRange(startIdx, endIdx, setBuffer) {
       const children = currentChildren();
-      const node = children[cursor];
-      if (!node) return;
+      if (!children.length) return;
+      const [lo, hi] = clampRange(startIdx, endIdx);
       pushUndoSnapshot([currentFolder()]);
-      children.splice(cursor, 1);
-      buffer = { kind: "cut", node, parent: null, index: null };
-      cursor = Math.min(cursor, Math.max(0, children.length - 1));
+      const removed = children.splice(lo, hi - lo + 1);
+      if (setBuffer) buffer = { kind: "cut", nodes: removed, parent: null, index: null };
+      cursor = Math.min(lo, Math.max(0, children.length - 1));
       render();
     }
 
-    // yy — copies the cursor row into the buffer. Non-destructive, so
-    // unlike dd/p this doesn't push an undo entry (matches vim: yanking
-    // isn't itself an undoable edit). Bookmark yanks also mirror to the OS
-    // clipboard, same as tabs mode's yy — folders don't, since there's no
-    // single URL to write.
-    function stageYank() {
-      const node = currentChildren()[cursor];
-      if (!node) return;
-      buffer = { kind: "yank", node, parent: null, index: null };
-      if (node.url) {
-        navigator.clipboard.writeText(node.url).catch(() => {});
-      }
-      if (node.children) {
-        setStatusOverride("Yanked folder (contents not duplicated on paste)");
-      } else {
-        updateStatus();
-      }
+    function stageDelete() {
+      deleteRange(cursor, cursor, true);
     }
 
-    // p/P — inserts the buffer directly after (p) or before (P) the cursor
-    // row in the CURRENT folder. A yank buffer clones a fresh node every
-    // paste (duplicate semantics); a cut buffer moves the same real node,
-    // removing it from wherever it currently sits first if this isn't the
-    // first paste since the dd that cut it. Locates the insertion point by
-    // re-finding the cursor's target NODE after any removal rather than
-    // doing index arithmetic — sidesteps the same class of "pastes based on
-    // which direction you're coming from" bug tabs-mode's own p/P once had,
-    // for free, since a node reference doesn't go stale when its neighbors
-    // shift.
+    // x — immediate delete, no buffer (doesn't touch whatever's already
+    // yanked/cut, matching tabs-mode's x exactly).
+    function stageDeleteX() {
+      deleteRange(cursor, cursor, false);
+    }
+
+    function cutRange(startIdx, endIdx) {
+      deleteRange(startIdx, endIdx, true);
+    }
+
+    // yy/y{n}j/y{n}k/ygg — copies children[lo..hi] into the buffer.
+    // Non-destructive, so unlike dd/p this doesn't push an undo entry
+    // (matches vim: yanking isn't itself an undoable edit). Bookmark URLs
+    // in the range are mirrored to the OS clipboard, one per line — folders
+    // contribute nothing to that (no single URL to write), same as tabs
+    // mode's yy.
+    function yankRange(startIdx, endIdx) {
+      const children = currentChildren();
+      if (!children.length) return;
+      const [lo, hi] = clampRange(startIdx, endIdx);
+      const nodes = children.slice(lo, hi + 1);
+      buffer = { kind: "yank", nodes, parent: null, index: null };
+      const urls = nodes.filter((n) => n.url).map((n) => n.url);
+      if (urls.length) navigator.clipboard.writeText(urls.join("\n")).catch(() => {});
+      updateStatus();
+    }
+
+    function stageYank() {
+      yankRange(cursor, cursor);
+    }
+
+    // p/P — inserts the buffer's node(s) directly after (p) or before (P)
+    // the cursor row in the CURRENT folder, as one contiguous ordered
+    // block — matching tabs-mode's own bulk-paste convention. A yank buffer
+    // clones a fresh node every paste (duplicate semantics); a cut buffer
+    // moves the same real node(s), removing them from wherever they
+    // currently sit first if this isn't the first paste since the
+    // dd/d-motion that cut them. Locates the insertion point by re-finding
+    // the cursor's target NODE after any removal rather than doing index
+    // arithmetic — sidesteps the same class of "pastes based on which
+    // direction you're coming from" bug tabs-mode's own p/P once had, for
+    // free, since a node reference doesn't go stale when its neighbors shift.
     function pasteBuffer(before) {
       if (!buffer) return;
       const touchedFolders = [currentFolder()];
@@ -886,21 +950,23 @@ window.VimscopePicker = (function () {
 
       const cursorNode = currentChildren()[cursor] ?? null;
 
-      let nodeToInsert;
+      let nodesToInsert;
       if (buffer.kind === "yank") {
-        nodeToInsert = cloneForYank(buffer.node);
+        nodesToInsert = buffer.nodes.map(cloneForYank);
       } else {
         if (buffer.parent) {
-          const oldIdx = buffer.parent.children.indexOf(buffer.node);
-          if (oldIdx >= 0) buffer.parent.children.splice(oldIdx, 1);
+          for (const n of buffer.nodes) {
+            const oldIdx = buffer.parent.children.indexOf(n);
+            if (oldIdx >= 0) buffer.parent.children.splice(oldIdx, 1);
+          }
         }
-        nodeToInsert = buffer.node;
+        nodesToInsert = buffer.nodes;
       }
 
       const children = currentChildren();
       const targetIdx = cursorNode ? children.indexOf(cursorNode) : -1;
       const insertIndex = targetIdx < 0 ? children.length : before ? targetIdx : targetIdx + 1;
-      children.splice(insertIndex, 0, nodeToInsert);
+      children.splice(insertIndex, 0, ...nodesToInsert);
 
       if (buffer.kind === "cut") {
         buffer.parent = currentFolder();
@@ -965,10 +1031,6 @@ window.VimscopePicker = (function () {
       // last, since a move's parentId may reference a folder this same
       // batch just created.
       return [...deleteOps, ...createOps, ...moveOps];
-    }
-
-    function isDirty() {
-      return computeSaveOps().length > 0;
     }
 
     function saveChanges(onDone) {
@@ -1062,8 +1124,18 @@ window.VimscopePicker = (function () {
     // actually close, mirroring the first-press-clears/second-press-closes
     // convention already used elsewhere in this app (tabs mode's Esc/q,
     // search-filter clearing, etc.) rather than a native confirm() dialog.
+    //
+    // Only warns for pending DELETIONS specifically, not moves or creates —
+    // a cut-then-pasted-elsewhere node nets out to a move (computeSaveOps()
+    // already reports it as one, not a delete), and quitting without saving
+    // a pure move or a pasted duplicate just means that rearrangement/
+    // addition doesn't happen; nothing that existed before this session is
+    // actually lost, unlike an unresolved dd/x/d-motion that's still
+    // pending when you quit. Explicit, deliberate scope: this is narrower
+    // than the original "warn on any unsaved change" spec.
     function requestClose() {
-      if (!isDirty()) {
+      const deleteCount = computeSaveOps().filter((op) => op.kind === "delete").length;
+      if (!deleteCount) {
         onRequestClose();
         return;
       }
@@ -1074,7 +1146,11 @@ window.VimscopePicker = (function () {
         return;
       }
       pendingQuitConfirm = true;
-      setStatusOverride("Unsaved changes — press q/Esc again to discard, or :w to save");
+      setStatusOverride(
+        `Quitting will discard ${deleteCount} pending deletion${
+          deleteCount === 1 ? "" : "s"
+        } — press q/Esc again to discard, or :w to save`
+      );
       pendingQuitConfirmTimer = setTimeout(() => {
         pendingQuitConfirm = false;
         clearStatusOverride();
@@ -1107,22 +1183,62 @@ window.VimscopePicker = (function () {
         }
         return;
       }
-      if (pendingD) {
-        pendingD = false;
-        clearTimeout(pendingDTimer);
-        if (event.key === "d") {
+
+      // d/y operator+motion: dd/yy (whole cursor row), {n}dd/{n}yy and
+      // d{n}j/y{n}j and d{n}k/y{n}k (n rows starting at/down/up from the
+      // cursor), dgg/ygg (cursor to top inclusive) — mirrors tabs-mode's
+      // own operator+motion grammar (see createPicker). An unrecognized key
+      // while an operator is pending cancels it outright (matching vim: an
+      // invalid motion just cancels, it doesn't also fire as if it'd been
+      // pressed on its own).
+      if (pendingOperator) {
+        const op = pendingOperator;
+
+        if (pendingOperatorG) {
           event.preventDefault();
-          stageDelete();
+          clearPendingOperator();
+          if (event.key === "g") {
+            if (op === "d") cutRange(0, cursor);
+            else yankRange(0, cursor);
+          }
+          return;
         }
-        return;
-      }
-      if (pendingY) {
-        pendingY = false;
-        clearTimeout(pendingYTimer);
-        if (event.key === "y") {
+
+        if (/^[0-9]$/.test(event.key) && !(pendingOperatorCount === "" && event.key === "0")) {
           event.preventDefault();
-          stageYank();
+          pendingOperatorCount += event.key;
+          scheduleOperatorTimeout();
+          return;
         }
+
+        if (event.key === op) {
+          event.preventDefault();
+          const n = pendingOperatorCount === "" ? 1 : Math.max(1, parseInt(pendingOperatorCount, 10));
+          clearPendingOperator();
+          if (op === "d") cutRange(cursor, cursor + n - 1);
+          else yankRange(cursor, cursor + n - 1);
+          return;
+        }
+
+        if (event.key === "g") {
+          event.preventDefault();
+          pendingOperatorG = true;
+          scheduleOperatorTimeout();
+          return;
+        }
+
+        if (event.key === "j" || event.key === "k") {
+          event.preventDefault();
+          const n = pendingOperatorCount === "" ? 1 : Math.max(1, parseInt(pendingOperatorCount, 10));
+          clearPendingOperator();
+          const [startIdx, endIdx] = event.key === "j" ? [cursor, cursor + n] : [cursor - n, cursor];
+          if (op === "d") cutRange(startIdx, endIdx);
+          else yankRange(startIdx, endIdx);
+          return;
+        }
+
+        event.preventDefault();
+        clearPendingOperator();
         return;
       }
 
@@ -1189,17 +1305,21 @@ window.VimscopePicker = (function () {
           break;
         case "d":
           event.preventDefault();
-          pendingD = true;
-          pendingDTimer = setTimeout(() => {
-            pendingD = false;
-          }, CHORD_TIMEOUT_MS);
+          pendingOperator = "d";
+          pendingOperatorCount = hadExplicitCount ? String(count) : "";
+          pendingOperatorG = false;
+          scheduleOperatorTimeout();
+          break;
+        case "x":
+          event.preventDefault();
+          stageDeleteX();
           break;
         case "y":
           event.preventDefault();
-          pendingY = true;
-          pendingYTimer = setTimeout(() => {
-            pendingY = false;
-          }, CHORD_TIMEOUT_MS);
+          pendingOperator = "y";
+          pendingOperatorCount = hadExplicitCount ? String(count) : "";
+          pendingOperatorG = false;
+          scheduleOperatorTimeout();
           break;
         case "p":
           event.preventDefault();
@@ -1255,8 +1375,7 @@ window.VimscopePicker = (function () {
       destroy() {
         destroyed = true;
         clearTimeout(pendingGTimer);
-        clearTimeout(pendingDTimer);
-        clearTimeout(pendingYTimer);
+        clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingQuitConfirmTimer);
         clearTimeout(idleFillTimer);
         container.removeEventListener("keydown", handleKey);
