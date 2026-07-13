@@ -8,6 +8,8 @@ window.VimscopePicker = (function () {
   const SELECTION_COLOR_KEY = "vimscopeSelectionColor";
   const DEFAULT_SELECTION_COLOR = "#cba6f7";
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
+  const PREVIEW_MAX_ITEMS_KEY = "vimscopePreviewMaxItems";
+  const DEFAULT_PREVIEW_MAX_ITEMS = 60;
 
   // Some sites (LeetCode, ChatGPT, etc.) enforce a Trusted Types CSP
   // (`require-trusted-types-for 'script'`), which blocks *any* script's
@@ -115,13 +117,13 @@ window.VimscopePicker = (function () {
   // one handleKey would mostly be a pile of mode-checks. Staged editing
   // (:w/:wq/:q/:q!) is step 7 — this is deliberately view-only for now.
   function createBookmarksPicker({ container, windowId, onRequestClose }) {
-    const PREVIEW_MAX_ITEMS = 60;
     let folderStack = []; // root -> ... -> current folder, each a bookmarks.BookmarkTreeNode
     let cursor = 0;
     let pendingG = false;
     let pendingGTimer = null;
     let pendingCount = "";
     let relativeNumbersEnabled = false;
+    let previewMaxItems = DEFAULT_PREVIEW_MAX_ITEMS;
     let destroyed = false;
 
     chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
@@ -131,6 +133,13 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get(RELATIVE_NUMBER_COLOR_KEY).then((result) => {
       const color = result[RELATIVE_NUMBER_COLOR_KEY] || DEFAULT_RELATIVE_NUMBER_COLOR;
       container.style.setProperty("--vimscope-relative-number-color", color);
+    });
+    chrome.storage.local.get(PREVIEW_MAX_ITEMS_KEY).then((result) => {
+      previewMaxItems =
+        Number.isFinite(result[PREVIEW_MAX_ITEMS_KEY]) && result[PREVIEW_MAX_ITEMS_KEY] > 0
+          ? result[PREVIEW_MAX_ITEMS_KEY]
+          : DEFAULT_PREVIEW_MAX_ITEMS;
+      renderPreview();
     });
 
     setHTML(
@@ -195,9 +204,11 @@ window.VimscopePicker = (function () {
         // with hundreds of children (rebuilding that many favicon <img>s
         // on every single cursor move, since this reruns each time the
         // hover target changes) was doing all the work of a full render
-        // for rows that were never going to be visible. PREVIEW_MAX_ITEMS
-        // is comfortably more than any real preview pane can show at once.
-        const shown = node.children.slice(0, PREVIEW_MAX_ITEMS);
+        // for rows that were never going to be visible. previewMaxItems is
+        // an options-page setting (default 60, comfortably more than any
+        // real preview pane can show at once) so it can be tuned down on
+        // slower hardware or up on a large/high-DPI display.
+        const shown = node.children.slice(0, previewMaxItems);
         const remaining = node.children.length - shown.length;
         const rowsHtml = shown
           .map(
