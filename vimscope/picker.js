@@ -115,6 +115,7 @@ window.VimscopePicker = (function () {
   // one handleKey would mostly be a pile of mode-checks. Staged editing
   // (:w/:wq/:q/:q!) is step 7 — this is deliberately view-only for now.
   function createBookmarksPicker({ container, windowId, onRequestClose }) {
+    const PREVIEW_MAX_ITEMS = 60;
     let folderStack = []; // root -> ... -> current folder, each a bookmarks.BookmarkTreeNode
     let cursor = 0;
     let pendingG = false;
@@ -189,17 +190,25 @@ window.VimscopePicker = (function () {
       } else if (!node.children.length) {
         setHTML(previewEl, `<div class="empty">Empty folder</div>`);
       } else {
-        setHTML(
-          previewEl,
-          node.children
-            .map(
-              (child) =>
-                `<div class="row preview-row">${iconHtml(child)}<span class="bm-item-title">${escapeHtml(
-                  child.title || child.url || "(untitled)"
-                )}</span></div>`
-            )
-            .join("")
-        );
+        // Cap how many rows actually get built — the preview pane is a
+        // fixed-height, non-scrolling-by-keyboard viewport, so a folder
+        // with hundreds of children (rebuilding that many favicon <img>s
+        // on every single cursor move, since this reruns each time the
+        // hover target changes) was doing all the work of a full render
+        // for rows that were never going to be visible. PREVIEW_MAX_ITEMS
+        // is comfortably more than any real preview pane can show at once.
+        const shown = node.children.slice(0, PREVIEW_MAX_ITEMS);
+        const remaining = node.children.length - shown.length;
+        const rowsHtml = shown
+          .map(
+            (child) =>
+              `<div class="row preview-row">${iconHtml(child)}<span class="bm-item-title">${escapeHtml(
+                child.title || child.url || "(untitled)"
+              )}</span></div>`
+          )
+          .join("");
+        const moreHtml = remaining > 0 ? `<div class="empty preview-more">… and ${remaining} more</div>` : "";
+        setHTML(previewEl, rowsHtml + moreHtml);
       }
     }
 
