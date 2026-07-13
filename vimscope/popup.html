@@ -104,6 +104,12 @@
     .row.active {
       background: #313244;
     }
+    /* Bookmarks-mode cursor moves should feel instant, not fade in —
+       the 0.25s transition above exists for tabs-mode's yank flash and
+       would otherwise make every j/k/gg/Ctrl-d/Ctrl-u look laggy here. */
+    .bm-list .row {
+      transition: none;
+    }
     .row.selected {
       background-color: color-mix(in srgb, var(--vimscope-selection-color, #cba6f7) 28%, transparent);
       box-shadow: inset 4px 0 0 0 var(--vimscope-selection-color, #cba6f7);
