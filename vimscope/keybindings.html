@@ -1,0 +1,84 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Vimscope Keybindings</title>
+  <style>
+    body {
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 14px;
+      max-width: 640px;
+      margin: 24px auto;
+      color: #1e1e2e;
+    }
+    a {
+      color: #1e66f5;
+    }
+    label.row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 12px 0;
+    }
+    label.row span {
+      flex: 0 0 260px;
+    }
+    input[type="text"] {
+      width: 3em;
+      text-align: center;
+      font-family: inherit;
+      font-size: inherit;
+    }
+    .hint {
+      opacity: 0.6;
+      font-size: 12px;
+      margin: 4px 0 16px 0;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #ccc;
+      margin: 20px 0;
+    }
+  </style>
+</head>
+<body>
+  <p><a href="options.html">← Back to settings</a></p>
+  <h1>Vimscope Keybindings</h1>
+
+  <p class="hint">
+    These are the bare, unmodified keys that open Vimscope directly on any page — no hotkey
+    needed (experimental content-script branch only). They only take effect on pages loaded
+    or refreshed after you change them; already-open tabs are still running the old value
+    until refreshed. This does <strong>not</strong> cover the modifier-based
+    <code>Ctrl+Shift+…</code> hotkeys, which are Chrome's own shortcuts and are rebound at
+    <code>brave://extensions/shortcuts</code> instead — nor the vim-style keys inside the
+    picker itself (<code>j</code>/<code>k</code>/<code>dd</code>/<code>yy</code>/etc.), which
+    aren't user-remappable at this point.
+  </p>
+
+  <hr />
+
+  <label class="row">
+    <span>Open tabs picker:</span>
+    <input type="text" id="key-tabs" maxlength="1" autocomplete="off" spellcheck="false" />
+  </label>
+
+  <label class="row">
+    <span>Open tabs picker, straight into fuzzy search:</span>
+    <input type="text" id="key-search" maxlength="1" autocomplete="off" spellcheck="false" />
+  </label>
+
+  <label class="row">
+    <span>Open bookmarks picker:</span>
+    <input type="text" id="key-bookmarks" maxlength="1" autocomplete="off" spellcheck="false" />
+  </label>
+
+  <p class="hint">
+    Single character only. Case-sensitive — e.g. <code>O</code> (with Shift) is a different
+    binding from <code>o</code>. Avoid picking the same character for more than one of these;
+    whichever is checked first (tabs, then search, then bookmarks) wins if they collide.
+  </p>
+
+  <script src="keybindings.js"></script>
+</body>
+</html>

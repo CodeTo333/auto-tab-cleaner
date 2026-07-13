@@ -1,6 +1,6 @@
 (function () {
   // Experimental (branch: vimscope-content-script-experiment): persistent,
-  // always-on listener for bare "/" and "o", Vimium-style. This is what
+  // always-on listener for bare, unmodified keys, Vimium-style. This is what
   // requires the manifest's content_scripts entry (matches <all_urls>) —
   // there's no user gesture to hang on-demand injection off of when the
   // whole point is "a bare keystroke does something, unprompted, on any
@@ -19,6 +19,24 @@
   // routing without a real page load in between).
   if (window.__vimscopeGlobalHotkeysInstalled) return;
   window.__vimscopeGlobalHotkeysInstalled = true;
+
+  const KEY_TABS = "vimscopeGlobalKeyTabs";
+  const KEY_SEARCH = "vimscopeGlobalKeySearch";
+  const KEY_BOOKMARKS = "vimscopeGlobalKeyBookmarks";
+
+  // Configurable via keybindings.html (linked from options.html). Filled in
+  // with sane defaults immediately so the listener works correctly even
+  // before the storage read below resolves; overwritten if the user's
+  // customized them.
+  let keyTabs = "o";
+  let keySearch = "/";
+  let keyBookmarks = "b";
+
+  chrome.storage.local.get([KEY_TABS, KEY_SEARCH, KEY_BOOKMARKS]).then((result) => {
+    if (result[KEY_TABS]) keyTabs = result[KEY_TABS];
+    if (result[KEY_SEARCH]) keySearch = result[KEY_SEARCH];
+    if (result[KEY_BOOKMARKS]) keyBookmarks = result[KEY_BOOKMARKS];
+  });
 
   function isEditable(el) {
     if (!el) return false;
@@ -60,14 +78,18 @@
       if (isEditable(document.activeElement)) return;
       if (window.__vimscopeOverlay && window.__vimscopeOverlay.isOpen && window.__vimscopeOverlay.isOpen()) return;
 
-      if (event.key === "/") {
+      if (event.key === keySearch) {
         event.preventDefault();
         event.stopPropagation();
         openVimscope("tabs", true);
-      } else if (event.key === "o") {
+      } else if (event.key === keyTabs) {
         event.preventDefault();
         event.stopPropagation();
         openVimscope("tabs", false);
+      } else if (event.key === keyBookmarks) {
+        event.preventDefault();
+        event.stopPropagation();
+        openVimscope("bookmarks", false);
       }
     },
     true
