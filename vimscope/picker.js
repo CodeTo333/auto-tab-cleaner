@@ -397,6 +397,28 @@ window.VimscopePicker = (function () {
       return currentFolder()?.children || [];
     }
 
+    // True while viewing the synthetic tree root itself — the very first
+    // screen bookmarks mode opens to, whose "rows" are Chrome's fixed
+    // top-level containers (Bookmarks Bar, Other Bookmarks, and usually
+    // Mobile Bookmarks). These render identically to any other folder row
+    // (same renderRow(), same folder icon/marker), so there's no visual cue
+    // that they're actually special — but chrome.bookmarks flatly rejects
+    // adding, removing, or moving anything as a direct child of the real
+    // root ("0"), and rejects removing/moving the permanent containers
+    // themselves. Staging such an edit anyway used to "work" (the local
+    // shadow tree has no concept of this restriction) right up until :w,
+    // where it silently failed with an error only visible in the console.
+    // Gating dd/x/D/p/P on this instead of letting the diff/save step
+    // discover the failure means the picker can explain why, immediately,
+    // instead of reporting a mysterious save error later. yy stays
+    // unrestricted — yanking a permanent folder is harmless (still useful
+    // for copying its bookmark URLs to the clipboard) as long as the
+    // resulting paste never targets the root level itself, which this
+    // same guard also covers on the paste side.
+    function atRootLevel() {
+      return folderStack.length === 1;
+    }
+
     // Eager — used only by the preview pane, which is already capped at
     // previewMaxItems (default 60) rows, small enough that loading all of
     // it immediately is fine.
@@ -1010,6 +1032,12 @@ window.VimscopePicker = (function () {
     function deleteRange(startIdx, endIdx, setBuffer) {
       const children = currentChildren();
       if (!children.length) return;
+      if (atRootLevel()) {
+        setStatusOverride(
+          "Can't remove or reorder the top-level folders (Bookmarks Bar/Other Bookmarks/Mobile Bookmarks) — Chrome doesn't allow it"
+        );
+        return;
+      }
       const [lo, hi] = clampRange(startIdx, endIdx);
       pushUndoSnapshot([currentFolder()]);
       const removed = children.splice(lo, hi - lo + 1);
@@ -1064,6 +1092,12 @@ window.VimscopePicker = (function () {
     // always is.
     function cutTargets(targets, setBuffer) {
       if (!targets.length) return;
+      if (atRootLevel()) {
+        setStatusOverride(
+          "Can't remove or reorder the top-level folders (Bookmarks Bar/Other Bookmarks/Mobile Bookmarks) — Chrome doesn't allow it"
+        );
+        return;
+      }
       const children = currentChildren();
       pushUndoSnapshot([currentFolder()]);
       const targetSet = new Set(targets);
@@ -1113,6 +1147,17 @@ window.VimscopePicker = (function () {
     function stageDeleteToEnd() {
       const children = currentChildren();
       if (!children.length) return;
+      // Checked before the bulk-delete-confirm flow below, not left to
+      // deleteRange()'s own guard, so a D at the root level explains itself
+      // immediately instead of first walking the user through "this will
+      // delete 500 bookmarks, press D again to confirm" only to then reject
+      // the (confirmed) second press anyway.
+      if (atRootLevel()) {
+        setStatusOverride(
+          "Can't remove or reorder the top-level folders (Bookmarks Bar/Other Bookmarks/Mobile Bookmarks) — Chrome doesn't allow it"
+        );
+        return;
+      }
       if (pendingBulkDeleteConfirm) {
         clearTimeout(pendingBulkDeleteConfirmTimer);
         pendingBulkDeleteConfirm = false;
@@ -1207,6 +1252,12 @@ window.VimscopePicker = (function () {
     // free, since a node reference doesn't go stale when its neighbors shift.
     function pasteBuffer(before) {
       if (!buffer) return;
+      if (atRootLevel()) {
+        setStatusOverride(
+          "Can't add items at the top level — only Bookmarks Bar/Other Bookmarks/Mobile Bookmarks can live here"
+        );
+        return;
+      }
       const touchedFolders = [currentFolder()];
       if (buffer.kind === "cut" && buffer.parent && buffer.parent !== currentFolder()) {
         touchedFolders.push(buffer.parent);

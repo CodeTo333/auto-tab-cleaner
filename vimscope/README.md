@@ -64,6 +64,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added**: tabs mode's `D` now also asks for confirmation before closing a configurable number of tabs or more (default 10), same convention as bookmarks mode's own `D` confirmation.
 
+**Fixed a real bug during testing**: moving or deleting things at the very top level of bookmarks mode (where the rows are Chrome's fixed Bookmarks Bar/Other Bookmarks/Mobile Bookmarks — they render exactly like regular folders, so there's no visual cue they're special) used to silently fail on save, since Chrome doesn't allow adding, removing, or moving anything as a direct child of the real bookmarks-tree root, or moving/removing those permanent folders themselves. `dd`/`x`/`D`/`p`/`P` now explain this immediately in the status line instead of staging an edit that would only fail later, mysteriously, on `:w`. `yy` is unaffected — yanking one of those folders and pasting the copy elsewhere still works fine.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status
