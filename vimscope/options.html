@@ -25,11 +25,6 @@
       font-size: 20px;
       margin: 0 0 4px;
     }
-    h2 {
-      font-size: 15px;
-      margin: 0 0 8px;
-      color: #89b4fa;
-    }
     a {
       color: #89b4fa;
       text-decoration: none;
@@ -113,102 +108,6 @@
       border: none;
       border-top: 1px solid #45475a;
       margin: 20px 0;
-    }
-    .deleted-row {
-      padding: 4px 0;
-      border-bottom: 1px solid #313244;
-    }
-    .deleted-row-main {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    .deleted-row-main .label {
-      flex: 1 1 auto;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      text-align: left;
-    }
-    /* A deleted folder's row is a <button> (so it's expandable/keyboard-
-       operable) but should read as plain text, not look like a button. */
-    button.label-folder {
-      background: none;
-      border: none;
-      padding: 0;
-      color: inherit;
-      font-family: inherit;
-      font-size: inherit;
-      cursor: pointer;
-    }
-    button.label-folder:hover {
-      background: none;
-      text-decoration: underline;
-    }
-    .deleted-arrow {
-      display: inline-block;
-      width: 1em;
-      opacity: 0.6;
-    }
-    .bm-entry {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      min-width: 0;
-      flex: 1 1 auto;
-    }
-    .bm-favicon {
-      width: 16px;
-      height: 16px;
-      flex: 0 0 auto;
-    }
-    .bm-entry-text {
-      min-width: 0;
-      overflow: hidden;
-    }
-    .bm-title-line {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .bm-link {
-      color: #89b4fa;
-      text-decoration: none;
-    }
-    .bm-link:hover {
-      text-decoration: underline;
-    }
-    .bm-context {
-      opacity: 0.6;
-      margin-left: 2px;
-    }
-    .bm-url {
-      opacity: 0.55;
-      font-size: 11px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .deleted-row-main .restore-btn {
-      flex: 0 0 auto;
-      font-family: inherit;
-      font-size: 12px;
-    }
-    .deleted-contents {
-      margin-top: 4px;
-      font-size: 12px;
-      opacity: 0.8;
-    }
-    .deleted-tree-item {
-      padding: 2px 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .deleted-empty {
-      opacity: 0.6;
-      font-size: 13px;
     }
   </style>
 </head>
@@ -400,22 +299,11 @@
 
   <hr />
 
-  <h2>Recently deleted bookmarks</h2>
-  <p class="hint" style="margin-left: 0">
-    A safety net independent of bookmarks-mode's own in-session undo: anything deleted via a
-    <code>:w</code>/<code>:wq</code> save is kept here for 7 days. Restoring recreates the
-    bookmark — or the whole folder, recursively, contents included — as a brand new entry; it
-    won't have the same internal id it had before, but the title/URL/structure will match.
-  </p>
-  <div id="recently-deleted-list"></div>
+  <p><a href="recently-deleted.html">View recently deleted bookmarks (7-day safety net) →</a></p>
 
   <hr />
 
   <p><a href="keybindings.html">Configure global bare-key bindings (open tabs/search/bookmarks from any page) →</a></p>
-
-  <hr />
-
-  <p>More settings (bookmark start folder, bulk-open strategy) land in a later build step.</p>
 
   <script src="options.js"></script>
 </body>
