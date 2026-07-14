@@ -176,6 +176,20 @@
   <hr />
 
   <label class="row">
+    <span>Bookmarks mode starting folder:</span>
+    <select id="start-folder"></select>
+  </label>
+  <p class="hint">
+    Default the bookmarks root (shows Bookmarks Bar/Other Bookmarks/Mobile Bookmarks as the
+    top-level rows). Pick a specific folder here to have bookmarks mode open straight into it
+    instead — <code>h</code> still works normally from there, walking back up toward the root.
+    If the folder you picked is later deleted, this quietly falls back to the root rather than
+    failing to open.
+  </p>
+
+  <hr />
+
+  <label class="row">
     <span>Bookmarks preview pane: max rows rendered:</span>
     <input type="number" id="preview-max-items" min="1" step="1" />
   </label>

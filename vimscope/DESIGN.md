@@ -228,7 +228,8 @@ All six enter the shared INSERT state (§3): a text field appears, Esc cancels b
 
 Bookmarks-mode uses a staged diff — edits (moves, deletes, pastes) accumulate in a local shadow tree and are only applied to the real `chrome.bookmarks` tree on `:w`/`:wq`. `:q` with a non-empty diff should warn before discarding; `:q!` discards without asking. This was the single biggest complexity driver in the project, as expected — see "Implementation, step 7" below for how it actually landed.
 
-**Starting folder** *(resolved 2026-07-12)*: fixed options-page setting, not a per-invocation choice. Default is the bookmarks root; changeable on the options page. No context-menu "open in folder X" entry point.
+**Starting folder** *(resolved 2026-07-12, implemented 2026-07-13)*: fixed options-page setting, not a per-invocation choice. Default is the bookmarks root; changeable on the options page. No context-menu "open in folder X" entry point.
+- **Implementation**: `options.html` gets a `<select id="start-folder">` (`options.js`) populated from a live `chrome.bookmarks.getTree()` walk (only folders, indented by depth with non-breaking spaces — a plain leading space isn't reliably preserved in a rendered `<option>` across browsers), storing the chosen folder's real id as `vimscopeStartFolderId` (empty string for "the root," the always-been-there default). `picker.js`'s `load()` reads this same key directly (no relay — `chrome.storage` is available to content scripts, unlike `chrome.bookmarks` itself) alongside its existing `vimscope:get_bookmarks` fetch (`Promise.all`, not sequential) and, if set, seeds `folderStack` with the *whole path* from root down to that folder via a new `findFolderPath(node, targetId)` — not just `[targetFolder]` — so `h` still walks back up level by level exactly as if you'd navigated down manually, rather than having nowhere to go after one `h`. If the configured folder has since been deleted, `findFolderPath` returns `null` and `load()` quietly falls back to `[root]`, same as if nothing were configured.
 
 **Implementation, step 6 (read-only tree browsing)** *(2026-07-12)*:
 - Built as a genuinely separate implementation (`createBookmarksPicker`, alongside the tabs-mode `createPicker`) rather than shoehorned into the tabs-mode state machine — the data model (descend/ascend a tree) and the actions that make sense on it (none of `dd`/`x`/`yy`/undo/search apply yet) are different enough that sharing one `handleKey` would mostly have been mode-checks. `createPicker` just branches to it immediately when `mode === "bookmarks"`.
@@ -523,7 +524,7 @@ User presses hotkey
 5. Bulk select: `Space`, group `dd`/`y`. ✅ done (content-script-experiment branch) — see §9
 6. Bookmarks mode, read-only: tree navigation, `h`/`l`, folder preview pane, `gg`/`G` within a folder level. ✅ done — see §4, Bookmarks mode
 7. Bookmarks mode, staged edits + `:w`/`:wq`/`:q`/`:q!`. ✅ done — see §4, "Implementation, step 7"
-8. Options page: memory-saving vs cached toggle, default bookmark start folder. Deleted-bookmark safety net ✅ done — see §4, "Undo/redo made to persist across :w" entry; the other two items are still open.
+8. Options page: memory-saving vs cached toggle, default bookmark start folder. ✅ done — deleted-bookmark safety net (§4, "Undo/redo made to persist across :w" entry), open-mode toggle (§8), and default start folder (§4, "Starting folder" entry) all landed.
 9. Discard-mode bulk-open for bookmark folders, with the create→wait→discard pipeline. ✅ done — see §8 and the changelog entry below.
 10. Insert-family: `i`/`I`/`a`/`A`/`0`/`$` and the INSERT text field, URL-vs-search parsing.
 11. fzf-style suggestion preview: `chrome.history.search` + bookmark fuzzy-match, `Ctrl-p` toggle, `Ctrl-j`/`Ctrl-k` navigation.

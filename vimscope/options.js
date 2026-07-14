@@ -23,6 +23,10 @@ const OPEN_MODE_FALLBACK_KEY = "vimscopeOpenModeFallback";
 const DEFAULT_OPEN_MODE_FALLBACK = "cached";
 const OPEN_MODE_FALLBACK_THRESHOLD_KEY = "vimscopeOpenModeFallbackThreshold";
 const DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD = 7;
+// Empty string (not stored/absent) means "the bookmarks root" — the
+// original, always-been-there default. picker.js's load() reads this same
+// key directly to decide where bookmarks mode's folderStack starts.
+const START_FOLDER_KEY = "vimscopeStartFolderId";
 
 const keepOpenCheckbox = document.getElementById("keep-open");
 const relativeNumbersCheckbox = document.getElementById("relative-numbers");
@@ -38,6 +42,7 @@ const bulkCloseConfirmThresholdInput = document.getElementById("bulk-close-confi
 const openModeSelect = document.getElementById("open-mode");
 const openModeFallbackSelect = document.getElementById("open-mode-fallback");
 const openModeFallbackThresholdInput = document.getElementById("open-mode-fallback-threshold");
+const startFolderSelect = document.getElementById("start-folder");
 
 chrome.storage.local
   .get([
@@ -84,6 +89,45 @@ chrome.storage.local
       ? result[OPEN_MODE_FALLBACK_THRESHOLD_KEY]
       : DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD;
   });
+
+// Populates the starting-folder <select> with every real bookmark folder,
+// indented by depth — a separate chrome.bookmarks.getTree() call (options
+// pages are privileged, same as picker.js's own background-relayed bulk
+// operations) rather than part of the chrome.storage.local batch above,
+// since this is reading the actual bookmarks tree, not a stored setting.
+// The synthetic tree root itself isn't added as its own option — it's
+// already represented by the always-present "(Bookmarks root — default)"
+// entry, value "".
+function populateStartFolderOptions(selectedId) {
+  const rootOption = document.createElement("option");
+  rootOption.value = "";
+  rootOption.textContent = "(Bookmarks root — default)";
+  startFolderSelect.innerHTML = "";
+  startFolderSelect.appendChild(rootOption);
+
+  chrome.bookmarks.getTree().then((tree) => {
+    const walk = (node, depth) => {
+      if (!node.children) return;
+      if (depth > 0) {
+        const opt = document.createElement("option");
+        opt.value = node.id;
+        opt.textContent = "  ".repeat(depth - 1) + (node.title || "(untitled folder)");
+        startFolderSelect.appendChild(opt);
+      }
+      node.children.forEach((child) => walk(child, depth + 1));
+    };
+    walk(tree[0], 0);
+    startFolderSelect.value = selectedId || "";
+  });
+}
+
+chrome.storage.local.get(START_FOLDER_KEY).then((result) => {
+  populateStartFolderOptions(result[START_FOLDER_KEY] || "");
+});
+
+startFolderSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [START_FOLDER_KEY]: startFolderSelect.value });
+});
 
 keepOpenCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [KEEP_OPEN_KEY]: keepOpenCheckbox.checked });

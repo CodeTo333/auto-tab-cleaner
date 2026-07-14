@@ -31,6 +31,12 @@ window.VimscopePicker = (function () {
   const DEFAULT_OPEN_MODE_FALLBACK = "cached";
   const OPEN_MODE_FALLBACK_THRESHOLD_KEY = "vimscopeOpenModeFallbackThreshold";
   const DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD = 7;
+  // Options-page setting (options.js populates it from a live
+  // chrome.bookmarks.getTree() walk) — empty string/absent means "the
+  // bookmarks root," same as it's always been. load() below reads it
+  // directly, no relay needed (chrome.storage is available to content
+  // scripts, unlike chrome.bookmarks itself).
+  const START_FOLDER_KEY = "vimscopeStartFolderId";
   // Written by background.js's chrome.tabs.onActivated listener (see there
   // for why); read directly here via chrome.storage.session, since content
   // scripts can access chrome.storage without a message-passing relay,
@@ -1885,15 +1891,37 @@ window.VimscopePicker = (function () {
       }
     }
 
+    // Finds the path from root down to the folder with id targetId
+    // (inclusive of both ends), so folderStack can be seeded several levels
+    // deep instead of always just [root] — h still walks back up correctly
+    // from there, same as if you'd navigated down manually. Only descends
+    // into folders (node.children), never into bookmark leaves, since a
+    // start "folder" can only ever be a folder. Returns null if targetId
+    // isn't a folder anywhere in the tree (e.g. it was deleted since being
+    // configured), so callers can fall back to the plain root.
+    function findFolderPath(node, targetId) {
+      if (node.id === targetId) return [node];
+      for (const child of node.children || []) {
+        if (!child.children) continue;
+        const rest = findFolderPath(child, targetId);
+        if (rest) return [node, ...rest];
+      }
+      return null;
+    }
+
     function load() {
-      chrome.runtime.sendMessage({ type: "vimscope:get_bookmarks" }, (response) => {
+      Promise.all([
+        new Promise((resolve) => chrome.runtime.sendMessage({ type: "vimscope:get_bookmarks" }, resolve)),
+        chrome.storage.local.get(START_FOLDER_KEY)
+      ]).then(([response, storageResult]) => {
         if (destroyed) return;
         const root = response?.tree?.[0];
         if (!root) {
           statusEl.textContent = "Vimscope — bookmarks — failed to load";
           return;
         }
-        folderStack = [root];
+        const startFolderId = storageResult[START_FOLDER_KEY];
+        folderStack = (startFolderId && findFolderPath(root, startFolderId)) || [root];
         cursor = 0;
         snapshotOriginal(root);
         render();
