@@ -249,6 +249,21 @@
   <hr />
 
   <label class="row">
+    <span>Tabs — confirm before <code>D</code> closes:</span>
+    <input type="number" id="bulk-close-confirm-threshold" min="1" step="1" /> <span>or more tabs</span>
+  </label>
+  <p class="hint">
+    Default 10. <code>D</code> in tabs mode closes the cursor row through the end of the tab
+    list, inclusive — a small cursor move near the top can still mean closing a large chunk
+    of your open tabs at once. At or above this many tabs, you'll need to press
+    <code>D</code> a second time to confirm before it actually closes them. Lower this if you
+    want the warning to kick in sooner; raise it (or set it very high) if you're comfortable
+    closing larger ranges without confirming.
+  </p>
+
+  <hr />
+
+  <label class="row">
     <span>Tab history (<code>o</code>/<code>O</code>) limit per window:</span>
     <input type="number" id="tab-history-limit" min="1" step="1" />
   </label>

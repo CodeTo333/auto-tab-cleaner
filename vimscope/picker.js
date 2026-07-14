@@ -14,6 +14,8 @@ window.VimscopePicker = (function () {
   const DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD = 20;
   const BULK_DELETE_CONFIRM_THRESHOLD_KEY = "vimscopeBulkDeleteConfirmThreshold";
   const DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD = 20;
+  const BULK_CLOSE_CONFIRM_THRESHOLD_KEY = "vimscopeBulkCloseConfirmThreshold";
+  const DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD = 10;
   // Written by background.js's chrome.tabs.onActivated listener (see there
   // for why); read directly here via chrome.storage.session, since content
   // scripts can access chrome.storage without a message-passing relay,
@@ -1769,6 +1771,18 @@ window.VimscopePicker = (function () {
     let regexError = false;
     let selectedIds = new Set();
 
+    // True while a D awaits a second D to confirm closing
+    // bulkCloseConfirmThreshold or more tabs at once — options-page
+    // setting, mirroring bookmarks-mode's own bulkDeleteConfirmThreshold
+    // for its D. pendingBulkCloseConfirmCount remembers the count from the
+    // first press so the confirmation label in the status line stays
+    // accurate even though the underlying list can't change while this is
+    // pending (no other action is possible until it resolves or cancels).
+    let bulkCloseConfirmThreshold = DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD;
+    let pendingBulkCloseConfirm = false;
+    let pendingBulkCloseConfirmCount = 0;
+    let pendingBulkCloseConfirmTimer = null;
+
     // o/O tab-activation history navigation (vim-jumplist style — see
     // background.js's chrome.tabs.onActivated listener for how this window's
     // history log is built). Fetched lazily, once per picker session, on the
@@ -1782,6 +1796,12 @@ window.VimscopePicker = (function () {
 
     chrome.storage.local.get(KEEP_OPEN_KEY).then((result) => {
       keepOpenAfterActivate = !!result[KEEP_OPEN_KEY];
+    });
+    chrome.storage.local.get(BULK_CLOSE_CONFIRM_THRESHOLD_KEY).then((result) => {
+      bulkCloseConfirmThreshold =
+        Number.isFinite(result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY]) && result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY] > 0
+          ? result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY]
+          : DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD;
     });
     chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
       relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
@@ -1965,9 +1985,12 @@ window.VimscopePicker = (function () {
       const selectionLabel = selectedIds.size > 0 ? ` — ${selectedIds.size} selected` : "";
       const bufferLabel = buffer ? ` — buffer: ${buffer.kind} (${buffer.items.length})` : "";
       const pendingLabel = pendingCloseTabId != null ? " — pending close (pick a replacement, or p/P to move)" : "";
+      const pendingCloseAllLabel = pendingBulkCloseConfirm
+        ? ` — press D again to close ${pendingBulkCloseConfirmCount} tabs, or any other key to cancel`
+        : "";
       statusEl.textContent = `Vimscope — ${mode} — ${allTabs.length} tab${
         allTabs.length === 1 ? "" : "s"
-      }${filterLabel}${selectionLabel}${bufferLabel}${pendingLabel}`;
+      }${filterLabel}${selectionLabel}${bufferLabel}${pendingLabel}${pendingCloseAllLabel}`;
       rowEls[cursor]?.scrollIntoView({ block: "nearest" });
       updateRelativeNumbers(); // fills in the blank spans left above, viewport-bounded
     }
@@ -2461,7 +2484,32 @@ window.VimscopePicker = (function () {
 
     // D: close the cursor's row through the end of the visible list,
     // inclusive — vim's own delete-to-end-of-line, applied to rows.
+    //
+    // At or above bulkCloseConfirmThreshold (options-page setting), the
+    // first D just arms a confirmation (surfaced via the status line's
+    // normal render path — see renderList()) instead of closing anything;
+    // a second D within the window actually closes. Any other key cancels
+    // the pending confirmation (handled in handleKey), same convention as
+    // bookmarks-mode's own D confirmation.
     function handleRangeClose() {
+      if (!visibleTabs.length) return;
+      if (pendingBulkCloseConfirm) {
+        clearTimeout(pendingBulkCloseConfirmTimer);
+        pendingBulkCloseConfirm = false;
+        closeRange(cursor, visibleTabs.length - 1);
+        return;
+      }
+      const count = visibleTabs.length - cursor;
+      if (count >= bulkCloseConfirmThreshold) {
+        pendingBulkCloseConfirm = true;
+        pendingBulkCloseConfirmCount = count;
+        renderList();
+        pendingBulkCloseConfirmTimer = setTimeout(() => {
+          pendingBulkCloseConfirm = false;
+          renderList();
+        }, CHORD_TIMEOUT_MS * 3);
+        return;
+      }
       closeRange(cursor, visibleTabs.length - 1);
     }
 
@@ -2611,6 +2659,16 @@ window.VimscopePicker = (function () {
 
     function handleKey(event) {
       event.stopPropagation();
+
+      // Any key other than a repeat D cancels a pending bulk-close (D)
+      // confirmation — same "an unrelated key cancels the pending state"
+      // convention used throughout this file (pendingG, bookmarks-mode's
+      // own pendingBulkOpenConfirm/pendingBulkDeleteConfirm).
+      if (event.key !== "D" && pendingBulkCloseConfirm) {
+        pendingBulkCloseConfirm = false;
+        clearTimeout(pendingBulkCloseConfirmTimer);
+        renderList();
+      }
 
       if (pendingG) {
         pendingG = false;
@@ -2856,6 +2914,7 @@ window.VimscopePicker = (function () {
         destroyed = true;
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
+        clearTimeout(pendingBulkCloseConfirmTimer);
         container.removeEventListener("keydown", handleKey);
         searchInputEl.removeEventListener("keydown", handleSearchInputKey);
         searchInputEl.removeEventListener("input", onSearchInput);

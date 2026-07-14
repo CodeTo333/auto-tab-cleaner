@@ -15,6 +15,8 @@ const TAB_HISTORY_LIMIT_KEY = "vimscopeTabHistoryLimit";
 const DEFAULT_TAB_HISTORY_LIMIT = 100;
 const BULK_DELETE_CONFIRM_THRESHOLD_KEY = "vimscopeBulkDeleteConfirmThreshold";
 const DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD = 20;
+const BULK_CLOSE_CONFIRM_THRESHOLD_KEY = "vimscopeBulkCloseConfirmThreshold";
+const DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD = 10;
 
 const keepOpenCheckbox = document.getElementById("keep-open");
 const relativeNumbersCheckbox = document.getElementById("relative-numbers");
@@ -26,6 +28,7 @@ const previewMaxItemsInput = document.getElementById("preview-max-items");
 const bulkOpenConfirmThresholdInput = document.getElementById("bulk-open-confirm-threshold");
 const tabHistoryLimitInput = document.getElementById("tab-history-limit");
 const bulkDeleteConfirmThresholdInput = document.getElementById("bulk-delete-confirm-threshold");
+const bulkCloseConfirmThresholdInput = document.getElementById("bulk-close-confirm-threshold");
 
 chrome.storage.local
   .get([
@@ -38,7 +41,8 @@ chrome.storage.local
     PREVIEW_MAX_ITEMS_KEY,
     BULK_OPEN_CONFIRM_THRESHOLD_KEY,
     TAB_HISTORY_LIMIT_KEY,
-    BULK_DELETE_CONFIRM_THRESHOLD_KEY
+    BULK_DELETE_CONFIRM_THRESHOLD_KEY,
+    BULK_CLOSE_CONFIRM_THRESHOLD_KEY
   ])
   .then((result) => {
     keepOpenCheckbox.checked = !!result[KEEP_OPEN_KEY];
@@ -59,6 +63,9 @@ chrome.storage.local
     bulkDeleteConfirmThresholdInput.value = Number.isFinite(result[BULK_DELETE_CONFIRM_THRESHOLD_KEY])
       ? result[BULK_DELETE_CONFIRM_THRESHOLD_KEY]
       : DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD;
+    bulkCloseConfirmThresholdInput.value = Number.isFinite(result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY])
+      ? result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY]
+      : DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD;
   });
 
 keepOpenCheckbox.addEventListener("change", () => {
@@ -128,6 +135,16 @@ bulkDeleteConfirmThresholdInput.addEventListener("change", () => {
   } else {
     bulkDeleteConfirmThresholdInput.value = DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD;
     chrome.storage.local.set({ [BULK_DELETE_CONFIRM_THRESHOLD_KEY]: DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD });
+  }
+});
+
+bulkCloseConfirmThresholdInput.addEventListener("change", () => {
+  const n = parseInt(bulkCloseConfirmThresholdInput.value, 10);
+  if (Number.isFinite(n) && n > 0) {
+    chrome.storage.local.set({ [BULK_CLOSE_CONFIRM_THRESHOLD_KEY]: n });
+  } else {
+    bulkCloseConfirmThresholdInput.value = DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD;
+    chrome.storage.local.set({ [BULK_CLOSE_CONFIRM_THRESHOLD_KEY]: DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD });
   }
 });
 

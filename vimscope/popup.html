@@ -147,6 +147,19 @@
       background-color: color-mix(in srgb, var(--vimscope-selection-color, #cba6f7) 28%, transparent);
       box-shadow: inset 4px 0 0 0 var(--vimscope-selection-color, #cba6f7);
     }
+    /* A row that's both selected AND the cursor's current row previously
+       looked identical to a plain selected row — .selected's background-
+       color (declared after .active) silently won the cascade, hiding the
+       cursor's own solid #313244 background entirely. Mixes the two
+       instead (a visibly more saturated fill than plain .selected's
+       transparent wash) and adds a thin light ring on top of the existing
+       left-edge bar, so "cursor is here too" reads clearly at a glance. */
+    .row.active.selected {
+      background-color: color-mix(in srgb, var(--vimscope-selection-color, #cba6f7) 45%, #313244);
+      box-shadow:
+        inset 4px 0 0 0 var(--vimscope-selection-color, #cba6f7),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+    }
     .row.match .title,
     .row.match .url {
       color: #a6e3a1;
