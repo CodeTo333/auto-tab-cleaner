@@ -1,7 +1,6 @@
 const params = new URLSearchParams(location.search);
 const mode = params.get("mode") || "tabs";
 const windowIdParam = params.get("windowId");
-const windowId = windowIdParam ? Number(windowIdParam) : undefined;
 const displayType = params.get("displayType") || "overlay";
 
 // Chrome disallows content-script injection into any chrome-extension://
@@ -12,15 +11,31 @@ const displayType = params.get("displayType") || "overlay";
 // via <script> tags instead (same approach popup.html already uses) and
 // opens the overlay itself here, rather than waiting for the usual
 // vimscope:toggle runtime message that would never arrive.
-//
-// Skipped for "popup" displayType: reopenPicker() (background.js, called
-// right after this tab is created) opens a genuinely separate OS popup
-// window for that case, unrelated to anything on this tab — self-toggling
-// an overlay here too would just show a redundant second picker.
-if (displayType !== "popup") {
-  // startInInsert: true — landing here means there was nothing left to
-  // Enter/l onto, so the user almost always wants to type a URL straight
-  // away rather than look at a single-row list first. See picker.js's
-  // createPicker()/initialLoad() for what this actually does.
-  window.__vimscopeOverlay.toggle(mode, windowId, false, true);
+async function boot() {
+  let windowId = windowIdParam ? Number(windowIdParam) : undefined;
+  if (windowId === undefined) {
+    // No query params at all means this is a real New Tab Page (manifest's
+    // chrome_url_overrides.newtab) rather than the empty-list fallback's
+    // own chrome.tabs.create — Brave doesn't attach anything to the URL for
+    // that case, so mode/displayType fall back to their tabs/overlay
+    // defaults above and windowId needs an actual lookup instead.
+    const win = await chrome.windows.getCurrent();
+    windowId = win.id;
+  }
+
+  // Skipped for "popup" displayType: reopenPicker() (background.js, called
+  // right after this tab is created by the empty-list fallback) opens a
+  // genuinely separate OS popup window for that case, unrelated to
+  // anything on this tab — self-toggling an overlay here too would just
+  // show a redundant second picker. Real New Tab Page opens never carry
+  // "popup" (there's no message to attach it to), so this always runs
+  // there.
+  if (displayType !== "popup") {
+    // startInInsert: true — there's essentially never a reason to look at
+    // this page's tab list before typing where to actually go. See
+    // picker.js's createPicker()/initialLoad() for what this actually does.
+    window.__vimscopeOverlay.toggle(mode, windowId, false, true);
+  }
 }
+
+boot();

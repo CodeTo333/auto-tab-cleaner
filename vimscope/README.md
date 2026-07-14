@@ -90,6 +90,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Fixed a real bug during testing**: the picker didn't actually reopen on that new blank page — it landed there with nothing shown at all. Cause: Chrome doesn't allow content scripts (the mechanism the picker normally injects itself with) to run on any extension's own pages, including this one's — the blank page needed to embed the picker directly instead, the same way the popup-window fallback already does, rather than relying on injection that was never going to work there.
 
+**Added, at explicit request**: that same black page is now also the real New Tab Page — every Ctrl+T (or any other new-tab you open) lands straight on the tab picker in `i` insert mode, ready to type. This fully replaces Brave's own New Tab Page (its stats, Brave News, shortcuts, background image) rather than sitting alongside it — a deliberate trade-off, not a bug, if you're used to those.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status
