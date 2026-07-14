@@ -220,13 +220,28 @@ async function handleMessage(message, sender) {
     // firing, because the first (activate_tab) can background the very tab
     // that's about to send it.
     case "vimscope:finalize_pending_close": {
+      let forceReopen = false;
       if (message.replacementTabId != null) {
         await chrome.tabs.update(message.replacementTabId, { active: true });
         await chrome.windows.update(message.windowId, { focused: true });
       } else {
-        // Empty-list fallback. Interim: opens the browser's default New Tab
-        // Page. Step 12 (blank.html) replaces this with the real design.
-        await chrome.tabs.create({ windowId: message.windowId, active: true });
+        // Empty-list fallback (§4/§12): nothing left to Enter/l onto as a
+        // replacement, so land on an extension-owned blank.html tab rather
+        // than Chrome's own New Tab Page (content scripts can't run on
+        // chrome://newtab/, and it doesn't feel "part of" the extension).
+        // Always reopens the picker below regardless of message.reopen
+        // (the "keep open after activate" setting) — this isn't that
+        // setting's discretionary case, it's "there's nothing here," and
+        // leaving the user stranded on a bare blank tab with no picker
+        // would mean hitting the hotkey again just to get back to where
+        // they started.
+        await chrome.tabs.create({
+          windowId: message.windowId,
+          active: true,
+          url: chrome.runtime.getURL("blank.html")
+        });
+        await chrome.windows.update(message.windowId, { focused: true });
+        forceReopen = true;
       }
       const closingTab = await chrome.tabs.get(message.closeTabId);
       await chrome.tabs.remove(message.closeTabId);
@@ -239,7 +254,7 @@ async function handleMessage(message, sender) {
           windowId: closingTab.windowId
         }
       });
-      if (message.reopen) await reopenPicker(message.mode, message.displayType);
+      if (message.reopen || forceReopen) await reopenPicker(message.mode, message.displayType);
       return { ok: true };
     }
 
@@ -666,13 +681,18 @@ async function openPicker(mode, opts = {}) {
   await openPopupWindow(mode, windowId, opts.startInSearch);
 }
 
-// Used only for the "keep picker open after activating a tab" setting.
-// Unlike openPicker() (used for the actual hotkey), this NEVER crosses from
-// one display type to the other: if the picker was an overlay and the new
-// tab can't support one, it just doesn't reopen at all, rather than
-// silently popping a window instead. Flipping between a floating overlay
-// and a separate OS window while chaining through tabs is jarring — the
-// user has to hit the hotkey again on that tab if they still want it.
+// Used for the "keep picker open after activating a tab" setting, and
+// unconditionally by the empty-list fallback's forced reopen onto its new
+// blank.html tab (see vimscope:finalize_pending_close above). Unlike
+// openPicker() (used for the actual hotkey), this NEVER crosses from one
+// display type to the other: if the picker was an overlay and the new tab
+// can't support one, it just doesn't reopen at all, rather than silently
+// popping a window instead. Flipping between a floating overlay and a
+// separate OS window while chaining through tabs is jarring — the user has
+// to hit the hotkey again on that tab if they still want it. (blank.html
+// itself always supports an overlay — it's matched by the same <all_urls>
+// content_scripts entry as any other page — so this fallback only matters
+// in practice if the picker started as a popup window.)
 async function reopenPicker(mode, displayType) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;

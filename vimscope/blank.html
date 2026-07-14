@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Vimscope</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #000;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <!-- Deliberately no script tags — this page is reached only via a real
+       top-level navigation (chrome.tabs.create), so the manifest's own
+       content_scripts entry (matches: <all_urls>, which includes an
+       extension's own chrome-extension:// pages) injects picker.js/
+       overlay.js/global-hotkeys.js the same way it would on any other
+       page. No special-casing needed here. -->
+</body>
+</html>
