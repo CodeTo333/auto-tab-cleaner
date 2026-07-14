@@ -3452,7 +3452,15 @@ window.VimscopePicker = (function () {
 
     return {
       focus() {
-        container.focus();
+        // The real DOM-focus target is searchInputEl (a genuine <input>)
+        // whenever insert/search mode is active, not container — typed
+        // keystrokes only land in the field if it actually holds focus,
+        // container's own keydown listener is irrelevant to it. Used for
+        // blank.html's repeated post-load refocus attempts (see there),
+        // which race against Brave's own "focus the address bar on a
+        // fresh new tab" behavior.
+        if (insertMode || searchMode) searchInputEl.focus();
+        else container.focus();
       },
       destroy() {
         destroyed = true;

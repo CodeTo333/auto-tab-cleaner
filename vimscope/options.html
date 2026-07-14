@@ -165,6 +165,23 @@
   <hr />
 
   <label>
+    <input type="checkbox" id="ntp-override" />
+    <span>Open the tab picker (in insert mode) on every new tab</span>
+  </label>
+  <p class="hint">
+    On by default. Vimscope replaces Brave's real New Tab Page with a plain black page
+    (<code>chrome_url_overrides.newtab</code> in the manifest — not something this setting
+    itself can undo, since that's a fixed part of the extension, only removable by editing
+    <code>manifest.json</code> and reloading the extension). What this setting controls is
+    what happens on that page: on, every new tab opens straight into the picker in
+    <code>i</code> insert mode, ready to type a URL immediately; off, new tabs just stay
+    plain and black, with nothing opening automatically. Either way you won't get Brave's
+    stats/Brave News/shortcuts back — only removing the manifest override does that.
+  </p>
+
+  <hr />
+
+  <label>
     <input type="checkbox" id="relative-numbers" />
     <span>Relative row numbers</span>
   </label>

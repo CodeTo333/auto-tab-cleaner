@@ -32,6 +32,10 @@ const START_FOLDER_KEY = "vimscopeStartFolderId";
 // per key, all six default on).
 const INSERT_JUMP_KEY = "vimscopeInsertJumpAfter";
 const DEFAULT_INSERT_JUMP_AFTER = { i: true, I: true, a: true, A: true, "0": true, $: true };
+// Only gates whether blank.html auto-opens the picker on a real New Tab
+// Page open — the chrome_url_overrides.newtab manifest entry itself can't
+// be toggled at runtime (see blank.js's own comment). Default on.
+const NTP_ENABLED_KEY = "vimscopeNtpOverrideEnabled";
 
 const keepOpenCheckbox = document.getElementById("keep-open");
 const insertJumpCheckboxes = {
@@ -56,6 +60,7 @@ const openModeSelect = document.getElementById("open-mode");
 const openModeFallbackSelect = document.getElementById("open-mode-fallback");
 const openModeFallbackThresholdInput = document.getElementById("open-mode-fallback-threshold");
 const startFolderSelect = document.getElementById("start-folder");
+const ntpOverrideCheckbox = document.getElementById("ntp-override");
 
 chrome.storage.local
   .get([
@@ -72,10 +77,12 @@ chrome.storage.local
     BULK_CLOSE_CONFIRM_THRESHOLD_KEY,
     OPEN_MODE_KEY,
     OPEN_MODE_FALLBACK_KEY,
-    OPEN_MODE_FALLBACK_THRESHOLD_KEY
+    OPEN_MODE_FALLBACK_THRESHOLD_KEY,
+    NTP_ENABLED_KEY
   ])
   .then((result) => {
     keepOpenCheckbox.checked = !!result[KEEP_OPEN_KEY];
+    ntpOverrideCheckbox.checked = NTP_ENABLED_KEY in result ? !!result[NTP_ENABLED_KEY] : true;
     relativeNumbersCheckbox.checked = !!result[RELATIVE_NUMBERS_KEY];
     relativeNumberColorInput.value = result[RELATIVE_NUMBER_COLOR_KEY] || DEFAULT_RELATIVE_NUMBER_COLOR;
     selectionColorInput.value = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
@@ -164,6 +171,10 @@ for (const key of Object.keys(insertJumpCheckboxes)) {
 
 keepOpenCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [KEEP_OPEN_KEY]: keepOpenCheckbox.checked });
+});
+
+ntpOverrideCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [NTP_ENABLED_KEY]: ntpOverrideCheckbox.checked });
 });
 
 relativeNumbersCheckbox.addEventListener("change", () => {

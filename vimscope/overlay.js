@@ -341,7 +341,15 @@
       if (event.target === backdrop) close();
     });
 
-    return { toggle, isOpen };
+    // Exposed for blank.html's repeated post-load refocus attempts (see
+    // blank.js) — re-asserts focus on whichever element the currently open
+    // picker itself considers its real focus target (see createPicker()'s
+    // own returned focus(), which knows about insert/search mode).
+    function focus() {
+      picker?.focus();
+    }
+
+    return { toggle, isOpen, focus };
   }
 
   window.__vimscopeOverlay = build();
