@@ -67,6 +67,54 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   await chrome.storage.session.set({ [TAB_HISTORY_KEY]: history });
 });
 
+// §8's "cached" bulk-open strategy: a bookmark opened this way lands on
+// lazy.html (a passive placeholder — see there) instead of loading the real
+// page at all. This listener is what actually makes clicking into one work:
+// the moment a lazy tab becomes the active tab (however that happens — a
+// click, cycling with Ctrl+Tab, whatever), redirect it to the real URL
+// carried in its own "target" query param. A separate listener from the
+// tab-history one above — both fire independently for the same event, no
+// interaction between them.
+const LAZY_TAB_URL_PREFIX = chrome.runtime.getURL("lazy.html");
+
+chrome.tabs.onActivated.addListener(async (activeInfo) => {
+  let tab;
+  try {
+    tab = await chrome.tabs.get(activeInfo.tabId);
+  } catch (err) {
+    return; // tab already gone by the time this fired — nothing to redirect
+  }
+  if (!tab.url || !tab.url.startsWith(LAZY_TAB_URL_PREFIX)) return;
+  const target = new URL(tab.url).searchParams.get("target");
+  if (target) chrome.tabs.update(activeInfo.tabId, { url: target });
+});
+
+// §8's "full-load-discard" strategy: waits for the tab to actually finish
+// loading (so its title/favicon are the page's real ones, not the
+// bookmark's stored ones) before discarding it, with a timeout fallback for
+// pages that never fire "complete". Deliberately not awaited by the
+// vimscope:create_tab handler that calls this — the picker should close
+// promptly once tabs are created, not block on every one of them finishing
+// a full page load first; the discard happens later, in the background,
+// independent of the picker's own lifecycle.
+const FULL_LOAD_DISCARD_TIMEOUT_MS = 8000;
+
+function scheduleFullLoadDiscard(tabId) {
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    chrome.tabs.onUpdated.removeListener(listener);
+    clearTimeout(timer);
+    chrome.tabs.discard(tabId).catch(() => {});
+  };
+  const listener = (updatedTabId, changeInfo) => {
+    if (updatedTabId === tabId && changeInfo.status === "complete") finish();
+  };
+  chrome.tabs.onUpdated.addListener(listener);
+  const timer = setTimeout(finish, FULL_LOAD_DISCARD_TIMEOUT_MS);
+}
+
 chrome.commands.onCommand.addListener((command) => {
   if (command === "open-tab-scope") {
     openPicker("tabs");
@@ -188,10 +236,36 @@ async function handleMessage(message, sender) {
       // yank-paste callers never set it, so they keep their prior
       // behavior); bookmarks-mode passes active:true for a single opened
       // bookmark, matching what clicking one normally does.
+      //
+      // message.mode (§8's bulk-open strategies — "normal" | "memory-
+      // saving" | "full-load-discard" | "cached") is optional and defaults
+      // to "normal" so every existing caller (a single opened bookmark,
+      // tabs-mode yank-paste) that never sets it keeps behaving exactly as
+      // before — real, fully-loaded tab, no discard trick at all.
+      const mode = message.mode || "normal";
       const createOptions = { windowId: message.windowId, active: !!message.active };
       if (message.index != null) createOptions.index = message.index;
-      if (message.url) createOptions.url = message.url;
+      if (mode === "cached" && message.url) {
+        // Points at the passive lazy.html placeholder instead of the real
+        // URL — see there, and the onActivated listener above, for how the
+        // real page actually loads the first time this tab is clicked.
+        const params = new URLSearchParams({ target: message.url, title: message.title || "" });
+        createOptions.url = LAZY_TAB_URL_PREFIX + "?" + params.toString();
+      } else if (message.url) {
+        createOptions.url = message.url;
+      }
       const newTab = await chrome.tabs.create(createOptions);
+      if (mode === "memory-saving") {
+        // Cancels the in-flight load immediately rather than waiting for it
+        // to finish first — cheapest of the three real-tab strategies. A
+        // failed discard (e.g. the tab became the active one before this
+        // ran) shouldn't abort the rest of this bookmark's creation.
+        try {
+          await chrome.tabs.discard(newTab.id);
+        } catch (err) {}
+      } else if (mode === "full-load-discard") {
+        scheduleFullLoadDiscard(newTab.id);
+      }
       await recordAction({
         type: "remove_tab_by_id",
         tabId: newTab.id,

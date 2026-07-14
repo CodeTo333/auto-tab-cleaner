@@ -17,6 +17,8 @@ const BULK_DELETE_CONFIRM_THRESHOLD_KEY = "vimscopeBulkDeleteConfirmThreshold";
 const DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD = 20;
 const BULK_CLOSE_CONFIRM_THRESHOLD_KEY = "vimscopeBulkCloseConfirmThreshold";
 const DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD = 10;
+const OPEN_MODE_KEY = "vimscopeOpenMode";
+const DEFAULT_OPEN_MODE = "normal";
 
 const keepOpenCheckbox = document.getElementById("keep-open");
 const relativeNumbersCheckbox = document.getElementById("relative-numbers");
@@ -29,6 +31,7 @@ const bulkOpenConfirmThresholdInput = document.getElementById("bulk-open-confirm
 const tabHistoryLimitInput = document.getElementById("tab-history-limit");
 const bulkDeleteConfirmThresholdInput = document.getElementById("bulk-delete-confirm-threshold");
 const bulkCloseConfirmThresholdInput = document.getElementById("bulk-close-confirm-threshold");
+const openModeSelect = document.getElementById("open-mode");
 
 chrome.storage.local
   .get([
@@ -42,7 +45,8 @@ chrome.storage.local
     BULK_OPEN_CONFIRM_THRESHOLD_KEY,
     TAB_HISTORY_LIMIT_KEY,
     BULK_DELETE_CONFIRM_THRESHOLD_KEY,
-    BULK_CLOSE_CONFIRM_THRESHOLD_KEY
+    BULK_CLOSE_CONFIRM_THRESHOLD_KEY,
+    OPEN_MODE_KEY
   ])
   .then((result) => {
     keepOpenCheckbox.checked = !!result[KEEP_OPEN_KEY];
@@ -66,6 +70,7 @@ chrome.storage.local
     bulkCloseConfirmThresholdInput.value = Number.isFinite(result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY])
       ? result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY]
       : DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD;
+    openModeSelect.value = result[OPEN_MODE_KEY] || DEFAULT_OPEN_MODE;
   });
 
 keepOpenCheckbox.addEventListener("change", () => {
@@ -146,6 +151,10 @@ bulkCloseConfirmThresholdInput.addEventListener("change", () => {
     bulkCloseConfirmThresholdInput.value = DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD;
     chrome.storage.local.set({ [BULK_CLOSE_CONFIRM_THRESHOLD_KEY]: DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD });
   }
+});
+
+openModeSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [OPEN_MODE_KEY]: openModeSelect.value });
 });
 
 // --- Recently deleted bookmarks (7-day safety net) ---

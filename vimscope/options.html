@@ -28,6 +28,10 @@
       font-family: inherit;
       font-size: inherit;
     }
+    select {
+      font-family: inherit;
+      font-size: inherit;
+    }
     .hint {
       opacity: 0.6;
       font-size: 12px;
@@ -272,6 +276,32 @@
     tabs you've actually been active on in that window, oldest entries dropped once this
     limit is reached. Raise this if you want a longer history to step back through; lower
     it if you're on more limited hardware.
+  </p>
+
+  <hr />
+
+  <label class="row">
+    <span>Bookmarks folder bulk-open strategy:</span>
+    <select id="open-mode">
+      <option value="normal">Normal — real, fully-loaded tabs</option>
+      <option value="memory-saving">Memory-saving — real tabs, unloaded immediately</option>
+      <option value="full-load-discard">Full load then discard — real tabs, loaded fully first</option>
+      <option value="cached">Cached — lazy placeholders, load on click</option>
+    </select>
+  </label>
+  <p class="hint">
+    Default Normal. Controls how <code>Enter</code> on a bookmark folder opens the bookmarks
+    inside it (recursively) as real tabs. <strong>Normal</strong> loads every tab fully, same
+    as clicking each one yourself — simplest and safest, but can be a real hit to memory for a
+    large folder. <strong>Memory-saving</strong> cancels each tab's load right after creating
+    it, so you get real, independently-refreshable tabs at a fraction of the memory cost — the
+    tab strip shows the bookmark's stored title/favicon until you actually click it.
+    <strong>Full load then discard</strong> is the same idea but waits for each page to finish
+    loading first (so titles/favicons are the live ones, not the bookmark's stored ones) before
+    discarding it — more accurate, but you pay the full load cost for every tab up front, so
+    it's not recommended for large folders. <strong>Cached</strong> opens lightweight
+    placeholder tabs that do no loading at all until you actually click into one — the cheapest
+    option by far, best for very large folders.
   </p>
 
   <hr />

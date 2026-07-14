@@ -16,6 +16,12 @@ window.VimscopePicker = (function () {
   const DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD = 20;
   const BULK_CLOSE_CONFIRM_THRESHOLD_KEY = "vimscopeBulkCloseConfirmThreshold";
   const DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD = 10;
+  // §8's four bulk-folder-open strategies — "normal" | "memory-saving" |
+  // "full-load-discard" | "cached". background.js's vimscope:create_tab
+  // handler does the actual per-mode work; this is just which one the
+  // options page currently has selected.
+  const OPEN_MODE_KEY = "vimscopeOpenMode";
+  const DEFAULT_OPEN_MODE = "normal";
   // Written by background.js's chrome.tabs.onActivated listener (see there
   // for why); read directly here via chrome.storage.session, since content
   // scripts can access chrome.storage without a message-passing relay,
@@ -202,6 +208,7 @@ window.VimscopePicker = (function () {
     let previewMaxItems = DEFAULT_PREVIEW_MAX_ITEMS;
     let bulkOpenConfirmThreshold = DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
     let bulkDeleteConfirmThreshold = DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD;
+    let openMode = DEFAULT_OPEN_MODE;
     let destroyed = false;
     // The currently-rendered window, inclusive — only rows in
     // [windowStart, windowEnd] actually exist as DOM. Recomputed, centered
@@ -376,6 +383,9 @@ window.VimscopePicker = (function () {
         Number.isFinite(result[BULK_DELETE_CONFIRM_THRESHOLD_KEY]) && result[BULK_DELETE_CONFIRM_THRESHOLD_KEY] > 0
           ? result[BULK_DELETE_CONFIRM_THRESHOLD_KEY]
           : DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD;
+    });
+    chrome.storage.local.get(OPEN_MODE_KEY).then((result) => {
+      openMode = result[OPEN_MODE_KEY] || DEFAULT_OPEN_MODE;
     });
 
     setHTML(
@@ -836,16 +846,49 @@ window.VimscopePicker = (function () {
       return urls;
     }
 
-    // "normal" open strategy only (§8 default) — the load-strategy setting
-    // (memory-saving/full-load-discard/cached) is step 9.
+    // Same recursive leaf-bookmark walk as collectBookmarkUrls(), but also
+    // keeping each one's title — needed for openAllInFolder() below to pass
+    // through to background.js (the "cached" strategy uses it to label the
+    // lazy placeholder tab). Kept as a separate function rather than
+    // changing collectBookmarkUrls()'s return shape, since that one's other
+    // two callers (the bulk-open-confirm threshold, D's bulk-delete-confirm
+    // threshold) only ever need the count and have no use for titles.
+    function collectBookmarkEntries(node) {
+      const entries = [];
+      const walk = (n) => {
+        if (n.children) {
+          for (const child of n.children) walk(child);
+        } else if (n.url) {
+          entries.push({ url: n.url, title: n.title || "" });
+        }
+      };
+      walk(node);
+      return entries;
+    }
+
+    // §8's four bulk-open strategies — background.js's vimscope:create_tab
+    // handler does the actual per-mode work (real load then optionally
+    // discard, or a lazy chrome-extension://.../lazy.html placeholder for
+    // "cached"); this just passes the current openMode setting and, for
+    // "cached", each bookmark's title along for the placeholder tab to show.
     function openAllInFolder(node) {
-      const urls = collectBookmarkUrls(node);
-      if (!urls.length) return;
+      const entries = collectBookmarkEntries(node);
+      if (!entries.length) return;
       Promise.all(
-        urls.map(
-          (url) =>
+        entries.map(
+          (entry) =>
             new Promise((resolve) => {
-              chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: false }, resolve);
+              chrome.runtime.sendMessage(
+                {
+                  type: "vimscope:create_tab",
+                  url: entry.url,
+                  title: entry.title,
+                  windowId,
+                  active: false,
+                  mode: openMode
+                },
+                resolve
+              );
             })
         )
       ).then(() => onRequestClose());
