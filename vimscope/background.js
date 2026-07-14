@@ -305,6 +305,21 @@ async function handleMessage(message, sender) {
       return { ok: true };
     }
 
+    // Backs the insert-family suggestion preview (Ctrl-p, §4 step 11).
+    // startTime: 0 makes an empty text query search the entire history
+    // (chrome.history.search's default lookback window is much shorter),
+    // returned in Chrome's own recency order — picker.js re-ranks with its
+    // own fuzzyScore once a query is actually typed, but leaves an empty
+    // query's recency order alone as the useful "recently visited" default.
+    case "vimscope:search_history": {
+      const items = await chrome.history.search({
+        text: message.text || "",
+        maxResults: message.maxResults || 20,
+        startTime: 0
+      });
+      return { items: items.map((item) => ({ title: item.title || "", url: item.url })) };
+    }
+
     case "vimscope:get_bookmarks": {
       const tree = await chrome.bookmarks.getTree();
       return { tree };

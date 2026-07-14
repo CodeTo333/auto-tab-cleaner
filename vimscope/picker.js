@@ -2011,6 +2011,26 @@ window.VimscopePicker = (function () {
     let insertAction = null; // "i" | "I" | "a" | "A" | "0" | "$"
     let insertJumpAfter = { ...DEFAULT_INSERT_JUMP_AFTER };
 
+    // fzf-style suggestion preview (§4, step 11) — Ctrl-p toggles this panel
+    // beneath the INSERT bar, fuzzy-matched against history + bookmarks as
+    // you type. suggestionsOpen is independent of insertMode itself (Ctrl-p
+    // can be off while typing, e.g. if you already know the exact URL) and
+    // is always reset closed on both entry and exit of insert mode so state
+    // never leaks between one insert session and the next.
+    let suggestionsOpen = false;
+    let suggestions = []; // [{title, url, source: "history" | "bookmark"}], ranked
+    let suggestionCursor = -1; // -1: nothing highlighted, Enter falls through to literal text
+    // Bumped on every updateSuggestions() call and captured per in-flight
+    // request; a response is discarded if a newer request has since started,
+    // so a slow reply to an earlier keystroke can't clobber a later one's
+    // results (chrome.runtime.sendMessage responses aren't guaranteed to
+    // arrive in the order they were sent).
+    let suggestionRequestSeq = 0;
+    // The bookmarks tree is fetched and flattened once per picker session
+    // (first Ctrl-p press), then reused — same "fetch once, filter locally"
+    // reasoning bookmarks mode itself uses for chrome.bookmarks.getTree().
+    let bookmarksFlatCache = null;
+
     // True while a D awaits a second D to confirm closing
     // bulkCloseConfirmThreshold or more tabs at once — options-page
     // setting, mirroring bookmarks-mode's own bulkDeleteConfirmThreshold
@@ -2066,6 +2086,7 @@ window.VimscopePicker = (function () {
       <div class="search-bar" style="display:none">
         <span class="search-prefix">/</span>
         <input class="search-input" type="text" autocomplete="off" spellcheck="false" />
+        <div class="suggestions-panel" style="display:none"></div>
       </div>
       <div class="list"></div>
     `
@@ -2074,7 +2095,18 @@ window.VimscopePicker = (function () {
     const searchBarEl = container.querySelector(".search-bar");
     const searchPrefixEl = container.querySelector(".search-prefix");
     const searchInputEl = container.querySelector(".search-input");
+    const suggestionsPanelEl = container.querySelector(".suggestions-panel");
     const listEl = container.querySelector(".list");
+
+    // Click (not per-row listeners, which render() would tear down and
+    // rebuild every keystroke) — event delegation on the one panel element,
+    // which survives across renderSuggestions()'s setHTML calls.
+    suggestionsPanelEl.addEventListener("click", (event) => {
+      const row = event.target.closest(".row");
+      if (!row) return;
+      suggestionCursor = Number(row.dataset.suggestionIndex);
+      commitInsert();
+    });
 
     // Fuzzy (/) narrows the visible list to matches, fzf-style — re-sorted
     // by score, cursor jumps to the best match. Regex (?) is the vim-style
@@ -2858,10 +2890,128 @@ window.VimscopePicker = (function () {
     }
 
     function onSearchInput() {
-      if (insertMode) return; // no live filtering/suggestions yet — that's step 11's Ctrl-p panel
+      if (insertMode) {
+        if (suggestionsOpen) updateSuggestions();
+        return;
+      }
       applySearch(searchInputEl.value, searchKind);
       if (searchKind === "fuzzy") cursor = 0;
       renderList();
+    }
+
+    // Flattens a bookmarks tree (as returned by vimscope:get_bookmarks) down
+    // to just its leaf nodes (folders themselves aren't suggestible URLs).
+    function flattenBookmarks(node, out) {
+      if (node.url) out.push({ title: node.title || node.url, url: node.url });
+      (node.children || []).forEach((child) => flattenBookmarks(child, out));
+    }
+
+    async function ensureBookmarksFlatCache() {
+      if (bookmarksFlatCache) return bookmarksFlatCache;
+      const response = await chrome.runtime.sendMessage({ type: "vimscope:get_bookmarks" });
+      const out = [];
+      (response?.tree || []).forEach((root) => flattenBookmarks(root, out));
+      bookmarksFlatCache = out;
+      return bookmarksFlatCache;
+    }
+
+    function renderSuggestions() {
+      if (!suggestionsOpen || !suggestions.length) {
+        suggestionsPanelEl.style.display = "none";
+        setHTML(suggestionsPanelEl, "");
+        return;
+      }
+      suggestionsPanelEl.style.display = "block";
+      setHTML(
+        suggestionsPanelEl,
+        suggestions
+          .map((s, index) => {
+            const favicon = `<img class="favicon" src="${escapeHtml(faviconUrlFor(s.url))}" />`;
+            const classes = ["row"];
+            if (index === suggestionCursor) classes.push("active");
+            return `
+            <div class="${classes.join(" ")}" data-suggestion-index="${index}">
+              ${favicon}
+              <span class="title">${escapeHtml(s.title)}</span>
+              <span class="url">${escapeHtml(s.url)}</span>
+              <span class="marker">${s.source === "bookmark" ? "★ bookmark" : "history"}</span>
+            </div>
+          `;
+          })
+          .join("")
+      );
+    }
+
+    function closeSuggestions() {
+      suggestionsOpen = false;
+      suggestions = [];
+      suggestionCursor = -1;
+      renderSuggestions();
+    }
+
+    function moveSuggestionCursor(delta) {
+      if (!suggestions.length) return;
+      suggestionCursor = (suggestionCursor + delta + suggestions.length) % suggestions.length;
+      renderSuggestions();
+    }
+
+    // Re-fuzzes both corpora against the current input on every keystroke
+    // while the panel is open. History is re-fetched from chrome.history.search
+    // itself each time (its own text param does the coarse filtering so this
+    // never has to hold all of history client-side); bookmarks were already
+    // fetched once wholesale, so only the local fuzzyScore pass runs again
+    // for those. Empty query deliberately skips bookmarks and shows history
+    // alone — chrome.history.search("") already returns recency-ordered
+    // results, exactly the "recently visited" default fzf's own Ctrl-r shows
+    // before you've typed anything; folding in un-scored bookmarks here
+    // would just interleave arbitrary tree order ahead of that.
+    async function updateSuggestions() {
+      if (!suggestionsOpen) return;
+      const query = searchInputEl.value.trim();
+      const seq = ++suggestionRequestSeq;
+
+      const [historyResp, bookmarksFlat] = await Promise.all([
+        chrome.runtime.sendMessage({ type: "vimscope:search_history", text: query, maxResults: 20 }),
+        ensureBookmarksFlatCache()
+      ]);
+      if (seq !== suggestionRequestSeq) return; // superseded by a later keystroke
+
+      const scoredHistory = [];
+      for (const item of historyResp?.items || []) {
+        const score = query ? fuzzyScore(query, `${item.title} ${item.url}`) : 0.1;
+        if (score === null) continue;
+        scoredHistory.push({ title: item.title || item.url, url: item.url, source: "history", score });
+      }
+
+      const scoredBookmarks = [];
+      if (query) {
+        for (const item of bookmarksFlat) {
+          const score = fuzzyScore(query, `${item.title} ${item.url}`);
+          if (score === null) continue;
+          scoredBookmarks.push({ title: item.title, url: item.url, source: "bookmark", score });
+        }
+      }
+
+      const seenUrls = new Set();
+      suggestions = [...scoredBookmarks, ...scoredHistory]
+        .sort((a, b) => b.score - a.score)
+        .filter((item) => {
+          if (seenUrls.has(item.url)) return false;
+          seenUrls.add(item.url);
+          return true;
+        })
+        .slice(0, 8);
+      suggestionCursor = suggestions.length ? 0 : -1;
+      renderSuggestions();
+    }
+
+    function toggleSuggestions() {
+      if (suggestionsOpen) {
+        closeSuggestions();
+      } else {
+        suggestionsOpen = true;
+        updateSuggestions();
+      }
     }
 
     function commitSearch() {
@@ -2893,6 +3043,7 @@ window.VimscopePicker = (function () {
       searchPrefixEl.textContent = ">";
       searchInputEl.value = "";
       searchBarEl.style.display = "flex";
+      closeSuggestions();
       searchInputEl.focus();
     }
 
@@ -2900,6 +3051,7 @@ window.VimscopePicker = (function () {
       insertMode = false;
       insertAction = null;
       searchBarEl.style.display = "none";
+      closeSuggestions();
       container.focus();
     }
 
@@ -2945,11 +3097,16 @@ window.VimscopePicker = (function () {
     // setting — independently configurable per action, not one shared
     // on/off switch.
     function commitInsert() {
-      const raw = searchInputEl.value.trim();
       const action = insertAction;
+      // A highlighted suggestion wins over the literally-typed text — its
+      // url is used as-is, bypassing parseInsertInput() entirely (it's
+      // already a real URL, not something that needs domain-vs-search
+      // sniffing).
+      const chosenSuggestion = suggestionsOpen && suggestionCursor >= 0 ? suggestions[suggestionCursor] : null;
+      const raw = searchInputEl.value.trim();
       exitInsert();
-      if (!raw) return;
-      const url = parseInsertInput(raw);
+      if (!chosenSuggestion && !raw) return;
+      const url = chosenSuggestion ? chosenSuggestion.url : parseInsertInput(raw);
       const hovered = visibleTabs[cursor] || null;
       const shouldJump = !!insertJumpAfter[action];
 
@@ -2985,6 +3142,25 @@ window.VimscopePicker = (function () {
 
     function handleSearchInputKey(event) {
       event.stopPropagation();
+      // Ctrl-p/Ctrl-j/Ctrl-k are insert-mode-only, and plain j/k aren't
+      // usable for suggestion navigation since they're just characters
+      // being typed into the field — same reasoning as the letter-vs-Ctrl
+      // choice documented in DESIGN.md §4.
+      if (insertMode && event.ctrlKey && event.key === "p") {
+        event.preventDefault();
+        toggleSuggestions();
+        return;
+      }
+      if (insertMode && suggestionsOpen && event.ctrlKey && event.key === "j") {
+        event.preventDefault();
+        moveSuggestionCursor(1);
+        return;
+      }
+      if (insertMode && suggestionsOpen && event.ctrlKey && event.key === "k") {
+        event.preventDefault();
+        moveSuggestionCursor(-1);
+        return;
+      }
       if (event.key === "Enter") {
         event.preventDefault();
         if (insertMode) commitInsert();

@@ -96,6 +96,27 @@
           color: inherit;
           font: inherit;
         }
+        /* fzf-style suggestion preview (Ctrl-p, §4 step 11) — a child of
+           .search-bar (itself already position: absolute) rather than
+           .card directly, so "below the bar" is just top: 100% of its own
+           parent box instead of a hand-computed pixel offset that would
+           have to track .search-bar's height. */
+        .suggestions-panel {
+          position: absolute;
+          top: 100%;
+          left: 0;
+          right: 0;
+          margin-top: 4px;
+          background: #1e1e2e;
+          border: 1px solid #45475a;
+          border-radius: 4px;
+          max-height: 220px;
+          overflow-y: auto;
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+        }
+        .suggestions-panel .row {
+          cursor: pointer;
+        }
         .list {
           flex: 1 1 auto;
           overflow-y: auto;
