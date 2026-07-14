@@ -2913,13 +2913,13 @@ window.VimscopePicker = (function () {
     // explicit scheme (http://, etc.) is used as-is; a bare hostname-shaped
     // string (word.word..., optionally with a path) gets https:// prepended;
     // anything else (a single word with no dot, e.g. "reddit" typed without
-    // its TLD) falls through to a Google search, same as a typo-shaped
-    // multi-word query would.
+    // its TLD) falls through to a search, same as a typo-shaped multi-word
+    // query would.
     function parseInsertInput(text) {
-      if (/\s/.test(text)) return "https://www.google.com/search?q=" + encodeURIComponent(text);
+      if (/\s/.test(text)) return "https://search.brave.com/search?q=" + encodeURIComponent(text);
       if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return text;
       if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(text)) return "https://" + text;
-      return "https://www.google.com/search?q=" + encodeURIComponent(text);
+      return "https://search.brave.com/search?q=" + encodeURIComponent(text);
     }
 
     // Activates the given tab and closes the picker — the "jump straight
