@@ -19,6 +19,10 @@ const BULK_CLOSE_CONFIRM_THRESHOLD_KEY = "vimscopeBulkCloseConfirmThreshold";
 const DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD = 10;
 const OPEN_MODE_KEY = "vimscopeOpenMode";
 const DEFAULT_OPEN_MODE = "normal";
+const OPEN_MODE_FALLBACK_KEY = "vimscopeOpenModeFallback";
+const DEFAULT_OPEN_MODE_FALLBACK = "cached";
+const OPEN_MODE_FALLBACK_THRESHOLD_KEY = "vimscopeOpenModeFallbackThreshold";
+const DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD = 7;
 
 const keepOpenCheckbox = document.getElementById("keep-open");
 const relativeNumbersCheckbox = document.getElementById("relative-numbers");
@@ -32,6 +36,8 @@ const tabHistoryLimitInput = document.getElementById("tab-history-limit");
 const bulkDeleteConfirmThresholdInput = document.getElementById("bulk-delete-confirm-threshold");
 const bulkCloseConfirmThresholdInput = document.getElementById("bulk-close-confirm-threshold");
 const openModeSelect = document.getElementById("open-mode");
+const openModeFallbackSelect = document.getElementById("open-mode-fallback");
+const openModeFallbackThresholdInput = document.getElementById("open-mode-fallback-threshold");
 
 chrome.storage.local
   .get([
@@ -46,7 +52,9 @@ chrome.storage.local
     TAB_HISTORY_LIMIT_KEY,
     BULK_DELETE_CONFIRM_THRESHOLD_KEY,
     BULK_CLOSE_CONFIRM_THRESHOLD_KEY,
-    OPEN_MODE_KEY
+    OPEN_MODE_KEY,
+    OPEN_MODE_FALLBACK_KEY,
+    OPEN_MODE_FALLBACK_THRESHOLD_KEY
   ])
   .then((result) => {
     keepOpenCheckbox.checked = !!result[KEEP_OPEN_KEY];
@@ -71,6 +79,10 @@ chrome.storage.local
       ? result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY]
       : DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD;
     openModeSelect.value = result[OPEN_MODE_KEY] || DEFAULT_OPEN_MODE;
+    openModeFallbackSelect.value = result[OPEN_MODE_FALLBACK_KEY] || DEFAULT_OPEN_MODE_FALLBACK;
+    openModeFallbackThresholdInput.value = Number.isFinite(result[OPEN_MODE_FALLBACK_THRESHOLD_KEY])
+      ? result[OPEN_MODE_FALLBACK_THRESHOLD_KEY]
+      : DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD;
   });
 
 keepOpenCheckbox.addEventListener("change", () => {
@@ -155,6 +167,20 @@ bulkCloseConfirmThresholdInput.addEventListener("change", () => {
 
 openModeSelect.addEventListener("change", () => {
   chrome.storage.local.set({ [OPEN_MODE_KEY]: openModeSelect.value });
+});
+
+openModeFallbackSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [OPEN_MODE_FALLBACK_KEY]: openModeFallbackSelect.value });
+});
+
+openModeFallbackThresholdInput.addEventListener("change", () => {
+  const n = parseInt(openModeFallbackThresholdInput.value, 10);
+  if (Number.isFinite(n) && n > 0) {
+    chrome.storage.local.set({ [OPEN_MODE_FALLBACK_THRESHOLD_KEY]: n });
+  } else {
+    openModeFallbackThresholdInput.value = DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD;
+    chrome.storage.local.set({ [OPEN_MODE_FALLBACK_THRESHOLD_KEY]: DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD });
+  }
 });
 
 // --- Recently deleted bookmarks (7-day safety net) ---

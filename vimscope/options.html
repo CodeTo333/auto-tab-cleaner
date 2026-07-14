@@ -291,17 +291,41 @@
   </label>
   <p class="hint">
     Default Normal. Controls how <code>Enter</code> on a bookmark folder opens the bookmarks
-    inside it (recursively) as real tabs. <strong>Normal</strong> loads every tab fully, same
-    as clicking each one yourself — simplest and safest, but can be a real hit to memory for a
-    large folder. <strong>Memory-saving</strong> cancels each tab's load right after creating
-    it, so you get real, independently-refreshable tabs at a fraction of the memory cost — the
-    tab strip shows the bookmark's stored title/favicon until you actually click it.
-    <strong>Full load then discard</strong> is the same idea but waits for each page to finish
-    loading first (so titles/favicons are the live ones, not the bookmark's stored ones) before
-    discarding it — more accurate, but you pay the full load cost for every tab up front, so
-    it's not recommended for large folders. <strong>Cached</strong> opens lightweight
+    inside it (recursively) as real tabs — for folders under the fallback threshold below;
+    larger folders switch to the fallback strategy instead. <strong>Normal</strong> loads every
+    tab fully, same as clicking each one yourself — simplest and safest, but can be a real hit
+    to memory for a large folder. <strong>Memory-saving</strong> cancels each tab's load right
+    after creating it, so you get real, independently-refreshable tabs at a fraction of the
+    memory cost — the tab strip shows the bookmark's stored title/favicon until you actually
+    click it. <strong>Full load then discard</strong> is the same idea but waits for each page
+    to finish loading first (so titles/favicons are the live ones, not the bookmark's stored
+    ones) before discarding it — more accurate, but you pay the full load cost for every tab up
+    front, so it's not recommended for large folders. <strong>Cached</strong> opens lightweight
     placeholder tabs that do no loading at all until you actually click into one — the cheapest
     option by far, best for very large folders.
+  </p>
+
+  <hr />
+
+  <label class="row">
+    <span>...but switch to:</span>
+    <select id="open-mode-fallback">
+      <option value="normal">Normal — real, fully-loaded tabs</option>
+      <option value="memory-saving">Memory-saving — real tabs, unloaded immediately</option>
+      <option value="full-load-discard">Full load then discard — real tabs, loaded fully first</option>
+      <option value="cached">Cached — lazy placeholders, load on click</option>
+    </select>
+  </label>
+  <label class="row">
+    <span>...for folders with</span>
+    <input type="number" id="open-mode-fallback-threshold" min="1" step="1" />
+    <span>or more bookmarks (counted recursively)</span>
+  </label>
+  <p class="hint">
+    Default: switch to Cached at 7 or more. Lets you keep the default above simple (e.g. Normal)
+    for small, everyday folders while automatically falling back to something lighter once a
+    folder is large enough that fully loading it all would actually be noticeable. Set the
+    fallback to the same strategy as the default above to effectively turn this off.
   </p>
 
   <hr />

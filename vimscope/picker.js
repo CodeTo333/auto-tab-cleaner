@@ -22,6 +22,15 @@ window.VimscopePicker = (function () {
   // options page currently has selected.
   const OPEN_MODE_KEY = "vimscopeOpenMode";
   const DEFAULT_OPEN_MODE = "normal";
+  // Above OPEN_MODE_FALLBACK_THRESHOLD bookmarks (counted recursively, same
+  // convention as the bulk-open/bulk-delete confirm thresholds), a bulk
+  // open uses OPEN_MODE_FALLBACK instead of the OPEN_MODE_KEY default —
+  // e.g. "normally load everything fully, but switch to cached placeholders
+  // once it's 7+ tabs" — regardless of the confirm threshold's own warning.
+  const OPEN_MODE_FALLBACK_KEY = "vimscopeOpenModeFallback";
+  const DEFAULT_OPEN_MODE_FALLBACK = "cached";
+  const OPEN_MODE_FALLBACK_THRESHOLD_KEY = "vimscopeOpenModeFallbackThreshold";
+  const DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD = 7;
   // Written by background.js's chrome.tabs.onActivated listener (see there
   // for why); read directly here via chrome.storage.session, since content
   // scripts can access chrome.storage without a message-passing relay,
@@ -209,6 +218,8 @@ window.VimscopePicker = (function () {
     let bulkOpenConfirmThreshold = DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
     let bulkDeleteConfirmThreshold = DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD;
     let openMode = DEFAULT_OPEN_MODE;
+    let openModeFallback = DEFAULT_OPEN_MODE_FALLBACK;
+    let openModeFallbackThreshold = DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD;
     let destroyed = false;
     // The currently-rendered window, inclusive — only rows in
     // [windowStart, windowEnd] actually exist as DOM. Recomputed, centered
@@ -386,6 +397,15 @@ window.VimscopePicker = (function () {
     });
     chrome.storage.local.get(OPEN_MODE_KEY).then((result) => {
       openMode = result[OPEN_MODE_KEY] || DEFAULT_OPEN_MODE;
+    });
+    chrome.storage.local.get(OPEN_MODE_FALLBACK_KEY).then((result) => {
+      openModeFallback = result[OPEN_MODE_FALLBACK_KEY] || DEFAULT_OPEN_MODE_FALLBACK;
+    });
+    chrome.storage.local.get(OPEN_MODE_FALLBACK_THRESHOLD_KEY).then((result) => {
+      openModeFallbackThreshold =
+        Number.isFinite(result[OPEN_MODE_FALLBACK_THRESHOLD_KEY]) && result[OPEN_MODE_FALLBACK_THRESHOLD_KEY] > 0
+          ? result[OPEN_MODE_FALLBACK_THRESHOLD_KEY]
+          : DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD;
     });
 
     setHTML(
@@ -869,11 +889,17 @@ window.VimscopePicker = (function () {
     // §8's four bulk-open strategies — background.js's vimscope:create_tab
     // handler does the actual per-mode work (real load then optionally
     // discard, or a lazy chrome-extension://.../lazy.html placeholder for
-    // "cached"); this just passes the current openMode setting and, for
-    // "cached", each bookmark's title along for the placeholder tab to show.
+    // "cached"); this passes either the configured default openMode, or —
+    // at or above openModeFallbackThreshold bookmarks — openModeFallback
+    // instead, regardless of the default (e.g. "normally load everything
+    // fully, but switch to cached placeholders once it's 7+ tabs"). This is
+    // independent of, and can fire alongside, the bulk-open-confirm warning
+    // above (activateOrOpenAll()) — a folder can need both a confirmation
+    // *and* end up using the fallback strategy, or either alone.
     function openAllInFolder(node) {
       const entries = collectBookmarkEntries(node);
       if (!entries.length) return;
+      const mode = entries.length >= openModeFallbackThreshold ? openModeFallback : openMode;
       Promise.all(
         entries.map(
           (entry) =>
@@ -885,7 +911,7 @@ window.VimscopePicker = (function () {
                   title: entry.title,
                   windowId,
                   active: false,
-                  mode: openMode
+                  mode
                 },
                 resolve
               );
