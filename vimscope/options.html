@@ -131,6 +131,40 @@
   <hr />
 
   <label>
+    <input type="checkbox" id="insert-jump-i" />
+    <span>After <code>i</code> (retarget the hovered tab in place), jump straight to it</span>
+  </label>
+  <label>
+    <input type="checkbox" id="insert-jump-I" />
+    <span>After <code>I</code> (insert a new tab before the hovered row), jump straight to it</span>
+  </label>
+  <label>
+    <input type="checkbox" id="insert-jump-a" />
+    <span>After <code>a</code> (insert a new tab after the hovered row), jump straight to it</span>
+  </label>
+  <label>
+    <input type="checkbox" id="insert-jump-A" />
+    <span>After <code>A</code> (append a new tab at the very end), jump straight to it</span>
+  </label>
+  <label>
+    <input type="checkbox" id="insert-jump-0" />
+    <span>After <code>0</code> (insert a new tab at the very start), jump straight to it</span>
+  </label>
+  <label>
+    <input type="checkbox" id="insert-jump-dollar" />
+    <span>After <code>$</code> (append a new tab at the very end), jump straight to it</span>
+  </label>
+  <p class="hint">
+    Default on for all six. When on, submitting the Insert-family text field (§ tabs mode)
+    immediately switches you to the resulting tab and closes the picker — or reopens it there
+    if "keep Vimscope open after activating a tab" above is also on — same as pressing
+    <code>Enter</code>/<code>l</code> on an existing row. Turn any of these off individually to
+    keep editing the list instead, with the tab created/updated only in the background.
+  </p>
+
+  <hr />
+
+  <label>
     <input type="checkbox" id="relative-numbers" />
     <span>Relative row numbers</span>
   </label>

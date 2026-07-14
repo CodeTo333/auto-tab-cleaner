@@ -37,6 +37,15 @@ window.VimscopePicker = (function () {
   // directly, no relay needed (chrome.storage is available to content
   // scripts, unlike chrome.bookmarks itself).
   const START_FOLDER_KEY = "vimscopeStartFolderId";
+  // Per-insert-family-key toggle (tabs mode) — whether submitting that key's
+  // text field jumps straight to the resulting tab (activate + close the
+  // picker, like Enter/l on an existing row) or just stays in the list with
+  // it updated (the original behavior). Independently configurable per key
+  // rather than one shared toggle, since "A" and "$" doing the literal same
+  // thing doesn't mean someone always wants them to behave the same way
+  // here. All six default on.
+  const INSERT_JUMP_KEY = "vimscopeInsertJumpAfter";
+  const DEFAULT_INSERT_JUMP_AFTER = { i: true, I: true, a: true, A: true, "0": true, $: true };
   // Written by background.js's chrome.tabs.onActivated listener (see there
   // for why); read directly here via chrome.storage.session, since content
   // scripts can access chrome.storage without a message-passing relay,
@@ -2000,6 +2009,7 @@ window.VimscopePicker = (function () {
     // returns focus there — see handleSearchInputKey's stopPropagation().
     let insertMode = false;
     let insertAction = null; // "i" | "I" | "a" | "A" | "0" | "$"
+    let insertJumpAfter = { ...DEFAULT_INSERT_JUMP_AFTER };
 
     // True while a D awaits a second D to confirm closing
     // bulkCloseConfirmThreshold or more tabs at once — options-page
@@ -2026,6 +2036,9 @@ window.VimscopePicker = (function () {
 
     chrome.storage.local.get(KEEP_OPEN_KEY).then((result) => {
       keepOpenAfterActivate = !!result[KEEP_OPEN_KEY];
+    });
+    chrome.storage.local.get(INSERT_JUMP_KEY).then((result) => {
+      insertJumpAfter = { ...DEFAULT_INSERT_JUMP_AFTER, ...(result[INSERT_JUMP_KEY] || {}) };
     });
     chrome.storage.local.get(BULK_CLOSE_CONFIRM_THRESHOLD_KEY).then((result) => {
       bulkCloseConfirmThreshold =
@@ -2909,14 +2922,28 @@ window.VimscopePicker = (function () {
       return "https://www.google.com/search?q=" + encodeURIComponent(text);
     }
 
+    // Activates the given tab and closes the picker — the "jump straight
+    // there" path for insert-family actions whose per-key insertJumpAfter
+    // setting is on, sharing the exact same vimscope:activate_tab call and
+    // finalizeAndClose() cleanup activateCursor() uses for Enter/l on an
+    // existing row, so "keep picker open after activate" and the unpasted-
+    // cut-buffer-on-exit handling both compose for free here too.
+    function jumpToTab(tabId, tabWindowId) {
+      chrome.runtime.sendMessage(
+        { type: "vimscope:activate_tab", tabId, windowId: tabWindowId, reopen: keepOpenAfterActivate, mode, displayType },
+        () => finalizeAndClose()
+      );
+    }
+
     // Enter, while insert-mode's bar is open — dispatches based on which of
     // the six keys opened it. `i` updates the hovered tab in place
     // (vimscope:update_tab_url, new — every other action just reuses
     // vimscope:create_tab with a different index, no new message needed).
-    // The picker stays open throughout (no onRequestClose()) and no created/
-    // updated tab is ever made active — this stays a background edit to the
-    // list, exactly like dd/yy/p already are; only Enter/l on an *existing*
-    // row explicitly switches to it and closes the picker.
+    // Whether the result is then jumped to (activate + close, like Enter/l
+    // on an existing row) or just left as a background edit to the list
+    // (the original behavior) is insertJumpAfter's per-key, options-page
+    // setting — independently configurable per action, not one shared
+    // on/off switch.
     function commitInsert() {
       const raw = searchInputEl.value.trim();
       const action = insertAction;
@@ -2924,10 +2951,14 @@ window.VimscopePicker = (function () {
       if (!raw) return;
       const url = parseInsertInput(raw);
       const hovered = visibleTabs[cursor] || null;
+      const shouldJump = !!insertJumpAfter[action];
 
       if (action === "i") {
         if (!hovered) return;
-        chrome.runtime.sendMessage({ type: "vimscope:update_tab_url", tabId: hovered.id, url }, () => refresh());
+        chrome.runtime.sendMessage({ type: "vimscope:update_tab_url", tabId: hovered.id, url }, () => {
+          if (shouldJump) jumpToTab(hovered.id, hovered.windowId);
+          else refresh();
+        });
         return;
       }
 
@@ -2939,7 +2970,9 @@ window.VimscopePicker = (function () {
       // chrome.tabs.create's own default, appended at the very end.
 
       chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: false, index }, (response) => {
-        refresh({ preferTabId: response?.tab?.id ?? null });
+        const newTab = response?.tab;
+        if (shouldJump && newTab) jumpToTab(newTab.id, newTab.windowId);
+        else refresh({ preferTabId: newTab?.id ?? null });
       });
     }
 

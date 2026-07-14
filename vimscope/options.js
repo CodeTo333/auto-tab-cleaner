@@ -27,8 +27,21 @@ const DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD = 7;
 // original, always-been-there default. picker.js's load() reads this same
 // key directly to decide where bookmarks mode's folderStack starts.
 const START_FOLDER_KEY = "vimscopeStartFolderId";
+// Per-insert-family-key toggle (tabs mode) — see picker.js's own comment on
+// its copy of this key for the full rationale (independently configurable
+// per key, all six default on).
+const INSERT_JUMP_KEY = "vimscopeInsertJumpAfter";
+const DEFAULT_INSERT_JUMP_AFTER = { i: true, I: true, a: true, A: true, "0": true, $: true };
 
 const keepOpenCheckbox = document.getElementById("keep-open");
+const insertJumpCheckboxes = {
+  i: document.getElementById("insert-jump-i"),
+  I: document.getElementById("insert-jump-I"),
+  a: document.getElementById("insert-jump-a"),
+  A: document.getElementById("insert-jump-A"),
+  "0": document.getElementById("insert-jump-0"),
+  $: document.getElementById("insert-jump-dollar")
+};
 const relativeNumbersCheckbox = document.getElementById("relative-numbers");
 const relativeNumberColorInput = document.getElementById("relative-number-color");
 const selectionColorInput = document.getElementById("selection-color");
@@ -128,6 +141,26 @@ chrome.storage.local.get(START_FOLDER_KEY).then((result) => {
 startFolderSelect.addEventListener("change", () => {
   chrome.storage.local.set({ [START_FOLDER_KEY]: startFolderSelect.value });
 });
+
+chrome.storage.local.get(INSERT_JUMP_KEY).then((result) => {
+  const jump = { ...DEFAULT_INSERT_JUMP_AFTER, ...(result[INSERT_JUMP_KEY] || {}) };
+  for (const key of Object.keys(insertJumpCheckboxes)) {
+    insertJumpCheckboxes[key].checked = !!jump[key];
+  }
+});
+
+// Each checkbox only updates its own key within the one stored object —
+// read-modify-write, since chrome.storage.local.set on this key would
+// otherwise clobber the other five keys' values.
+for (const key of Object.keys(insertJumpCheckboxes)) {
+  insertJumpCheckboxes[key].addEventListener("change", () => {
+    chrome.storage.local.get(INSERT_JUMP_KEY).then((result) => {
+      const jump = { ...DEFAULT_INSERT_JUMP_AFTER, ...(result[INSERT_JUMP_KEY] || {}) };
+      jump[key] = insertJumpCheckboxes[key].checked;
+      chrome.storage.local.set({ [INSERT_JUMP_KEY]: jump });
+    });
+  });
+}
 
 keepOpenCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [KEEP_OPEN_KEY]: keepOpenCheckbox.checked });
