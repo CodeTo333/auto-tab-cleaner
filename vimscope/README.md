@@ -74,6 +74,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added**: the bulk-open strategy is now two settings instead of one — a default (unchanged) plus a fallback strategy and a bookmark-count threshold (default: switch to Cached at 7 or more, counted recursively). Lets you keep something simple like Normal for small everyday folders while automatically getting a cheaper strategy once a folder is actually big enough for it to matter, no need to switch the setting yourself first.
 
+**Changed**: `options.html`/`keybindings.html` now match the picker overlay's own dark theme, instead of looking like a plain default browser page. CSS only — no functionality changed.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status
