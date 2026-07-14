@@ -89,17 +89,31 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   if (target) chrome.tabs.update(activeInfo.tabId, { url: target });
 });
 
-// §8's "full-load-discard" strategy: waits for the tab to actually finish
-// loading (so its title/favicon are the page's real ones, not the
-// bookmark's stored ones) before discarding it, with a timeout fallback for
-// pages that never fire "complete". Deliberately not awaited by the
-// vimscope:create_tab handler that calls this — the picker should close
-// promptly once tabs are created, not block on every one of them finishing
-// a full page load first; the discard happens later, in the background,
-// independent of the picker's own lifecycle.
+// Shared by §8's "memory-saving" and "full-load-discard" strategies: waits
+// for a tab to reach a given chrome.tabs.onUpdated status before discarding
+// it, with a timeout fallback for tabs that never reach it. Deliberately
+// not awaited by the vimscope:create_tab handler that calls this — the
+// picker should close promptly once tabs are created, not block on every
+// one of them reaching that status first; the discard happens later, in
+// the background, independent of the picker's own lifecycle.
+//
+// Discarding right at chrome.tabs.create() time (the very first version of
+// "memory-saving" did this) doesn't actually work: a brand-new tab's
+// navigation to its target URL hasn't committed yet at that instant, so
+// there's nothing real for Chrome to preserve — discarding it that early
+// leaves the tab permanently stuck on about:blank, even after later
+// clicking into it, since the discard captured "nothing was ever loaded"
+// rather than "this real page was loaded, then unloaded." Waiting for
+// status "loading" (navigation has committed, the real page has *started*
+// loading) is the earliest point where a discard reliably has something
+// real to restore later — still cancels the page load early, just not
+// before it's begun. "full-load-discard" wants the load to fully finish
+// first instead (so titles/favicons are the live ones), hence status
+// "complete" there.
+const MEMORY_SAVING_DISCARD_TIMEOUT_MS = 3000;
 const FULL_LOAD_DISCARD_TIMEOUT_MS = 8000;
 
-function scheduleFullLoadDiscard(tabId) {
+function scheduleDiscardOnStatus(tabId, waitForStatus, timeoutMs) {
   let finished = false;
   const finish = () => {
     if (finished) return;
@@ -109,10 +123,10 @@ function scheduleFullLoadDiscard(tabId) {
     chrome.tabs.discard(tabId).catch(() => {});
   };
   const listener = (updatedTabId, changeInfo) => {
-    if (updatedTabId === tabId && changeInfo.status === "complete") finish();
+    if (updatedTabId === tabId && changeInfo.status === waitForStatus) finish();
   };
   chrome.tabs.onUpdated.addListener(listener);
-  const timer = setTimeout(finish, FULL_LOAD_DISCARD_TIMEOUT_MS);
+  const timer = setTimeout(finish, timeoutMs);
 }
 
 chrome.commands.onCommand.addListener((command) => {
@@ -256,15 +270,16 @@ async function handleMessage(message, sender) {
       }
       const newTab = await chrome.tabs.create(createOptions);
       if (mode === "memory-saving") {
-        // Cancels the in-flight load immediately rather than waiting for it
-        // to finish first — cheapest of the three real-tab strategies. A
-        // failed discard (e.g. the tab became the active one before this
-        // ran) shouldn't abort the rest of this bookmark's creation.
-        try {
-          await chrome.tabs.discard(newTab.id);
-        } catch (err) {}
+        // Waits for the tab's navigation to actually commit (status
+        // "loading") before discarding, rather than discarding at creation
+        // time — see scheduleDiscardOnStatus()'s comment for why that
+        // earlier approach left tabs permanently stuck on about:blank.
+        // Short timeout since "loading" should fire almost immediately in
+        // the overwhelming majority of cases; not awaited by this handler,
+        // same reasoning as full-load-discard below.
+        scheduleDiscardOnStatus(newTab.id, "loading", MEMORY_SAVING_DISCARD_TIMEOUT_MS);
       } else if (mode === "full-load-discard") {
-        scheduleFullLoadDiscard(newTab.id);
+        scheduleDiscardOnStatus(newTab.id, "complete", FULL_LOAD_DISCARD_TIMEOUT_MS);
       }
       await recordAction({
         type: "remove_tab_by_id",

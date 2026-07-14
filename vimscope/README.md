@@ -70,6 +70,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added**: `Enter` on a bookmark folder now supports four selectable bulk-open strategies (options page → "Bookmarks folder bulk-open strategy"), not just always opening every tab fully loaded. **Normal** (default) is unchanged. **Memory-saving** creates real tabs but discards each one immediately, so they load lazily when you actually click them — the tab strip shows the bookmark's stored title/favicon until then. **Full load then discard** is the same idea but waits for each page to actually finish loading first (so titles/favicons are the live ones), at the cost of paying full load time for every tab up front — not recommended for large folders. **Cached** opens genuinely inert placeholder tabs that do no loading at all until clicked — cheapest option, best for very large folders.
 
+**Fixed a real bug during testing**: "Memory-saving" bulk-opened bookmarks were permanently stuck on `about:blank`, even after clicking into them. Discarding a tab immediately at creation time — before its navigation to the real URL had even committed — left Chrome with nothing real to preserve, so there was nothing to restore later either. Fixed by waiting for the tab to reach `chrome.tabs.onUpdated` status `"loading"` (navigation committed, page has actually started loading) before discarding, instead of discarding with zero wait — still cancels the load early, just not before it's begun.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status
