@@ -13,11 +13,16 @@
   </style>
 </head>
 <body>
-  <!-- Deliberately no script tags — this page is reached only via a real
-       top-level navigation (chrome.tabs.create), so the manifest's own
-       content_scripts entry (matches: <all_urls>, which includes an
-       extension's own chrome-extension:// pages) injects picker.js/
-       overlay.js/global-hotkeys.js the same way it would on any other
-       page. No special-casing needed here. -->
+  <!-- Content scripts (static or chrome.scripting.executeScript) can't
+       reach a chrome-extension:// page, including the extension's own — so
+       unlike a real webpage, picker.js/overlay.js are embedded directly
+       here, same approach popup.html already uses. blank.js bootstraps the
+       overlay itself on load (see there for why). global-hotkeys.js is
+       included too so bare / o b keys still work here like any other
+       page if the auto-opened picker gets closed. -->
+  <script src="picker.js"></script>
+  <script src="overlay.js"></script>
+  <script src="global-hotkeys.js"></script>
+  <script src="blank.js"></script>
 </body>
 </html>

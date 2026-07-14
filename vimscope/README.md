@@ -88,6 +88,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Changed**: closing the last real tab in a window (the "pending close, nothing left to replace it with" case) now lands on a plain black extension-owned page instead of Chrome's default New Tab Page, with the picker automatically reopening on it — previously you'd land on the New Tab Page with no picker and have to hit the hotkey again.
 
+**Fixed a real bug during testing**: the picker didn't actually reopen on that new blank page — it landed there with nothing shown at all. Cause: Chrome doesn't allow content scripts (the mechanism the picker normally injects itself with) to run on any extension's own pages, including this one's — the blank page needed to embed the picker directly instead, the same way the popup-window fallback already does, rather than relying on injection that was never going to work there.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status

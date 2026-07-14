@@ -229,18 +229,24 @@ async function handleMessage(message, sender) {
         // replacement, so land on an extension-owned blank.html tab rather
         // than Chrome's own New Tab Page (content scripts can't run on
         // chrome://newtab/, and it doesn't feel "part of" the extension).
-        // Always reopens the picker below regardless of message.reopen
-        // (the "keep open after activate" setting) — this isn't that
-        // setting's discretionary case, it's "there's nothing here," and
-        // leaving the user stranded on a bare blank tab with no picker
-        // would mean hitting the hotkey again just to get back to where
-        // they started.
-        await chrome.tabs.create({
-          windowId: message.windowId,
-          active: true,
-          url: chrome.runtime.getURL("blank.html")
-        });
+        // blank.html carries mode/windowId/displayType in its URL and
+        // bootstraps its own picker on load (blank.js) — it can't rely on
+        // the usual content-script injection reopenPicker() below uses for
+        // a real webpage, since Chrome disallows injecting into any
+        // chrome-extension:// page, including the extension's own.
+        const blankUrl = chrome.runtime.getURL(
+          `blank.html?mode=${encodeURIComponent(message.mode)}&windowId=${message.windowId ?? ""}&displayType=${encodeURIComponent(message.displayType || "overlay")}`
+        );
+        await chrome.tabs.create({ windowId: message.windowId, active: true, url: blankUrl });
         await chrome.windows.update(message.windowId, { focused: true });
+        // Always attempted below regardless of message.reopen (the "keep
+        // open after activate" setting) — this isn't that setting's
+        // discretionary case, it's "there's nothing here." For "overlay"
+        // displayType, blank.js above already opened the picker itself, so
+        // reopenPicker()'s own injection attempt here just fails silently
+        // (harmless — see its comment). For "popup" displayType, this is
+        // what actually opens the picker, since blank.js deliberately
+        // skips self-toggling in that case.
         forceReopen = true;
       }
       const closingTab = await chrome.tabs.get(message.closeTabId);
@@ -689,10 +695,13 @@ async function openPicker(mode, opts = {}) {
 // can't support one, it just doesn't reopen at all, rather than silently
 // popping a window instead. Flipping between a floating overlay and a
 // separate OS window while chaining through tabs is jarring — the user has
-// to hit the hotkey again on that tab if they still want it. (blank.html
-// itself always supports an overlay — it's matched by the same <all_urls>
-// content_scripts entry as any other page — so this fallback only matters
-// in practice if the picker started as a popup window.)
+// to hit the hotkey again on that tab if they still want it. For the
+// blank.html case specifically: Chrome disallows content-script injection
+// into any chrome-extension:// page, so the "overlay" branch below always
+// fails there and is caught/skipped — harmless, since blank.js already
+// bootstrapped the overlay itself directly on that page. The "popup"
+// branch doesn't depend on injection at all, so it's this call that
+// actually (re)opens the picker in that case.
 async function reopenPicker(mode, displayType) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
