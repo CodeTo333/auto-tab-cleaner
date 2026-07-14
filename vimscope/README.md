@@ -86,7 +86,7 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added**: an fzf-style suggestion preview for the Insert-family text field — `Ctrl-p` toggles a panel beneath it, fuzzy-matched against your browser history and bookmarks as you type; `Ctrl-j`/`Ctrl-k` move a highlight through it; Enter opens whichever's highlighted (or falls back to the literally-typed text if nothing is); suggestions are also directly clickable.
 
-**Changed**: closing the last real tab in a window (the "pending close, nothing left to replace it with" case) now lands on a plain black extension-owned page instead of Chrome's default New Tab Page, with the picker automatically reopening on it — previously you'd land on the New Tab Page with no picker and have to hit the hotkey again.
+**Changed**: closing the last real tab in a window (the "pending close, nothing left to replace it with" case) now lands on a plain black extension-owned page instead of Chrome's default New Tab Page, with the picker automatically reopening on it — previously you'd land on the New Tab Page with no picker and have to hit the hotkey again. It also opens straight into `i` insert mode instead of the normal list view, since there's nothing else on that single-row list worth looking at first.
 
 **Fixed a real bug during testing**: the picker didn't actually reopen on that new blank page — it landed there with nothing shown at all. Cause: Chrome doesn't allow content scripts (the mechanism the picker normally injects itself with) to run on any extension's own pages, including this one's — the blank page needed to embed the picker directly instead, the same way the popup-window fallback already does, rather than relying on injection that was never going to work there.
 

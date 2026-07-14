@@ -1959,7 +1959,7 @@ window.VimscopePicker = (function () {
     };
   }
 
-  function createPicker({ container, mode, windowId, onRequestClose, displayType, startInSearch }) {
+  function createPicker({ container, mode, windowId, onRequestClose, displayType, startInSearch, startInInsert }) {
     if (mode === "bookmarks") {
       return createBookmarksPicker({ container, windowId, onRequestClose, displayType });
     }
@@ -3428,7 +3428,12 @@ window.VimscopePicker = (function () {
           cursor = 0;
         }
         renderList();
-        if (startInSearch) enterSearch("fuzzy");
+        // startInInsert (empty-list fallback landing on blank.html — see
+        // background.js's vimscope:finalize_pending_close) wins over
+        // startInSearch (Ctrl-/) if somehow both were set; in practice
+        // they're mutually exclusive by how each is triggered.
+        if (startInInsert) enterInsert("i");
+        else if (startInSearch) enterSearch("fuzzy");
       });
     }
 

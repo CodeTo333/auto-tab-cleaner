@@ -242,11 +242,12 @@ async function handleMessage(message, sender) {
         // Always attempted below regardless of message.reopen (the "keep
         // open after activate" setting) — this isn't that setting's
         // discretionary case, it's "there's nothing here." For "overlay"
-        // displayType, blank.js above already opened the picker itself, so
-        // reopenPicker()'s own injection attempt here just fails silently
-        // (harmless — see its comment). For "popup" displayType, this is
-        // what actually opens the picker, since blank.js deliberately
-        // skips self-toggling in that case.
+        // displayType, blank.js above already opened the picker itself
+        // (in insert mode, per startInInsert below), so reopenPicker()'s
+        // own injection attempt here just fails silently (harmless — see
+        // its comment). For "popup" displayType, this is what actually
+        // opens the picker, since blank.js deliberately skips
+        // self-toggling in that case.
         forceReopen = true;
       }
       const closingTab = await chrome.tabs.get(message.closeTabId);
@@ -260,7 +261,13 @@ async function handleMessage(message, sender) {
           windowId: closingTab.windowId
         }
       });
-      if (message.reopen || forceReopen) await reopenPicker(message.mode, message.displayType);
+      // startInInsert only for the empty-list-fallback path (forceReopen):
+      // landing on a fresh blank tab, the user almost always wants to type
+      // a URL immediately rather than stare at a single-row list first, so
+      // this drops them straight into "i" instead of NORMAL mode. Not set
+      // for the ordinary "picked a replacement tab" branch above — that's
+      // just a normal activation, no reason to force insert mode there.
+      if (message.reopen || forceReopen) await reopenPicker(message.mode, message.displayType, forceReopen);
       return { ok: true };
     }
 
@@ -650,7 +657,7 @@ function delay(ms) {
 // also routes its own innerHTML writes through a Trusted Types policy,
 // which should prevent the underlying throw in the first place — this
 // retry is a cheap backstop regardless.)
-async function toggleOverlay(tabId, mode, windowId, startInSearch) {
+async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert) {
   // Includes global-hotkeys.js here too (experimental branch) as a backstop:
   // the static content_scripts injection only runs on a real page load, so a
   // tab left open since before the extension was reloaded, or a site that
@@ -661,7 +668,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch) {
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
   await chrome.scripting.executeScript({ target: { tabId }, files: ["picker.js", "overlay.js", "global-hotkeys.js"] });
-  const message = { type: "vimscope:toggle", mode, windowId, startInSearch };
+  const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert };
   try {
     await chrome.tabs.sendMessage(tabId, message);
   } catch (err) {
@@ -676,7 +683,7 @@ async function openPicker(mode, opts = {}) {
 
   if (tab?.id) {
     try {
-      await toggleOverlay(tab.id, mode, windowId, opts.startInSearch);
+      await toggleOverlay(tab.id, mode, windowId, opts.startInSearch, opts.startInInsert);
       return;
     } catch (err) {
       // Restricted page (chrome://, Web Store, other extension pages, PDF viewer, etc.)
@@ -684,7 +691,7 @@ async function openPicker(mode, opts = {}) {
     }
   }
 
-  await openPopupWindow(mode, windowId, opts.startInSearch);
+  await openPopupWindow(mode, windowId, opts.startInSearch, opts.startInInsert);
 }
 
 // Used for the "keep picker open after activating a tab" setting, and
@@ -702,25 +709,25 @@ async function openPicker(mode, opts = {}) {
 // bootstrapped the overlay itself directly on that page. The "popup"
 // branch doesn't depend on injection at all, so it's this call that
 // actually (re)opens the picker in that case.
-async function reopenPicker(mode, displayType) {
+async function reopenPicker(mode, displayType, startInInsert) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
   const windowId = tab.windowId;
 
   if (displayType === "popup") {
-    await openPopupWindow(mode, windowId);
+    await openPopupWindow(mode, windowId, false, startInInsert);
     return;
   }
 
   try {
-    await toggleOverlay(tab.id, mode, windowId);
+    await toggleOverlay(tab.id, mode, windowId, false, startInInsert);
   } catch (err) {
     // Can't inject an overlay here — skip reopening rather than falling back to a popup.
   }
 }
 
-async function openPopupWindow(mode, windowId, startInSearch) {
-  const search = startInSearch ? "&startInSearch=1" : "";
+async function openPopupWindow(mode, windowId, startInSearch, startInInsert) {
+  const search = (startInSearch ? "&startInSearch=1" : "") + (startInInsert ? "&startInInsert=1" : "");
   await chrome.windows.create({
     url: chrome.runtime.getURL(`popup.html?mode=${mode}&windowId=${windowId ?? ""}${search}`),
     type: "popup",

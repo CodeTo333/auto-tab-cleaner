@@ -18,5 +18,9 @@ const displayType = params.get("displayType") || "overlay";
 // window for that case, unrelated to anything on this tab — self-toggling
 // an overlay here too would just show a redundant second picker.
 if (displayType !== "popup") {
-  window.__vimscopeOverlay.toggle(mode, windowId, false);
+  // startInInsert: true — landing here means there was nothing left to
+  // Enter/l onto, so the user almost always wants to type a URL straight
+  // away rather than look at a single-row list first. See picker.js's
+  // createPicker()/initialLoad() for what this actually does.
+  window.__vimscopeOverlay.toggle(mode, windowId, false, true);
 }
