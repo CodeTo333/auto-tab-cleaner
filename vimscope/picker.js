@@ -304,6 +304,15 @@ window.VimscopePicker = (function () {
     let statusOverride = null;
     let pendingQuitConfirm = false;
     let pendingQuitConfirmTimer = null;
+
+    // Which kind of input the shared cmd-bar text field is currently
+    // collecting — "command" for the original `:w`/`:wq`/`:q`/`:q!` flow,
+    // "newFolder" for `i` (create a new bookmark folder at the cursor).
+    // Both reuse the exact same DOM (cmdBarEl/cmdInputEl) and Enter/Escape
+    // handling; only the prefix label and what Enter does with the typed
+    // text differ. See enterCommandMode()/enterNewFolderMode()/
+    // handleCommandInputKey().
+    let cmdMode = "command";
     // Set to the in-progress save's Promise while a :w/:wq is awaiting its
     // chrome.runtime.sendMessage round-trip; null once it resolves. Lets
     // requestClose() (q/Esc/:q) avoid computing a stale dirty-check against
@@ -385,6 +394,7 @@ window.VimscopePicker = (function () {
     );
     const statusEl = container.querySelector(".status");
     const cmdBarEl = container.querySelector(".cmd-bar");
+    const cmdPrefixEl = container.querySelector(".cmd-bar .search-prefix");
     const cmdInputEl = container.querySelector(".search-input");
     const listEl = container.querySelector(".bm-list");
     const previewEl = container.querySelector(".bm-preview");
@@ -1425,6 +1435,29 @@ window.VimscopePicker = (function () {
     }
 
     function enterCommandMode() {
+      cmdMode = "command";
+      cmdPrefixEl.textContent = ":";
+      cmdInputEl.value = "";
+      cmdBarEl.style.display = "flex";
+      cmdInputEl.focus();
+    }
+
+    // i — creates a new, empty bookmark folder at the cursor position in
+    // the current folder, named from a quick prompt. Reuses the same
+    // cmd-bar UI as `:` (just a different prefix label and a different
+    // Enter handler — see handleCommandInputKey()) rather than building a
+    // separate text-input surface from scratch. Blocked at the root level
+    // for the same reason dd/x/D/p/P are (see atRootLevel()) — Chrome
+    // rejects adding a child directly to the real tree root.
+    function enterNewFolderMode() {
+      if (atRootLevel()) {
+        setStatusOverride(
+          "Can't add a folder at the top level — only Bookmarks Bar/Other Bookmarks/Mobile Bookmarks can live here"
+        );
+        return;
+      }
+      cmdMode = "newFolder";
+      cmdPrefixEl.textContent = "New folder:";
       cmdInputEl.value = "";
       cmdBarEl.style.display = "flex";
       cmdInputEl.focus();
@@ -1449,13 +1482,45 @@ window.VimscopePicker = (function () {
       }
     }
 
+    // Creates a new, empty folder ({ title, children: [], __pendingCreate,
+    // __tempId }) at the cursor position — the exact same shape
+    // cloneForYank() already produces for a folder, so computeSaveOps()
+    // needs no changes at all to turn this into a real chrome.bookmarks
+    // folder on the next :w. Pushes an undo snapshot the same way
+    // cutTargets()/pasteBuffer() do, so a fresh, empty, never-saved folder
+    // is just as undoable as any other staged edit.
+    function createFolder(name) {
+      if (!name) return;
+      if (atRootLevel()) {
+        setStatusOverride(
+          "Can't add a folder at the top level — only Bookmarks Bar/Other Bookmarks/Mobile Bookmarks can live here"
+        );
+        return;
+      }
+      pushUndoSnapshot([currentFolder()]);
+      const node = {
+        title: name,
+        children: [],
+        __pendingCreate: true,
+        __tempId: "pending:" + ++pendingTempCounter
+      };
+      const children = currentChildren();
+      const cursorNode = children[cursor] ?? null;
+      const insertIndex = cursorNode ? children.indexOf(cursorNode) + 1 : children.length;
+      children.splice(insertIndex, 0, node);
+      cursor = insertIndex;
+      render();
+    }
+
     function handleCommandInputKey(event) {
       event.stopPropagation();
       if (event.key === "Enter") {
         event.preventDefault();
-        const cmd = cmdInputEl.value.trim();
+        const value = cmdInputEl.value.trim();
+        const mode = cmdMode;
         exitCommandMode();
-        runCommand(cmd);
+        if (mode === "newFolder") createFolder(value);
+        else runCommand(value);
       } else if (event.key === "Escape") {
         event.preventDefault();
         exitCommandMode();
@@ -1726,6 +1791,10 @@ window.VimscopePicker = (function () {
         case " ":
           event.preventDefault();
           toggleSelected();
+          break;
+        case "i":
+          event.preventDefault();
+          enterNewFolderMode();
           break;
         case "u":
           event.preventDefault();
