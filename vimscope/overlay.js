@@ -43,6 +43,12 @@
           display: flex;
           flex-direction: column;
           gap: 8px;
+          /* Positioning context for .search-bar (see below) — lets it
+             overlay the top of the list instead of pushing .list down when
+             it appears, which would otherwise shift which rows are in view
+             without the scroll position itself changing (the exact bug
+             bookmarks-mode's own command bar had, fixed the same way). */
+          position: relative;
         }
         .status {
           flex: 0 0 auto;
@@ -57,8 +63,21 @@
           overflow: hidden;
           text-overflow: ellipsis;
         }
+        /* /, ?, and (now) i/I/a/A/0/$'s shared text-input bar — a child of
+           .card positioned to overlay the top of .list rather than a
+           normal-flow sibling pushing it down. Used to be flex: 0 0 auto;
+           see .card's own comment for why that changed. */
         .search-bar {
-          flex: 0 0 auto;
+          position: absolute;
+          /* .card's own padding, not 0 — an absolutely positioned child's
+             offsets are relative to the containing block's padding EDGE
+             (i.e. flush against .card's border), not its padding AREA, so
+             this has to repeat the 12px inset to actually line up with
+             .status/.list, which stay in normal flow and get it for free. */
+          top: 12px;
+          left: 12px;
+          right: 12px;
+          z-index: 10;
           align-items: center;
           gap: 6px;
           padding: 4px 6px;

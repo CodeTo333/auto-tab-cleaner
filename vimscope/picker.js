@@ -1988,6 +1988,19 @@ window.VimscopePicker = (function () {
     let regexError = false;
     let selectedIds = new Set();
 
+    // Insert-family (§4 "Insert-family" — i/I/a/A/0/$) reuses the exact same
+    // search-bar DOM (searchBarEl/searchPrefixEl/searchInputEl) the fuzzy/
+    // regex search modes already use, rather than a second near-identical
+    // text-input surface — only the prefix label and what Enter does with
+    // the typed text differ, same idea as bookmarks-mode's cmdMode sharing
+    // one bar between ":" commands and "i"'s new-folder prompt. Mutually
+    // exclusive with searchMode by construction: entering either moves
+    // focus to searchInputEl, and container's own handleKey (where the
+    // other one's trigger key lives) never fires again until Enter/Escape
+    // returns focus there — see handleSearchInputKey's stopPropagation().
+    let insertMode = false;
+    let insertAction = null; // "i" | "I" | "a" | "A" | "0" | "$"
+
     // True while a D awaits a second D to confirm closing
     // bulkCloseConfirmThreshold or more tabs at once — options-page
     // setting, mirroring bookmarks-mode's own bulkDeleteConfirmThreshold
@@ -2832,6 +2845,7 @@ window.VimscopePicker = (function () {
     }
 
     function onSearchInput() {
+      if (insertMode) return; // no live filtering/suggestions yet — that's step 11's Ctrl-p panel
       applySearch(searchInputEl.value, searchKind);
       if (searchKind === "fuzzy") cursor = 0;
       renderList();
@@ -2856,6 +2870,79 @@ window.VimscopePicker = (function () {
       renderList();
     }
 
+    // Insert-family (i/I/a/A/0/$) — opens the same shared bar as / and ?,
+    // just with a distinct prefix and no live filtering (see onSearchInput).
+    // action records which of the six keys triggered this, read back by
+    // commitInsert() once Enter is pressed.
+    function enterInsert(action) {
+      insertMode = true;
+      insertAction = action;
+      searchPrefixEl.textContent = ">";
+      searchInputEl.value = "";
+      searchBarEl.style.display = "flex";
+      searchInputEl.focus();
+    }
+
+    function exitInsert() {
+      insertMode = false;
+      insertAction = null;
+      searchBarEl.style.display = "none";
+      container.focus();
+    }
+
+    function cancelInsert() {
+      exitInsert();
+    }
+
+    // §4's input-parsing rule: a space anywhere means "treat this as a
+    // search query," full stop, checked first since it's the most reliable
+    // signal — a real hostname/URL never contains one. Otherwise, an
+    // explicit scheme (http://, etc.) is used as-is; a bare hostname-shaped
+    // string (word.word..., optionally with a path) gets https:// prepended;
+    // anything else (a single word with no dot, e.g. "reddit" typed without
+    // its TLD) falls through to a Google search, same as a typo-shaped
+    // multi-word query would.
+    function parseInsertInput(text) {
+      if (/\s/.test(text)) return "https://www.google.com/search?q=" + encodeURIComponent(text);
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return text;
+      if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(text)) return "https://" + text;
+      return "https://www.google.com/search?q=" + encodeURIComponent(text);
+    }
+
+    // Enter, while insert-mode's bar is open — dispatches based on which of
+    // the six keys opened it. `i` updates the hovered tab in place
+    // (vimscope:update_tab_url, new — every other action just reuses
+    // vimscope:create_tab with a different index, no new message needed).
+    // The picker stays open throughout (no onRequestClose()) and no created/
+    // updated tab is ever made active — this stays a background edit to the
+    // list, exactly like dd/yy/p already are; only Enter/l on an *existing*
+    // row explicitly switches to it and closes the picker.
+    function commitInsert() {
+      const raw = searchInputEl.value.trim();
+      const action = insertAction;
+      exitInsert();
+      if (!raw) return;
+      const url = parseInsertInput(raw);
+      const hovered = visibleTabs[cursor] || null;
+
+      if (action === "i") {
+        if (!hovered) return;
+        chrome.runtime.sendMessage({ type: "vimscope:update_tab_url", tabId: hovered.id, url }, () => refresh());
+        return;
+      }
+
+      let index;
+      if (action === "I") index = hovered ? hovered.index : undefined;
+      else if (action === "a") index = hovered ? hovered.index + 1 : undefined;
+      else if (action === "0") index = 0;
+      // "A"/"$" (and I/a with nothing hovered) leave index undefined —
+      // chrome.tabs.create's own default, appended at the very end.
+
+      chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: false, index }, (response) => {
+        refresh({ preferTabId: response?.tab?.id ?? null });
+      });
+    }
+
     function selectAllVisible() {
       if (!committedQuery) return; // per spec: only meaningful with an active filter
       const ids = matchIds || new Set(visibleTabs.map((t) => t.id));
@@ -2867,10 +2954,12 @@ window.VimscopePicker = (function () {
       event.stopPropagation();
       if (event.key === "Enter") {
         event.preventDefault();
-        commitSearch();
+        if (insertMode) commitInsert();
+        else commitSearch();
       } else if (event.key === "Escape") {
         event.preventDefault();
-        cancelSearch();
+        if (insertMode) cancelInsert();
+        else cancelSearch();
       }
     }
 
@@ -3041,6 +3130,30 @@ window.VimscopePicker = (function () {
         case "P":
           event.preventDefault();
           handlePaste("before");
+          break;
+        case "i":
+          event.preventDefault();
+          enterInsert("i");
+          break;
+        case "I":
+          event.preventDefault();
+          enterInsert("I");
+          break;
+        case "a":
+          event.preventDefault();
+          enterInsert("a");
+          break;
+        case "A":
+          event.preventDefault();
+          enterInsert("A");
+          break;
+        case "0":
+          event.preventDefault();
+          enterInsert("0");
+          break;
+        case "$":
+          event.preventDefault();
+          enterInsert("$");
           break;
         case "-":
           event.preventDefault();

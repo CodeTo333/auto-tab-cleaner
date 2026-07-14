@@ -289,6 +289,22 @@ async function handleMessage(message, sender) {
       return { ok: true, tab: serializeTab(newTab) };
     }
 
+    // Tabs-mode Insert-family's `i` (§4 "Insert-family") — replaces an
+    // existing tab's destination in place, rather than creating a new one
+    // (every other insert-family key — I/a/A/0/$ — is just vimscope:create_tab
+    // with a different index, no new message needed for those). Recorded
+    // as one symmetric update_tab_url entry (direction picks previousUrl vs
+    // newUrl), same pattern move_tab already uses, rather than two separate
+    // create/remove entries — there's no tab being created or destroyed
+    // here, just one navigated.
+    case "vimscope:update_tab_url": {
+      const tab = await chrome.tabs.get(message.tabId);
+      const previousUrl = tab.url;
+      await chrome.tabs.update(message.tabId, { url: message.url });
+      await recordAction({ type: "update_tab_url", tabId: message.tabId, previousUrl, newUrl: message.url });
+      return { ok: true };
+    }
+
     case "vimscope:get_bookmarks": {
       const tree = await chrome.bookmarks.getTree();
       return { tree };
@@ -531,6 +547,15 @@ async function applyEntry(entry, direction) {
     case "move_tab": {
       const targetIndex = direction === "undo" ? entry.fromIndex : entry.toIndex;
       await chrome.tabs.move(entry.tabId, { index: targetIndex });
+      return entry;
+    }
+
+    // Insert-family's `i` — symmetric like move_tab just above: undo
+    // navigates back to the pre-edit URL, redo forward to the typed one,
+    // same entry pushed back onto the opposite stack either way.
+    case "update_tab_url": {
+      const targetUrl = direction === "undo" ? entry.previousUrl : entry.newUrl;
+      await chrome.tabs.update(entry.tabId, { url: targetUrl });
       return entry;
     }
 
