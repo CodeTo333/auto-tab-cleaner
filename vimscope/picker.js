@@ -8,8 +8,6 @@ window.VimscopePicker = (function () {
   const SELECTION_COLOR_KEY = "vimscopeSelectionColor";
   const DEFAULT_SELECTION_COLOR = "#cba6f7";
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
-  const PREVIEW_MAX_ITEMS_KEY = "vimscopePreviewMaxItems";
-  const DEFAULT_PREVIEW_MAX_ITEMS = 60;
   const BULK_OPEN_CONFIRM_THRESHOLD_KEY = "vimscopeBulkOpenConfirmThreshold";
   const DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD = 20;
   const BULK_DELETE_CONFIRM_THRESHOLD_KEY = "vimscopeBulkDeleteConfirmThreshold";
@@ -338,7 +336,6 @@ window.VimscopePicker = (function () {
     let pendingGTimer = null;
     let pendingCount = "";
     let relativeNumbersEnabled = false;
-    let previewMaxItems = DEFAULT_PREVIEW_MAX_ITEMS;
     let scrolloff = DEFAULT_SCROLLOFF;
     let bulkOpenConfirmThreshold = DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
     let bulkDeleteConfirmThreshold = DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD;
@@ -542,13 +539,6 @@ window.VimscopePicker = (function () {
       const color = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
       container.style.setProperty("--vimscope-selection-color", color);
     });
-    chrome.storage.local.get(PREVIEW_MAX_ITEMS_KEY).then((result) => {
-      previewMaxItems =
-        Number.isFinite(result[PREVIEW_MAX_ITEMS_KEY]) && result[PREVIEW_MAX_ITEMS_KEY] > 0
-          ? result[PREVIEW_MAX_ITEMS_KEY]
-          : DEFAULT_PREVIEW_MAX_ITEMS;
-      renderPreview();
-    });
     chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
       scrolloff =
         Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
@@ -591,10 +581,8 @@ window.VimscopePicker = (function () {
         <span class="search-prefix">:</span>
         <input class="search-input" type="text" autocomplete="off" spellcheck="false" />
       </div>
-      <div class="bm-layout">
-        <div class="bm-list"></div>
-        <div class="bm-preview"></div>
-      </div>
+      <div class="bm-list"></div>
+      <div class="bm-detail"></div>
     `
     );
     const statusEl = container.querySelector(".status");
@@ -602,7 +590,7 @@ window.VimscopePicker = (function () {
     const cmdPrefixEl = container.querySelector(".cmd-bar .search-prefix");
     const cmdInputEl = container.querySelector(".search-input");
     const listEl = container.querySelector(".bm-list");
-    const previewEl = container.querySelector(".bm-preview");
+    const detailEl = container.querySelector(".bm-detail");
 
     function currentFolder() {
       return folderStack[folderStack.length - 1];
@@ -803,14 +791,6 @@ window.VimscopePicker = (function () {
       return folderStack.length === 1;
     }
 
-    // Eager — used only by the preview pane, which is already capped at
-    // previewMaxItems (default 60) rows, small enough that loading all of
-    // it immediately is fine.
-    function iconHtml(node) {
-      if (!node.url) return `<span class="bm-icon bm-folder-icon">▸</span>`;
-      return `<img class="bm-icon favicon" src="${escapeHtml(faviconUrlFor(node.url))}" />`;
-    }
-
     // Deferred — used by the main list. Ships with a blank placeholder src
     // and the real URL parked in data-favicon-src; loadFaviconsInViewport()
     // (see below) decides when each row's real icon actually loads. Tried
@@ -872,37 +852,23 @@ window.VimscopePicker = (function () {
       )}<span class="bm-item-title">${titleHtml}</span>${markerHtml}</div>`;
     }
 
-    function renderPreview() {
+    // Small, non-interactive strip at the bottom showing the cursor row's
+    // own full title/url, wrapped rather than truncated — replaces an
+    // earlier right-hand preview pane that instead showed a folder's next
+    // level down (or, for a bookmark, just its bare url); that was more
+    // than this needed to answer, and never showed a folder's own full
+    // title/url in the first place.
+    function renderDetail() {
       const node = currentChildren()[cursor];
       if (!node) {
-        setHTML(previewEl, `<div class="empty">—</div>`);
-      } else if (!node.children) {
-        setHTML(previewEl, `<div class="empty">${escapeHtml(node.url || "")}</div>`);
-      } else if (!node.children.length) {
-        setHTML(previewEl, `<div class="empty">Empty folder</div>`);
-      } else {
-        // Cap how many rows actually get built — the preview pane is a
-        // fixed-height, non-scrolling-by-keyboard viewport, so a folder
-        // with hundreds of children (rebuilding that many favicon <img>s
-        // on every single cursor move, since this reruns each time the
-        // hover target changes) was doing all the work of a full render
-        // for rows that were never going to be visible. previewMaxItems is
-        // an options-page setting (default 60, comfortably more than any
-        // real preview pane can show at once) so it can be tuned down on
-        // slower hardware or up on a large/high-DPI display.
-        const shown = node.children.slice(0, previewMaxItems);
-        const remaining = node.children.length - shown.length;
-        const rowsHtml = shown
-          .map(
-            (child) =>
-              `<div class="row preview-row">${iconHtml(child)}<span class="bm-item-title">${escapeHtml(
-                child.title || child.url || "(untitled)"
-              )}</span></div>`
-          )
-          .join("");
-        const moreHtml = remaining > 0 ? `<div class="empty preview-more">… and ${remaining} more</div>` : "";
-        setHTML(previewEl, rowsHtml + moreHtml);
+        setHTML(detailEl, `<div class="bm-detail-title">—</div>`);
+        return;
       }
+      const titleHtml = `<div class="bm-detail-title">${escapeHtml(node.title || "(untitled)")}</div>`;
+      const subtitle = node.url
+        ? escapeHtml(node.url)
+        : `${node.children ? node.children.length : 0} item${node.children && node.children.length === 1 ? "" : "s"}`;
+      setHTML(detailEl, `${titleHtml}<div class="bm-detail-url">${subtitle}</div>`);
     }
 
     function updateStatus() {
@@ -1035,7 +1001,7 @@ window.VimscopePicker = (function () {
         // — only matters once, since every row shares the same CSS height.
         if (rowEls[windowStart]) cachedRowHeight = rowEls[windowStart].offsetHeight;
       }
-      renderPreview();
+      renderDetail();
       updateStatus();
       scrollActiveIntoView();
       updateRelativeNumbers(); // fills in the blank spans left by renderRow(), viewport-bounded
@@ -1242,7 +1208,7 @@ window.VimscopePicker = (function () {
       scrollActiveIntoView();
       updateRelativeNumbers();
       loadFaviconsInViewport();
-      renderPreview();
+      renderDetail();
       updateStatus();
     }
 

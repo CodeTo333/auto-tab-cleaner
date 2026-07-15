@@ -121,19 +121,12 @@
           flex: 1 1 auto;
           overflow-y: auto;
         }
-        .bm-layout {
-          flex: 1 1 auto;
-          display: flex;
-          gap: 8px;
-          overflow: hidden;
-        }
-        /* : command input — now a sibling of .status/.bm-layout (not
-           nested inside .bm-layout), overlaying the status line exactly
-           like tabs mode's own .search-bar does (same class, no
-           positioning override needed) instead of covering the list's
-           first row. */
+        /* : command input — a sibling of .status (not the list), overlaying
+           the status line exactly like tabs mode's own .search-bar does
+           (same class, no positioning override needed) instead of
+           covering the list's first row. */
         .bm-list {
-          flex: 1 1 50%;
+          flex: 1 1 auto;
           overflow-y: auto;
         }
         /* Stand-ins for the off-window rows in a virtualized (large-folder)
@@ -144,12 +137,28 @@
         .bm-list-spacer {
           flex-shrink: 0;
         }
-        .bm-preview {
-          flex: 1 1 50%;
+        /* Small, fixed-max-height strip below the list showing the cursor
+           row's own full title/url, wrapped rather than truncated —
+           replaces an earlier right-hand pane that instead peeked at a
+           folder's next level down. flex: 0 0 auto so it only ever takes
+           the space its own (capped) content needs, never competing with
+           .bm-list for room. */
+        .bm-detail {
+          flex: 0 0 auto;
+          max-height: 4.5em;
           overflow-y: auto;
-          opacity: 0.75;
-          border-left: 1px solid #45475a;
-          padding-left: 8px;
+          padding-top: 6px;
+          border-top: 1px solid #45475a;
+          font-size: 12px;
+        }
+        .bm-detail-title {
+          font-weight: bold;
+          overflow-wrap: break-word;
+        }
+        .bm-detail-url {
+          opacity: 0.6;
+          overflow-wrap: break-word;
+          word-break: break-all;
         }
         .bm-icon {
           flex: 0 0 auto;
@@ -167,9 +176,6 @@
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
-        }
-        .preview-row {
-          opacity: 0.9;
         }
         .empty {
           opacity: 0.6;

@@ -11,8 +11,6 @@ const SCROLLOFF_KEY = "vimscopeScrolloff";
 const DEFAULT_SCROLLOFF = 0;
 const UNDO_CAP_KEY = "vimscopeUndoCap";
 const DEFAULT_UNDO_CAP = 1000;
-const PREVIEW_MAX_ITEMS_KEY = "vimscopePreviewMaxItems";
-const DEFAULT_PREVIEW_MAX_ITEMS = 60;
 const BULK_OPEN_CONFIRM_THRESHOLD_KEY = "vimscopeBulkOpenConfirmThreshold";
 const DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD = 20;
 const TAB_HISTORY_LIMIT_KEY = "vimscopeTabHistoryLimit";
@@ -68,7 +66,6 @@ const selectionColorInput = document.getElementById("selection-color");
 const cursorStartCheckbox = document.getElementById("cursor-start-active");
 const scrolloffInput = document.getElementById("scrolloff");
 const undoCapInput = document.getElementById("undo-cap");
-const previewMaxItemsInput = document.getElementById("preview-max-items");
 const bulkOpenConfirmThresholdInput = document.getElementById("bulk-open-confirm-threshold");
 const tabHistoryLimitInput = document.getElementById("tab-history-limit");
 const bulkDeleteConfirmThresholdInput = document.getElementById("bulk-delete-confirm-threshold");
@@ -90,7 +87,6 @@ chrome.storage.local
     CURSOR_START_KEY,
     SCROLLOFF_KEY,
     UNDO_CAP_KEY,
-    PREVIEW_MAX_ITEMS_KEY,
     BULK_OPEN_CONFIRM_THRESHOLD_KEY,
     TAB_HISTORY_LIMIT_KEY,
     BULK_DELETE_CONFIRM_THRESHOLD_KEY,
@@ -112,9 +108,6 @@ chrome.storage.local
         ? result[SCROLLOFF_KEY]
         : DEFAULT_SCROLLOFF;
     undoCapInput.value = Number.isFinite(result[UNDO_CAP_KEY]) ? result[UNDO_CAP_KEY] : DEFAULT_UNDO_CAP;
-    previewMaxItemsInput.value = Number.isFinite(result[PREVIEW_MAX_ITEMS_KEY])
-      ? result[PREVIEW_MAX_ITEMS_KEY]
-      : DEFAULT_PREVIEW_MAX_ITEMS;
     bulkOpenConfirmThresholdInput.value = Number.isFinite(result[BULK_OPEN_CONFIRM_THRESHOLD_KEY])
       ? result[BULK_OPEN_CONFIRM_THRESHOLD_KEY]
       : DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
@@ -254,16 +247,6 @@ scrolloffInput.addEventListener("change", () => {
   } else {
     scrolloffInput.value = DEFAULT_SCROLLOFF;
     chrome.storage.local.set({ [SCROLLOFF_KEY]: DEFAULT_SCROLLOFF });
-  }
-});
-
-previewMaxItemsInput.addEventListener("change", () => {
-  const n = parseInt(previewMaxItemsInput.value, 10);
-  if (Number.isFinite(n) && n > 0) {
-    chrome.storage.local.set({ [PREVIEW_MAX_ITEMS_KEY]: n });
-  } else {
-    previewMaxItemsInput.value = DEFAULT_PREVIEW_MAX_ITEMS;
-    chrome.storage.local.set({ [PREVIEW_MAX_ITEMS_KEY]: DEFAULT_PREVIEW_MAX_ITEMS });
   }
 });
 
