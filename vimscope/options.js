@@ -5,6 +5,10 @@ const DEFAULT_RELATIVE_NUMBER_COLOR = "#f38ba8";
 const SELECTION_COLOR_KEY = "vimscopeSelectionColor";
 const DEFAULT_SELECTION_COLOR = "#cba6f7";
 const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
+// Vim-style scrolloff, shared by tabs mode and bookmarks mode's own main
+// list — see picker.js's computeScrolloffScrollTop() for the actual math.
+const SCROLLOFF_KEY = "vimscopeScrolloff";
+const DEFAULT_SCROLLOFF = 0;
 const UNDO_CAP_KEY = "vimscopeUndoCap";
 const DEFAULT_UNDO_CAP = 1000;
 const PREVIEW_MAX_ITEMS_KEY = "vimscopePreviewMaxItems";
@@ -55,6 +59,7 @@ const relativeNumbersCheckbox = document.getElementById("relative-numbers");
 const relativeNumberColorInput = document.getElementById("relative-number-color");
 const selectionColorInput = document.getElementById("selection-color");
 const cursorStartCheckbox = document.getElementById("cursor-start-active");
+const scrolloffInput = document.getElementById("scrolloff");
 const undoCapInput = document.getElementById("undo-cap");
 const previewMaxItemsInput = document.getElementById("preview-max-items");
 const bulkOpenConfirmThresholdInput = document.getElementById("bulk-open-confirm-threshold");
@@ -75,6 +80,7 @@ chrome.storage.local
     RELATIVE_NUMBER_COLOR_KEY,
     SELECTION_COLOR_KEY,
     CURSOR_START_KEY,
+    SCROLLOFF_KEY,
     UNDO_CAP_KEY,
     PREVIEW_MAX_ITEMS_KEY,
     BULK_OPEN_CONFIRM_THRESHOLD_KEY,
@@ -93,6 +99,10 @@ chrome.storage.local
     relativeNumberColorInput.value = result[RELATIVE_NUMBER_COLOR_KEY] || DEFAULT_RELATIVE_NUMBER_COLOR;
     selectionColorInput.value = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
     cursorStartCheckbox.checked = CURSOR_START_KEY in result ? !!result[CURSOR_START_KEY] : true;
+    scrolloffInput.value =
+      Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
+        ? result[SCROLLOFF_KEY]
+        : DEFAULT_SCROLLOFF;
     undoCapInput.value = Number.isFinite(result[UNDO_CAP_KEY]) ? result[UNDO_CAP_KEY] : DEFAULT_UNDO_CAP;
     previewMaxItemsInput.value = Number.isFinite(result[PREVIEW_MAX_ITEMS_KEY])
       ? result[PREVIEW_MAX_ITEMS_KEY]
@@ -218,6 +228,16 @@ undoCapInput.addEventListener("change", () => {
   } else {
     undoCapInput.value = DEFAULT_UNDO_CAP;
     chrome.storage.local.set({ [UNDO_CAP_KEY]: DEFAULT_UNDO_CAP });
+  }
+});
+
+scrolloffInput.addEventListener("change", () => {
+  const n = parseInt(scrolloffInput.value, 10);
+  if (Number.isFinite(n) && n >= 0) {
+    chrome.storage.local.set({ [SCROLLOFF_KEY]: n });
+  } else {
+    scrolloffInput.value = DEFAULT_SCROLLOFF;
+    chrome.storage.local.set({ [SCROLLOFF_KEY]: DEFAULT_SCROLLOFF });
   }
 });
 

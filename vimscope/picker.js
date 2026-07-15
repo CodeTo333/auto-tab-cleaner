@@ -61,6 +61,15 @@ window.VimscopePicker = (function () {
   // Default "o" (Ctrl-o).
   const ALL_WINDOWS_TOGGLE_KEY_KEY = "vimscopeAllWindowsToggleKey";
   const DEFAULT_ALL_WINDOWS_TOGGLE_KEY = "o";
+  // Vim-style `scrolloff` — minimum number of rows kept visible above/below
+  // the cursor while scrolling, shared by tabs mode and bookmarks mode's
+  // main list. Default 0 (off), matching vim's own default and leaving the
+  // original scroll-just-enough-to-reveal-the-row behavior unchanged for
+  // anyone who never touches this setting. A large value (e.g. 999) isn't
+  // a special case — see computeScrolloffScrollTop() below for why it
+  // naturally degrades into "always centered" on its own.
+  const SCROLLOFF_KEY = "vimscopeScrolloff";
+  const DEFAULT_SCROLLOFF = 0;
 
   // Some sites (LeetCode, ChatGPT, etc.) enforce a Trusted Types CSP
   // (`require-trusted-types-for 'script'`), which blocks *any* script's
@@ -140,6 +149,44 @@ window.VimscopePicker = (function () {
   // check this explicitly.
   function isHeaderRow(row) {
     return !!(row && row.__header);
+  }
+
+  // Vim-style scrolloff: the minimum number of rows to keep visible above
+  // and below the cursor. Returns the scrollTop that satisfies it, or null
+  // if scrolloff is 0 (or there's no row-height measurement yet) — callers
+  // treat null as "fall back to a plain scrollIntoView({block:'nearest'})",
+  // the original, unadjusted behavior.
+  //
+  // A large scrolloff (e.g. 999, "always centered") isn't handled as a
+  // separate special case — it falls out of the same formula. Once
+  // `scrolloff * 2 + 1` can't fit inside the viewport's row count at all
+  // (true for any realistic viewport once scrolloff is large enough), the
+  // two "keep N rows visible above" / "keep N rows visible below"
+  // constraints become simultaneously unsatisfiable, and chasing either
+  // one literally would just pin scrollTop to one extreme instead. Vim's
+  // own scrolloff=999 convention resolves this by centering the cursor
+  // row instead of chasing an impossible margin, so that's the branch
+  // taken here too — both branches still go through the same final clamp
+  // to [0, maxScrollTop], which is what correctly stops the cursor from
+  // "centering" past the actual start/end of the list.
+  function computeScrolloffScrollTop(cursorIndex, totalCount, rowH, viewportHeight, scrolloff, currentScrollTop) {
+    if (!rowH || scrolloff <= 0) return null;
+    const viewportRows = Math.max(1, Math.round(viewportHeight / rowH));
+    const cursorTop = cursorIndex * rowH;
+    const cursorBottom = cursorTop + rowH;
+    const maxScrollTop = Math.max(0, totalCount * rowH - viewportHeight);
+
+    let desired;
+    if (scrolloff * 2 + 1 >= viewportRows) {
+      desired = cursorTop - Math.floor((viewportHeight - rowH) / 2);
+    } else {
+      desired = currentScrollTop;
+      const minTopMargin = cursorTop - scrolloff * rowH;
+      if (desired > minTopMargin) desired = minTopMargin;
+      const minBottomMargin = cursorBottom + scrolloff * rowH - viewportHeight;
+      if (desired < minBottomMargin) desired = minBottomMargin;
+    }
+    return Math.max(0, Math.min(maxScrollTop, desired));
   }
 
   // Lightweight fzf-style fuzzy subsequence scorer: query chars must appear
@@ -254,6 +301,7 @@ window.VimscopePicker = (function () {
     let pendingCount = "";
     let relativeNumbersEnabled = false;
     let previewMaxItems = DEFAULT_PREVIEW_MAX_ITEMS;
+    let scrolloff = DEFAULT_SCROLLOFF;
     let bulkOpenConfirmThreshold = DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
     let bulkDeleteConfirmThreshold = DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD;
     let openMode = DEFAULT_OPEN_MODE;
@@ -421,6 +469,12 @@ window.VimscopePicker = (function () {
           ? result[PREVIEW_MAX_ITEMS_KEY]
           : DEFAULT_PREVIEW_MAX_ITEMS;
       renderPreview();
+    });
+    chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
+      scrolloff =
+        Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
+          ? result[SCROLLOFF_KEY]
+          : DEFAULT_SCROLLOFF;
     });
     chrome.storage.local.get(BULK_OPEN_CONFIRM_THRESHOLD_KEY).then((result) => {
       bulkOpenConfirmThreshold =
@@ -619,7 +673,19 @@ window.VimscopePicker = (function () {
     }
 
     function scrollActiveIntoView() {
-      rowEls[cursor]?.scrollIntoView({ block: "nearest" });
+      const el = rowEls[cursor];
+      if (!el) return;
+      const rowH = cachedRowHeight || el.offsetHeight;
+      const newScrollTop = computeScrolloffScrollTop(
+        cursor,
+        currentChildren().length,
+        rowH,
+        listEl.clientHeight,
+        scrolloff,
+        listEl.scrollTop
+      );
+      if (newScrollTop === null) el.scrollIntoView({ block: "nearest" });
+      else listEl.scrollTop = newScrollTop;
     }
 
     // Full rebuild of the current window — called whenever the underlying
@@ -2025,6 +2091,7 @@ window.VimscopePicker = (function () {
     let flashingTabIds = new Set();
     let keepOpenAfterActivate = false;
     let relativeNumbersEnabled = false;
+    let scrolloff = DEFAULT_SCROLLOFF;
     let destroyed = false;
     // Same rowEls/relativeSpanEls caching as bookmarks mode — see its
     // comment for the full rationale. Populated once per renderList().
@@ -2122,6 +2189,12 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get(SELECTION_COLOR_KEY).then((result) => {
       const color = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
       container.style.setProperty("--vimscope-selection-color", color);
+    });
+    chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
+      scrolloff =
+        Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
+          ? result[SCROLLOFF_KEY]
+          : DEFAULT_SCROLLOFF;
     });
 
     setHTML(
@@ -2382,8 +2455,30 @@ window.VimscopePicker = (function () {
       statusEl.textContent = `Vimscope — ${mode}${scopeLabel} — ${realTabCount} tab${
         realTabCount === 1 ? "" : "s"
       }${filterLabel}${selectionLabel}${bufferLabel}${pendingLabel}${pendingCloseAllLabel}`;
-      rowEls[cursor]?.scrollIntoView({ block: "nearest" });
+      scrollActiveIntoView();
       updateRelativeNumbers(); // fills in the blank spans left above, viewport-bounded
+    }
+
+    // Vim-style scrolloff (options-page setting, shared with bookmarks
+    // mode's own copy of this same logic) — see computeScrolloffScrollTop()
+    // for the actual math, including how a large value degrades into
+    // "always centered" on its own. Falls back to a plain
+    // scrollIntoView({block:'nearest'}) when scrolloff is 0 (the default),
+    // leaving that original behavior completely unchanged.
+    function scrollActiveIntoView() {
+      const el = rowEls[cursor];
+      if (!el) return;
+      const rowH = el.offsetHeight;
+      const newScrollTop = computeScrolloffScrollTop(
+        cursor,
+        visibleTabs.length,
+        rowH,
+        listEl.clientHeight,
+        scrolloff,
+        listEl.scrollTop
+      );
+      if (newScrollTop === null) el.scrollIntoView({ block: "nearest" });
+      else listEl.scrollTop = newScrollTop;
     }
 
     // Lazily resolves and caches a row's relative-number span on first
@@ -2435,7 +2530,7 @@ window.VimscopePicker = (function () {
       const nextEl = rowEls[cursor];
       if (prevEl) prevEl.classList.remove("active");
       if (nextEl) nextEl.classList.add("active");
-      nextEl?.scrollIntoView({ block: "nearest" });
+      if (nextEl) scrollActiveIntoView();
       updateRelativeNumbers();
     }
 

@@ -239,6 +239,23 @@
   <hr />
 
   <label class="row">
+    <span>Scrolloff (rows kept visible above/below the cursor):</span>
+    <input type="number" id="scrolloff" min="0" step="1" />
+  </label>
+  <p class="hint">
+    Default 0 (off) — vim's own <code>scrolloff</code>: while moving the cursor with
+    <code>j</code>/<code>k</code>/etc., the list scrolls to keep at least this many rows visible
+    above and below it, instead of scrolling only the bare minimum needed to bring it on screen.
+    Set a large value like <code>999</code> for a permanently centered cursor — it isn't a
+    separate mode, just what a scrolloff bigger than the list can actually fit naturally turns
+    into. Either way, it's only ever overridden near the very start or end of the list, where
+    there aren't enough rows on that side to honor it. Applies to both tabs mode and bookmarks
+    mode's main list.
+  </p>
+
+  <hr />
+
+  <label class="row">
     <span>Undo/redo history limit:</span>
     <input type="number" id="undo-cap" min="1" step="1" />
   </label>
