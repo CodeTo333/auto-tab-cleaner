@@ -92,7 +92,7 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added, at explicit request**: that same black page is now also the real New Tab Page — every Ctrl+T (or any other new-tab you open) lands straight on the tab picker in `i` insert mode, ready to type. This fully replaces Brave's own New Tab Page (its stats, Brave News, shortcuts, background image) rather than sitting alongside it — a deliberate trade-off, not a bug, if you're used to those.
 
-**Fixed a real bug during testing**: on a real Ctrl+T, Brave's own address bar ended up focused instead of Vimscope's own text field — the picker opened, but typing went to "Search Brave or type a URL" instead. Fixed by re-asserting focus on the picker's field a few times right after it opens, reliably winning that race without permanently stealing focus back if you click elsewhere afterward.
+**Known limitation**: on a real Ctrl+T, Brave's own address bar can still end up focused instead of Vimscope's text field, even though Vimscope tries to re-claim focus right after opening — this appears to be tied to how Brave itself handles the Ctrl+T shortcut, not something a page can reliably override. If it happens, press `Escape` once to move focus off the address bar and back into the field.
 
 **Added**: an options-page toggle for whether a new tab auto-opens the picker — off just leaves new tabs plain and black instead. Note this can't bring back Brave's actual New Tab Page (that's a fixed part of the extension now, only undoable by editing the extension itself) — it only controls whether the picker opens automatically on the blank page Vimscope already shows there.
 
