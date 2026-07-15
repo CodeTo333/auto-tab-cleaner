@@ -98,6 +98,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added**: tabs mode now shows the same speaker icon Chrome's own tab strip uses next to any tab currently playing audio (a YouTube video, a Twitch stream, etc.).
 
+**Fixed a real bug during testing**: a long url could start clipping a row's title before the title had even fully rendered. Fixed so the title always gets to show in full first if there's room for it; the url only ever takes whatever space is left over, disappearing entirely if there isn't any — and only if the title itself is too long for the whole row does it get cut off with `...`.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status

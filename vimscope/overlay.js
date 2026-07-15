@@ -279,14 +279,36 @@
           color: #cdd6f4;
           opacity: 0.7;
         }
+        /* Priority truncation: title should show in full whenever there's
+           room, with the url only ever taking whatever's left over (and
+           disappearing entirely if there isn't any) — never the two
+           shrinking together proportionally, which is flexbox's default
+           and was the actual bug here (a long url could start clipping
+           the title before the title's own text was fully shown, even
+           though there was no real need for both to compete for space at
+           once). Achieved by giving .url a flex-basis of 0 instead of
+           auto: with 0 free space in the row, flex-grow assigns .url
+           nothing (title, having flex-grow: 0, doesn't compete for it
+           either way) and it renders at 0 width; with positive free space
+           after title takes its natural size, 100% of it goes to .url
+           (the only item with flex-grow: 1). Only when title's own
+           content doesn't fit the row at all — even with .url at 0 width
+           — does flex-shrink kick in on title itself, since it's the only
+           item left with a nonzero basis to shrink from. No max-width
+           needed on title anymore; the layout itself enforces the
+           priority order. min-width: 0 on both overrides flexbox's
+           default automatic minimum size (which would otherwise refuse to
+           shrink either one below its own content width, breaking
+           text-overflow: ellipsis entirely). */
         .title {
           flex: 0 1 auto;
-          max-width: 40%;
+          min-width: 0;
           overflow: hidden;
           text-overflow: ellipsis;
         }
         .url {
-          flex: 1 1 auto;
+          flex: 1 1 0%;
+          min-width: 0;
           overflow: hidden;
           text-overflow: ellipsis;
           opacity: 0.6;
