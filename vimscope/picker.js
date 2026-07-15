@@ -51,11 +51,7 @@ window.VimscopePicker = (function () {
   // scripts can access chrome.storage without a message-passing relay,
   // unlike chrome.tabs itself.
   const TAB_HISTORY_KEY = "vimscopeTabHistory";
-  // §4/§13's all-windows toggle (Ctrl-o) — persisted so it's remembered
-  // next time the picker opens, in addition to being flippable live within
-  // a session. Default off (window-scoped to the launch window only).
-  const ALL_WINDOWS_VIEW_KEY = "vimscopeAllWindowsView";
-  // Which single character, held with Ctrl, toggles all-windows view —
+  // Which single character, held with Ctrl, toggles all-windows view (§4/§13) —
   // rebindable on the options page (unlike the rest of the in-picker
   // keymap, which isn't user-remappable yet — see DESIGN.md §14/step 15).
   // Default "o" (Ctrl-o).
@@ -2066,9 +2062,14 @@ window.VimscopePicker = (function () {
     // so reassigning it is enough to redirect all of that logic without
     // touching each call site individually.
     const launchWindowId = windowId;
-    // §4/§13's all-windows toggle (Ctrl-o) — persisted setting, read below.
-    // When true, allTabs/visibleTabs hold a flattened mix of real tabs and
-    // window-header pseudo-rows (see isHeaderRow()) instead of tabs alone.
+    // §4/§13's all-windows toggle (Ctrl-o/h) — deliberately session-only,
+    // not persisted: every fresh picker open always starts single-window,
+    // scoped to whichever window it was launched from, regardless of
+    // whatever this was left toggled to last time (changed 2026-07-14, at
+    // explicit request — it originally persisted across opens via
+    // chrome.storage.local). When true, allTabs/visibleTabs hold a
+    // flattened mix of real tabs and window-header pseudo-rows (see
+    // isHeaderRow()) instead of tabs alone.
     let allWindowsView = false;
     let allWindowsToggleKey = DEFAULT_ALL_WINDOWS_TOGGLE_KEY;
 
@@ -2882,7 +2883,6 @@ window.VimscopePicker = (function () {
       const priorWindowId = windowId;
       const priorTabId = visibleTabs[cursor] && !isHeaderRow(visibleTabs[cursor]) ? visibleTabs[cursor].id : null;
       allWindowsView = true;
-      chrome.storage.local.set({ [ALL_WINDOWS_VIEW_KEY]: true });
       refresh({ preferTabId: priorTabId, preferHeaderWindowId: priorWindowId });
     }
 
@@ -2899,7 +2899,6 @@ window.VimscopePicker = (function () {
       const priorTabId = visibleTabs[cursor] && !isHeaderRow(visibleTabs[cursor]) ? visibleTabs[cursor].id : null;
       allWindowsView = false;
       windowId = launchWindowId;
-      chrome.storage.local.set({ [ALL_WINDOWS_VIEW_KEY]: false });
       refresh({ preferTabId: priorTabId, resetCursorToTop: true });
     }
 
@@ -2921,7 +2920,6 @@ window.VimscopePicker = (function () {
       if (isHeaderRow(target)) {
         windowId = target.windowId;
         allWindowsView = false;
-        chrome.storage.local.set({ [ALL_WINDOWS_VIEW_KEY]: false });
         refresh({ resetCursorToTop: true });
         return;
       }
@@ -3942,10 +3940,9 @@ window.VimscopePicker = (function () {
     }
 
     function load() {
-      chrome.storage.local.get([CURSOR_START_KEY, ALL_WINDOWS_VIEW_KEY]).then((result) => {
+      chrome.storage.local.get(CURSOR_START_KEY).then((result) => {
         if (destroyed) return;
         const startOnActive = CURSOR_START_KEY in result ? !!result[CURSOR_START_KEY] : true;
-        allWindowsView = !!result[ALL_WINDOWS_VIEW_KEY];
         initialLoad(startOnActive);
       });
     }

@@ -108,6 +108,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added**: an options-page `scrolloff` setting (default 0/off) — vim's own convention. While moving the cursor, the list scrolls to keep at least that many rows visible above and below it, instead of only scrolling the bare minimum to bring the cursor row on screen. Set it to something large, like `999`, for a permanently centered cursor — that's not a separate mode, it's just what happens once the setting's bigger than the list can actually keep on both sides at once. Either way, it naturally gives way near the very start or end of the list, where there's nowhere left to scroll to keep it satisfied. Shared by tabs mode and bookmarks mode's main list.
 
+**Changed**: all-windows view no longer carries over between picker opens — leaving it on and closing the picker used to mean the next time you opened it, it opened straight into all-windows view again. Now every fresh open always starts single-window, scoped to whichever window you opened it from, regardless of how you last left it. `Ctrl-o`/`h` still toggle it live within a session exactly as before.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status
