@@ -96,6 +96,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added**: an options-page toggle for whether a new tab auto-opens the picker — off just leaves new tabs plain and black instead. Note this can't bring back Brave's actual New Tab Page (that's a fixed part of the extension now, only undoable by editing the extension itself) — it only controls whether the picker opens automatically on the blank page Vimscope already shows there.
 
+**Added**: tabs mode now shows the same speaker icon Chrome's own tab strip uses next to any tab currently playing audio (a YouTube video, a Twitch stream, etc.).
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status

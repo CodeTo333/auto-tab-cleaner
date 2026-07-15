@@ -274,6 +274,10 @@
           height: 16px;
           flex: 0 0 auto;
         }
+        .audio-indicator {
+          flex: 0 0 auto;
+          color: #89b4fa;
+        }
         .title {
           flex: 0 1 auto;
           max-width: 40%;

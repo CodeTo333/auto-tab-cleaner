@@ -453,7 +453,13 @@ function serializeTab(tab) {
     url: tab.url,
     favIconUrl: tab.favIconUrl,
     active: tab.active,
-    pinned: tab.pinned
+    pinned: tab.pinned,
+    // Whether the tab is producing sound right now (Chrome's own tab strip
+    // speaker icon) — a live signal, not something mutated by any action of
+    // ours, so it's only ever as fresh as whichever vimscope:get_tabs call
+    // last fetched it (picker open, or a refresh() after a mutation), same
+    // as every other field here.
+    audible: !!tab.audible
   };
 }
 
