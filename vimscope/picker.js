@@ -2599,14 +2599,20 @@ window.VimscopePicker = (function () {
       });
     }
 
-    // preferHeaderWindowId (used by h/Ctrl-o's turn-all-windows-on) takes
-    // priority over preferTabId when both could apply — it's how "come
-    // back to exactly the header you were looking at" and "come back to
-    // exactly the tab you were on" stay two independent, non-conflicting
-    // preferences rather than one overloaded parameter. resetCursorToTop
-    // (used by Enter/l's drill-in — §4's "cursor resets to the top of the
-    // (now single-window) list") overrides both — a hard reset to index 0,
-    // not "try to preserve position, falling back to a clamp."
+    // A prioritized fallback chain, not "pick whichever single option was
+    // passed": preferTabId is tried first (the exact tab the cursor was on
+    // — used by h/Ctrl-o's toggle in both directions now, §13, so switching
+    // between single-window and all-windows view keeps you on the same
+    // tab whenever it's still visible in the new view); if that tab isn't
+    // found (e.g. it belongs to a different window than the one being
+    // switched to), preferHeaderWindowId is tried next (land on a specific
+    // header); if that's not found either, resetCursorToTop forces index 0
+    // rather than falling through to a plain clamp (used when there's
+    // nothing meaningful to preserve — Enter/l's drill-in, and h/Ctrl-o's
+    // turn-off when the previously-viewed tab wasn't in the launch window).
+    // Plain clamp is the last resort, for refresh() calls with no
+    // preference at all (undo/redo, etc.) that just want the cursor to
+    // stay in-bounds after the list potentially shrank.
     function refresh(opts = {}) {
       const preferTabId =
         "preferTabId" in opts
@@ -2622,14 +2628,18 @@ window.VimscopePicker = (function () {
           if (!liveIds.has(id)) selectedIds.delete(id);
         }
         applySearch(committedQuery, committedKind);
-        if (resetCursorToTop) {
+
+        let resolved = -1;
+        if (preferTabId != null) {
+          resolved = visibleTabs.findIndex((t) => !isHeaderRow(t) && t.id === preferTabId);
+        }
+        if (resolved < 0 && preferHeaderWindowId != null) {
+          resolved = visibleTabs.findIndex((row) => isHeaderRow(row) && row.windowId === preferHeaderWindowId);
+        }
+        if (resolved >= 0) {
+          cursor = resolved;
+        } else if (resetCursorToTop) {
           cursor = 0;
-        } else if (preferHeaderWindowId != null) {
-          const idx = visibleTabs.findIndex((row) => isHeaderRow(row) && row.windowId === preferHeaderWindowId);
-          cursor = idx >= 0 ? idx : Math.min(cursor, Math.max(0, visibleTabs.length - 1));
-        } else if (preferTabId != null) {
-          const idx = visibleTabs.findIndex((t) => !isHeaderRow(t) && t.id === preferTabId);
-          cursor = idx >= 0 ? idx : Math.min(cursor, Math.max(0, visibleTabs.length - 1));
         } else {
           cursor = Math.min(cursor, Math.max(0, visibleTabs.length - 1));
         }
@@ -2764,25 +2774,38 @@ window.VimscopePicker = (function () {
     // h (single-window view only) and Ctrl-o (a true toggle, either
     // direction) both turn all-windows view on/off — see §4's "Drilling
     // into a window" for why these share one boolean/mechanism rather than
-    // being two separate concepts. Turning ON remembers which window you
-    // were just looking at (preferHeaderWindowId) so the cursor lands on
-    // its header instead of window 1's; turning OFF has no equally
-    // meaningful "where were you" to restore (the all-windows cursor could
-    // have been on any window's tab, not necessarily the one `windowId`
-    // still points at), so it just resets to the top.
+    // being two separate concepts. Both directions try to keep the cursor
+    // on the exact same tab it was on before the switch, whenever that tab
+    // is still visible in the new view (refresh()'s preferTabId, tried
+    // first) — falling back to preferHeaderWindowId (turning ON: land on
+    // the header of the window you came from) or resetCursorToTop (turning
+    // OFF: nothing meaningful to preserve, since the tab you were on in
+    // all-windows view might belong to a window other than the one you're
+    // switching to) if that tab isn't found.
     function turnOnAllWindowsView() {
       if (allWindowsView) return;
       const priorWindowId = windowId;
+      const priorTabId = visibleTabs[cursor] && !isHeaderRow(visibleTabs[cursor]) ? visibleTabs[cursor].id : null;
       allWindowsView = true;
       chrome.storage.local.set({ [ALL_WINDOWS_VIEW_KEY]: true });
-      refresh({ preferHeaderWindowId: priorWindowId });
+      refresh({ preferTabId: priorTabId, preferHeaderWindowId: priorWindowId });
     }
 
+    // Turning OFF always lands back on the launch window specifically —
+    // at explicit request, overriding this project's own earlier design
+    // note about remembering "whichever window you were last looking at."
+    // If you'd drilled into a different window (Enter/l on a header) and
+    // then came back out to all-windows view, windowId would otherwise
+    // still be pointing at that other window, not the launch one — turning
+    // off here resets it, so h/Ctrl-o's off-direction is always "take me
+    // back to where I started," not "remember my last drill-in."
     function turnOffAllWindowsView() {
       if (!allWindowsView) return;
+      const priorTabId = visibleTabs[cursor] && !isHeaderRow(visibleTabs[cursor]) ? visibleTabs[cursor].id : null;
       allWindowsView = false;
+      windowId = launchWindowId;
       chrome.storage.local.set({ [ALL_WINDOWS_VIEW_KEY]: false });
-      refresh({ resetCursorToTop: true });
+      refresh({ preferTabId: priorTabId, resetCursorToTop: true });
     }
 
     function toggleAllWindowsView() {
