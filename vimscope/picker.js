@@ -8,6 +8,11 @@ window.VimscopePicker = (function () {
   const SELECTION_COLOR_KEY = "vimscopeSelectionColor";
   const DEFAULT_SELECTION_COLOR = "#cba6f7";
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
+  // Folder-only right-hand preview (see renderFolderPreview()) — not an
+  // options-page setting, just a fixed sanity cap so hovering a folder with
+  // hundreds of children doesn't rebuild that many favicon <img>s on every
+  // single cursor move.
+  const FOLDER_PREVIEW_MAX_ITEMS = 60;
   const BULK_OPEN_CONFIRM_THRESHOLD_KEY = "vimscopeBulkOpenConfirmThreshold";
   const DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD = 20;
   const BULK_DELETE_CONFIRM_THRESHOLD_KEY = "vimscopeBulkDeleteConfirmThreshold";
@@ -581,7 +586,10 @@ window.VimscopePicker = (function () {
         <span class="search-prefix">:</span>
         <input class="search-input" type="text" autocomplete="off" spellcheck="false" />
       </div>
-      <div class="bm-list"></div>
+      <div class="bm-layout">
+        <div class="bm-list"></div>
+        <div class="bm-preview" style="display:none"></div>
+      </div>
       <div class="bm-detail"></div>
     `
     );
@@ -590,6 +598,7 @@ window.VimscopePicker = (function () {
     const cmdPrefixEl = container.querySelector(".cmd-bar .search-prefix");
     const cmdInputEl = container.querySelector(".search-input");
     const listEl = container.querySelector(".bm-list");
+    const previewEl = container.querySelector(".bm-preview");
     const detailEl = container.querySelector(".bm-detail");
 
     function currentFolder() {
@@ -791,6 +800,14 @@ window.VimscopePicker = (function () {
       return folderStack.length === 1;
     }
 
+    // Eager — used only by the folder-only preview pane, which is already
+    // capped at FOLDER_PREVIEW_MAX_ITEMS rows, small enough that loading all
+    // of it immediately is fine.
+    function iconHtml(node) {
+      if (!node.url) return `<span class="bm-icon bm-folder-icon">▸</span>`;
+      return `<img class="bm-icon favicon" src="${escapeHtml(faviconUrlFor(node.url))}" />`;
+    }
+
     // Deferred — used by the main list. Ships with a blank placeholder src
     // and the real URL parked in data-favicon-src; loadFaviconsInViewport()
     // (see below) decides when each row's real icon actually loads. Tried
@@ -853,11 +870,9 @@ window.VimscopePicker = (function () {
     }
 
     // Small, non-interactive strip at the bottom showing the cursor row's
-    // own full title/url, wrapped rather than truncated — replaces an
-    // earlier right-hand preview pane that instead showed a folder's next
-    // level down (or, for a bookmark, just its bare url); that was more
-    // than this needed to answer, and never showed a folder's own full
-    // title/url in the first place.
+    // own full title/url, wrapped rather than truncated — a bookmark's
+    // bare url used to show unwrapped in the right-hand preview pane below,
+    // which never actually solved "let me read a long one in full."
     function renderDetail() {
       const node = currentChildren()[cursor];
       if (!node) {
@@ -869,6 +884,37 @@ window.VimscopePicker = (function () {
         ? escapeHtml(node.url)
         : `${node.children ? node.children.length : 0} item${node.children && node.children.length === 1 ? "" : "s"}`;
       setHTML(detailEl, `${titleHtml}<div class="bm-detail-url">${subtitle}</div>`);
+    }
+
+    // Right-hand pane, folders only — shows the cursor row's own children
+    // one level down, live as the cursor moves. Hidden entirely (rather
+    // than shown empty) for a bookmark row, since a bookmark has nothing
+    // "one level down" to preview; its own title/url is what renderDetail()
+    // above is for.
+    function renderFolderPreview() {
+      const node = currentChildren()[cursor];
+      if (!node || !node.children) {
+        previewEl.style.display = "none";
+        setHTML(previewEl, "");
+        return;
+      }
+      previewEl.style.display = "";
+      if (!node.children.length) {
+        setHTML(previewEl, `<div class="empty">Empty folder</div>`);
+        return;
+      }
+      const shown = node.children.slice(0, FOLDER_PREVIEW_MAX_ITEMS);
+      const remaining = node.children.length - shown.length;
+      const rowsHtml = shown
+        .map(
+          (child) =>
+            `<div class="row preview-row">${iconHtml(child)}<span class="bm-item-title">${escapeHtml(
+              child.title || child.url || "(untitled)"
+            )}</span></div>`
+        )
+        .join("");
+      const moreHtml = remaining > 0 ? `<div class="empty preview-more">… and ${remaining} more</div>` : "";
+      setHTML(previewEl, rowsHtml + moreHtml);
     }
 
     function updateStatus() {
@@ -1002,6 +1048,7 @@ window.VimscopePicker = (function () {
         if (rowEls[windowStart]) cachedRowHeight = rowEls[windowStart].offsetHeight;
       }
       renderDetail();
+      renderFolderPreview();
       updateStatus();
       scrollActiveIntoView();
       updateRelativeNumbers(); // fills in the blank spans left by renderRow(), viewport-bounded
@@ -1209,6 +1256,7 @@ window.VimscopePicker = (function () {
       updateRelativeNumbers();
       loadFaviconsInViewport();
       renderDetail();
+      renderFolderPreview();
       updateStatus();
     }
 
