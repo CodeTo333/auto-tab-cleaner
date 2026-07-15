@@ -587,11 +587,11 @@ window.VimscopePicker = (function () {
       container,
       `
       <div class="status">Vimscope — bookmarks — loading…</div>
+      <div class="search-bar cmd-bar" style="display:none">
+        <span class="search-prefix">:</span>
+        <input class="search-input" type="text" autocomplete="off" spellcheck="false" />
+      </div>
       <div class="bm-layout">
-        <div class="search-bar cmd-bar" style="display:none">
-          <span class="search-prefix">:</span>
-          <input class="search-input" type="text" autocomplete="off" spellcheck="false" />
-        </div>
         <div class="bm-list"></div>
         <div class="bm-preview"></div>
       </div>

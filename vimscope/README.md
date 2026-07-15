@@ -114,6 +114,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added, at explicit request**: bookmarks mode gets tabs mode's `/`/`?` search. `/` fuzzy-filters (narrows the list) against title and url, ranked best-first; `?` vim-regex highlights matches (title + per-character) without narrowing; `n`/`N` jump between matches for either kind, wrapping. Search scope is a new options-page setting — **recursive** (default: the current folder plus every subfolder underneath it, any depth) or **folder-only** (just its direct children) — and never reaches parent folders either way. A match found in a subfolder shows a small breadcrumb of which folder it's actually in, and `Enter`/`l` on it descends straight there, building the intermediate path along the way rather than landing somewhere disconnected from the tree. While a search is actively narrowing or spanning more than the current folder's own direct children, `dd`/`x`/`D`/`p`/`P`/`Space`/`i` are disabled (status line explains why) — clear the search (`Escape`) first; `yy` still works during search, so you can find something buried in a subfolder, yank it, clear the search, and paste it elsewhere.
 
+**Fixed a real bug during testing**: opening `/`/`?` (or `:`/`i`) in bookmarks mode covered up the list's first row instead of overlaying the status line the way tabs mode's own search bar does. The command bar was nested a level too deep in the layout; moved it to sit alongside the status line instead, matching tabs mode exactly.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status

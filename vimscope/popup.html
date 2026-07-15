@@ -99,24 +99,11 @@
       display: flex;
       gap: 8px;
       overflow: hidden;
-      /* Positioning context for .cmd-bar (see below) — lets it overlay
-         the top of the list instead of pushing .bm-list/.bm-preview down
-         when it appears, which would otherwise shift which rows are in
-         view without the scroll position itself changing. */
-      position: relative;
     }
-    /* : command input — a child of .bm-layout (not a normal-flow sibling
-       before it) specifically so showing/hiding it never changes
-       .bm-list's/.bm-preview's available height. Shares .search-bar's
-       cosmetic styling (background/padding/etc.), this class only
-       overrides positioning. */
-    .cmd-bar {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      z-index: 10;
-    }
+    /* : command input — now a sibling of .status/.bm-layout (not nested
+       inside .bm-layout), overlaying the status line exactly like tabs
+       mode's own .search-bar does (same class, no positioning override
+       needed) instead of covering the list's first row. */
     .bm-list {
       flex: 1 1 50%;
       overflow-y: auto;
