@@ -36,6 +36,11 @@ const DEFAULT_INSERT_JUMP_AFTER = { i: true, I: true, a: true, A: true, "0": tru
 // Page open — the chrome_url_overrides.newtab manifest entry itself can't
 // be toggled at runtime (see blank.js's own comment). Default on.
 const NTP_ENABLED_KEY = "vimscopeNtpOverrideEnabled";
+// §4/§13's all-windows toggle — the one in-picker keybinding that's
+// rebindable already, unlike the rest of the (still-hardcoded) in-picker
+// keymap. Default "o" (Ctrl-o).
+const ALL_WINDOWS_TOGGLE_KEY_KEY = "vimscopeAllWindowsToggleKey";
+const DEFAULT_ALL_WINDOWS_TOGGLE_KEY = "o";
 
 const keepOpenCheckbox = document.getElementById("keep-open");
 const insertJumpCheckboxes = {
@@ -61,6 +66,7 @@ const openModeFallbackSelect = document.getElementById("open-mode-fallback");
 const openModeFallbackThresholdInput = document.getElementById("open-mode-fallback-threshold");
 const startFolderSelect = document.getElementById("start-folder");
 const ntpOverrideCheckbox = document.getElementById("ntp-override");
+const allWindowsToggleKeyInput = document.getElementById("all-windows-toggle-key");
 
 chrome.storage.local
   .get([
@@ -175,6 +181,18 @@ keepOpenCheckbox.addEventListener("change", () => {
 
 ntpOverrideCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [NTP_ENABLED_KEY]: ntpOverrideCheckbox.checked });
+});
+
+chrome.storage.local.get(ALL_WINDOWS_TOGGLE_KEY_KEY).then((result) => {
+  allWindowsToggleKeyInput.value = result[ALL_WINDOWS_TOGGLE_KEY_KEY] || DEFAULT_ALL_WINDOWS_TOGGLE_KEY;
+});
+
+allWindowsToggleKeyInput.addEventListener("input", () => {
+  const value = allWindowsToggleKeyInput.value.slice(0, 1);
+  allWindowsToggleKeyInput.value = value;
+  if (value) {
+    chrome.storage.local.set({ [ALL_WINDOWS_TOGGLE_KEY_KEY]: value });
+  }
 });
 
 relativeNumbersCheckbox.addEventListener("change", () => {

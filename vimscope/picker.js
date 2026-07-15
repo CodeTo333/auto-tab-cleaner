@@ -51,6 +51,16 @@ window.VimscopePicker = (function () {
   // scripts can access chrome.storage without a message-passing relay,
   // unlike chrome.tabs itself.
   const TAB_HISTORY_KEY = "vimscopeTabHistory";
+  // §4/§13's all-windows toggle (Ctrl-o) — persisted so it's remembered
+  // next time the picker opens, in addition to being flippable live within
+  // a session. Default off (window-scoped to the launch window only).
+  const ALL_WINDOWS_VIEW_KEY = "vimscopeAllWindowsView";
+  // Which single character, held with Ctrl, toggles all-windows view —
+  // rebindable on the options page (unlike the rest of the in-picker
+  // keymap, which isn't user-remappable yet — see DESIGN.md §14/step 15).
+  // Default "o" (Ctrl-o).
+  const ALL_WINDOWS_TOGGLE_KEY_KEY = "vimscopeAllWindowsToggleKey";
+  const DEFAULT_ALL_WINDOWS_TOGGLE_KEY = "o";
 
   // Some sites (LeetCode, ChatGPT, etc.) enforce a Trusted Types CSP
   // (`require-trusted-types-for 'script'`), which blocks *any* script's
@@ -117,6 +127,20 @@ window.VimscopePicker = (function () {
   // below). Using this instead of leaving src unset avoids the browser's
   // "broken image" glyph showing before the real icon has been requested.
   const FAVICON_BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+
+  // All-windows view (§4/§13) represents a window-header pseudo-row as a
+  // plain object with this one marker field and no tab-shaped fields
+  // (.id/.url/.title/.active etc.) — deliberately, so most of tabs mode's
+  // existing generic tab-field logic (Set membership by .id, .findIndex by
+  // .active, fuzzyScore against .title/.url) already skips header rows
+  // for free via plain duck-typing, without an explicit check at every
+  // call site. Only the places that need to actively DO something
+  // different for a header (dd, rendering, Enter-to-drill-in, and a
+  // handful of others that would otherwise misinterpret one as a real tab)
+  // check this explicitly.
+  function isHeaderRow(row) {
+    return !!(row && row.__header);
+  }
 
   // Lightweight fzf-style fuzzy subsequence scorer: query chars must appear
   // in order in the haystack (case-insensitive), contiguous runs score
@@ -1964,6 +1988,24 @@ window.VimscopePicker = (function () {
       return createBookmarksPicker({ container, windowId, onRequestClose, displayType });
     }
 
+    // The window this picker was actually launched from — captured once,
+    // immutable for the whole session. Needed for the active-tab-of-
+    // launch-window exception (which must always mean THIS window, not
+    // whichever one happens to be displayed right now) and for all-windows
+    // view's header ordering (launch window always numbered 1). `windowId`
+    // itself, by contrast, is reassigned in place whenever the single-
+    // window view's scope changes (drilling into a header via Enter/l,
+    // drilling back out via h/Ctrl-o) — every existing single-window code
+    // path below already reads it fresh each time rather than caching it,
+    // so reassigning it is enough to redirect all of that logic without
+    // touching each call site individually.
+    const launchWindowId = windowId;
+    // §4/§13's all-windows toggle (Ctrl-o) — persisted setting, read below.
+    // When true, allTabs/visibleTabs hold a flattened mix of real tabs and
+    // window-header pseudo-rows (see isHeaderRow()) instead of tabs alone.
+    let allWindowsView = false;
+    let allWindowsToggleKey = DEFAULT_ALL_WINDOWS_TOGGLE_KEY;
+
     let allTabs = [];
     let visibleTabs = [];
     let cursor = 0;
@@ -2060,6 +2102,9 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get(INSERT_JUMP_KEY).then((result) => {
       insertJumpAfter = { ...DEFAULT_INSERT_JUMP_AFTER, ...(result[INSERT_JUMP_KEY] || {}) };
     });
+    chrome.storage.local.get(ALL_WINDOWS_TOGGLE_KEY_KEY).then((result) => {
+      allWindowsToggleKey = result[ALL_WINDOWS_TOGGLE_KEY_KEY] || DEFAULT_ALL_WINDOWS_TOGGLE_KEY;
+    });
     chrome.storage.local.get(BULK_CLOSE_CONFIRM_THRESHOLD_KEY).then((result) => {
       bulkCloseConfirmThreshold =
         Number.isFinite(result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY]) && result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY] > 0
@@ -2124,6 +2169,10 @@ window.VimscopePicker = (function () {
       }
 
       if (kind === "regex") {
+        // Non-narrowing — headers stay visible right alongside everything
+        // else, same as any tab that isn't a match; isHeaderRow() skips
+        // them from ever being tested/added to matchIds (no title/url of
+        // their own to match against anyway).
         visibleTabs = allTabs;
         const testRe = compileRegex(query, "i");
         if (!testRe) {
@@ -2134,6 +2183,7 @@ window.VimscopePicker = (function () {
         matchIds = new Set();
         matchRanges = new Map();
         for (const t of allTabs) {
+          if (isHeaderRow(t)) continue;
           const title = t.title || "";
           const url = t.url || "";
           if (!testRe.test(`${title} ${url}`)) continue;
@@ -2148,12 +2198,51 @@ window.VimscopePicker = (function () {
 
       const scored = [];
       for (const tab of allTabs) {
+        if (isHeaderRow(tab)) continue;
         const score = fuzzyScore(query, `${tab.title || ""} ${tab.url || ""}`);
         if (score !== null) scored.push({ tab, score });
       }
       scored.sort((a, b) => b.score - a.score);
-      visibleTabs = scored.map((s) => s.tab);
-      matchIds = new Set(visibleTabs.map((t) => t.id));
+      const matchedTabs = scored.map((s) => s.tab);
+      matchIds = new Set(matchedTabs.map((t) => t.id));
+
+      if (!allWindowsView) {
+        visibleTabs = matchedTabs;
+        return;
+      }
+      // All-windows view: a header survives the fuzzy narrow only if its
+      // own window still has at least one matching tab underneath it —
+      // otherwise every header would just vanish outright (headers never
+      // match anything themselves, having no title/url), losing the
+      // grouping that's the entire point of this view. Rebuilt in the
+      // original window order (launch window first), not reshuffled by
+      // score — only the tabs *within* each surviving window are
+      // re-sorted best-match-first.
+      const matchedByWindow = new Map();
+      for (const tab of matchedTabs) {
+        if (!matchedByWindow.has(tab.windowId)) matchedByWindow.set(tab.windowId, []);
+        matchedByWindow.get(tab.windowId).push(tab);
+      }
+      const rebuilt = [];
+      for (const row of allTabs) {
+        if (!isHeaderRow(row)) continue;
+        const tabs = matchedByWindow.get(row.windowId);
+        if (!tabs || !tabs.length) continue;
+        rebuilt.push({ ...row, tabCount: tabs.length });
+        rebuilt.push(...tabs);
+      }
+      visibleTabs = rebuilt;
+    }
+
+    // Fuzzy search always wants the cursor on the best (topmost) match —
+    // but in all-windows view, index 0 of a freshly-narrowed visibleTabs
+    // can be a window header (applySearch() always emits a header
+    // immediately followed by its own window's matches, never an empty
+    // one), which isn't a real match to land on. Used everywhere a fuzzy
+    // filter resets the cursor to "the top."
+    function firstNonHeaderIndex() {
+      const idx = visibleTabs.findIndex((row) => !isHeaderRow(row));
+      return idx >= 0 ? idx : 0;
     }
 
     function renderList() {
@@ -2166,6 +2255,19 @@ window.VimscopePicker = (function () {
           listEl,
           visibleTabs
             .map((tab, index) => {
+              if (isHeaderRow(tab)) {
+                const relativeHtml = relativeNumbersEnabled ? `<span class="rownum relative"></span>` : "";
+                const label =
+                  (tab.windowNumber != null ? `Window ${tab.windowNumber}` : "Window") +
+                  ` — ${tab.tabCount} tab${tab.tabCount === 1 ? "" : "s"}`;
+                return `
+                <div class="row window-header${index === cursor ? " active" : ""}" data-index="${index}">
+                  ${relativeHtml}
+                  <span class="rownum">${index + 1}</span>
+                  <span class="window-header-label">${escapeHtml(label)}</span>
+                </div>
+              `;
+              }
               // tab.favIconUrl comes back empty for privileged pages (chrome://,
               // chrome-extension://) even though the browser's own tab strip
               // clearly has an icon for them from somewhere — that "somewhere"
@@ -2273,8 +2375,12 @@ window.VimscopePicker = (function () {
       const pendingCloseAllLabel = pendingBulkCloseConfirm
         ? ` — press D again to close ${pendingBulkCloseConfirmCount} tabs, or any other key to cancel`
         : "";
-      statusEl.textContent = `Vimscope — ${mode} — ${allTabs.length} tab${
-        allTabs.length === 1 ? "" : "s"
+      // Real tab count only — allTabs.length would otherwise also count
+      // window-header rows in all-windows view.
+      const realTabCount = allTabs.filter((t) => !isHeaderRow(t)).length;
+      const scopeLabel = allWindowsView ? " (all windows)" : "";
+      statusEl.textContent = `Vimscope — ${mode}${scopeLabel} — ${realTabCount} tab${
+        realTabCount === 1 ? "" : "s"
       }${filterLabel}${selectionLabel}${bufferLabel}${pendingLabel}${pendingCloseAllLabel}`;
       rowEls[cursor]?.scrollIntoView({ block: "nearest" });
       updateRelativeNumbers(); // fills in the blank spans left above, viewport-bounded
@@ -2456,18 +2562,73 @@ window.VimscopePicker = (function () {
       renderList();
     }
 
-    function refresh(opts = {}) {
-      const preferTabId = "preferTabId" in opts ? opts.preferTabId : visibleTabs[cursor]?.id ?? null;
-      chrome.runtime.sendMessage({ type: "vimscope:get_tabs", windowId }, (response) => {
+    // Flattens all-windows view's per-window tab lists into one ordered
+    // array of header/tab rows — launch window always first (then
+    // whatever order chrome.windows.getAll() returned the rest in),
+    // header numbers assigned 1-9 in that same order and left unassigned
+    // (null — rendered without a jump target) past 9, per §4's "more than
+    // 9 windows isn't a realistic case to optimize for."
+    function buildAllWindowsRows(windowIds, tabsByWindow) {
+      const ordered = [launchWindowId, ...windowIds.filter((id) => id !== launchWindowId)];
+      const rows = [];
+      ordered.forEach((wid, i) => {
+        const tabs = tabsByWindow[wid] || [];
+        rows.push({
+          __header: true,
+          windowId: wid,
+          windowNumber: i < 9 ? i + 1 : null,
+          tabCount: tabs.length
+        });
+        rows.push(...tabs);
+      });
+      return rows;
+    }
+
+    // Shared fetch used by both initialLoad() and refresh() — branches once
+    // on allWindowsView so neither caller has to duplicate the two
+    // different vimscope:get_tabs shapes (single window vs. every window
+    // at once) or the header-row flattening.
+    function fetchRows(callback) {
+      const message = allWindowsView ? { type: "vimscope:get_tabs", allWindows: true } : { type: "vimscope:get_tabs", windowId };
+      chrome.runtime.sendMessage(message, (response) => {
         if (destroyed) return;
-        allTabs = response?.tabs || [];
-        const liveIds = new Set(allTabs.map((t) => t.id));
+        allTabs = allWindowsView
+          ? buildAllWindowsRows(response?.windowIds || [], response?.tabsByWindow || {})
+          : response?.tabs || [];
+        callback();
+      });
+    }
+
+    // preferHeaderWindowId (used by h/Ctrl-o's turn-all-windows-on) takes
+    // priority over preferTabId when both could apply — it's how "come
+    // back to exactly the header you were looking at" and "come back to
+    // exactly the tab you were on" stay two independent, non-conflicting
+    // preferences rather than one overloaded parameter. resetCursorToTop
+    // (used by Enter/l's drill-in — §4's "cursor resets to the top of the
+    // (now single-window) list") overrides both — a hard reset to index 0,
+    // not "try to preserve position, falling back to a clamp."
+    function refresh(opts = {}) {
+      const preferTabId =
+        "preferTabId" in opts
+          ? opts.preferTabId
+          : visibleTabs[cursor] && !isHeaderRow(visibleTabs[cursor])
+            ? visibleTabs[cursor].id
+            : null;
+      const preferHeaderWindowId = opts.preferHeaderWindowId ?? null;
+      const resetCursorToTop = !!opts.resetCursorToTop;
+      fetchRows(() => {
+        const liveIds = new Set(allTabs.filter((t) => !isHeaderRow(t)).map((t) => t.id));
         for (const id of selectedIds) {
           if (!liveIds.has(id)) selectedIds.delete(id);
         }
         applySearch(committedQuery, committedKind);
-        if (preferTabId != null) {
-          const idx = visibleTabs.findIndex((t) => t.id === preferTabId);
+        if (resetCursorToTop) {
+          cursor = 0;
+        } else if (preferHeaderWindowId != null) {
+          const idx = visibleTabs.findIndex((row) => isHeaderRow(row) && row.windowId === preferHeaderWindowId);
+          cursor = idx >= 0 ? idx : Math.min(cursor, Math.max(0, visibleTabs.length - 1));
+        } else if (preferTabId != null) {
+          const idx = visibleTabs.findIndex((t) => !isHeaderRow(t) && t.id === preferTabId);
           cursor = idx >= 0 ? idx : Math.min(cursor, Math.max(0, visibleTabs.length - 1));
         } else {
           cursor = Math.min(cursor, Math.max(0, visibleTabs.length - 1));
@@ -2516,10 +2677,19 @@ window.VimscopePicker = (function () {
     // and "search, Ctrl-a/Space to select several, then act once" flows.
     function getActionTargets() {
       if (selectedIds.size > 0) {
-        return visibleTabs.filter((t) => selectedIds.has(t.id));
+        // Header rows can never actually be in selectedIds (toggleSelected()
+        // no-ops on them), but filtering here too costs nothing and keeps
+        // this safe even if that ever changed.
+        return visibleTabs.filter((t) => !isHeaderRow(t) && selectedIds.has(t.id));
       }
       const tab = visibleTabs[cursor];
-      return tab ? [tab] : [];
+      // Excludes header rows deliberately — x/yy (this function's only
+      // callers) both do nothing on a header, per §4's "x does nothing on
+      // a window header," extended the same way to yy since yanking "a
+      // window" isn't a defined concept either. dd's own header behavior
+      // (close the whole window) is handled separately, before it ever
+      // reaches this — see handleDD().
+      return tab && !isHeaderRow(tab) ? [tab] : [];
     }
 
     // Removes one tab from the yank/cut buffer without discarding the rest
@@ -2576,20 +2746,98 @@ window.VimscopePicker = (function () {
       finalizeAndClose();
     }
 
+    // Jumps the cursor straight to window N's header (Ctrl-1..Ctrl-9) — a
+    // fast jump-to-section, not an activate action (that's still Enter/l on
+    // the header itself). Only meaningful in all-windows view; a no-op
+    // otherwise, and windows past the 9th (windowNumber null) simply have
+    // no jump target, per §4's "more than 9 windows isn't a realistic case
+    // to optimize for."
+    function jumpToWindowHeader(n) {
+      if (!allWindowsView) return;
+      const idx = visibleTabs.findIndex((row) => isHeaderRow(row) && row.windowNumber === n);
+      if (idx < 0) return;
+      const prev = cursor;
+      cursor = idx;
+      updateCursor(prev);
+    }
+
+    // h (single-window view only) and Ctrl-o (a true toggle, either
+    // direction) both turn all-windows view on/off — see §4's "Drilling
+    // into a window" for why these share one boolean/mechanism rather than
+    // being two separate concepts. Turning ON remembers which window you
+    // were just looking at (preferHeaderWindowId) so the cursor lands on
+    // its header instead of window 1's; turning OFF has no equally
+    // meaningful "where were you" to restore (the all-windows cursor could
+    // have been on any window's tab, not necessarily the one `windowId`
+    // still points at), so it just resets to the top.
+    function turnOnAllWindowsView() {
+      if (allWindowsView) return;
+      const priorWindowId = windowId;
+      allWindowsView = true;
+      chrome.storage.local.set({ [ALL_WINDOWS_VIEW_KEY]: true });
+      refresh({ preferHeaderWindowId: priorWindowId });
+    }
+
+    function turnOffAllWindowsView() {
+      if (!allWindowsView) return;
+      allWindowsView = false;
+      chrome.storage.local.set({ [ALL_WINDOWS_VIEW_KEY]: false });
+      refresh({ resetCursorToTop: true });
+    }
+
+    function toggleAllWindowsView() {
+      if (allWindowsView) turnOffAllWindowsView();
+      else turnOnAllWindowsView();
+    }
+
     function activateCursor() {
       const target = visibleTabs[cursor];
       if (!target) return;
 
-      if (pendingCloseTabId != null) {
+      // Enter/l on a window-header row drills into that window's own
+      // single-window view instead of activating anything (§4's "Drilling
+      // into a window" — reuses bookmarks-mode's ranger l-descends/h-goes-
+      // back metaphor, applied to window scope instead of folder depth).
+      // Cursor resets to the top per spec, not to that window's active
+      // tab — this is a scope change, not a fresh picker-open.
+      if (isHeaderRow(target)) {
+        windowId = target.windowId;
+        allWindowsView = false;
+        chrome.storage.local.set({ [ALL_WINDOWS_VIEW_KEY]: false });
+        refresh({ resetCursorToTop: true });
+        return;
+      }
+
+      // A pending-close tab can only ever be resolved by picking a
+      // replacement from its OWN window (launchWindowId) — the whole
+      // point is that a window always needs exactly one active tab
+      // internally, and a tab living in some OTHER window doesn't give
+      // the launch window a new one. Before all-windows view (§13)
+      // existed, every row here was necessarily in the launch window
+      // already, so this distinction never had to be made explicit. If
+      // the cursor is on a tab from a different window while a
+      // pending-close is outstanding, this just falls through to a normal
+      // activation of THAT tab below instead — pendingCloseTabId is left
+      // untouched, to be resolved later whenever a launch-window row is
+      // actually picked.
+      if (pendingCloseTabId != null && target.windowId === launchWindowId) {
         const closingId = pendingCloseTabId;
 
         if (target.id === closingId) {
-          if (visibleTabs.length === 1) {
+          // "Only tab left" now means only within the launch window
+          // specifically, not visibleTabs.length overall — an all-windows
+          // view (or a filter) can make the full list much longer than
+          // that without the launch window itself having any other row to
+          // offer as a replacement.
+          const launchWindowTabCount = visibleTabs.filter(
+            (t) => !isHeaderRow(t) && t.windowId === launchWindowId
+          ).length;
+          if (launchWindowTabCount === 1) {
             chrome.runtime.sendMessage(
               {
                 type: "vimscope:finalize_pending_close",
                 closeTabId: closingId,
-                windowId,
+                windowId: launchWindowId,
                 replacementTabId: null,
                 reopen: keepOpenAfterActivate,
                 mode,
@@ -2614,7 +2862,7 @@ window.VimscopePicker = (function () {
           {
             type: "vimscope:finalize_pending_close",
             closeTabId: closingId,
-            windowId,
+            windowId: launchWindowId,
             replacementTabId: target.id,
             reopen: keepOpenAfterActivate,
             mode,
@@ -2648,7 +2896,10 @@ window.VimscopePicker = (function () {
 
     function toggleSelected() {
       const tab = visibleTabs[cursor];
-      if (!tab) return;
+      // No-op on a window-header row, same as x — bulk-selecting "a
+      // window" isn't a defined concept, and dd's own header behavior
+      // (close the whole window) doesn't go through selection at all.
+      if (!tab || isHeaderRow(tab)) return;
       if (selectedIds.has(tab.id)) selectedIds.delete(tab.id);
       else selectedIds.add(tab.id);
       // Advance to the next row after toggling — selecting a run of tabs is
@@ -2695,7 +2946,14 @@ window.VimscopePicker = (function () {
     // just sit in the buffer normally.
     function cutTargets(targets) {
       if (!targets.length) return;
-      const activeTarget = targets.find((t) => t.active);
+      // t.windowId === launchWindowId matters now that all-windows view
+      // (§13) can display tabs from windows other than the launch one —
+      // t.active alone can't disambiguate anymore, since every window has
+      // its own active tab. Before all-windows view existed, tabs mode
+      // only ever showed the launch window's own tabs, so this check was
+      // never actually ambiguous — the flagged fix from step 3's own
+      // implementation notes.
+      const activeTarget = targets.find((t) => t.active && t.windowId === launchWindowId);
       buffer = {
         kind: "cut",
         items: targets.map((t) => ({ tabId: t.id, url: t.url, title: t.title })),
@@ -2713,8 +2971,9 @@ window.VimscopePicker = (function () {
     // placed in the cut buffer too, so p/P can resolve it as a move).
     function closeTargets(targets) {
       if (!targets.length) return;
-      const activeTarget = targets.find((t) => t.active);
-      const otherTargets = targets.filter((t) => !t.active);
+      // Same launch-window-scoping fix as cutTargets() above.
+      const activeTarget = targets.find((t) => t.active && t.windowId === launchWindowId);
+      const otherTargets = targets.filter((t) => t !== activeTarget);
 
       selectedIds.clear();
 
@@ -2737,29 +2996,54 @@ window.VimscopePicker = (function () {
       }
     }
 
+    // The .filter(!isHeaderRow) below is a deliberate simplification, not
+    // an oversight: in all-windows view, a ranged operator (dgg/d{n}j/k,
+    // ygg/y{n}j/k) whose range happens to cross a window boundary just
+    // skips the header itself rather than stopping there — unlike D (see
+    // handleRangeClose()), which gets the nicer "stop at the boundary"
+    // treatment. Crossing a boundary this way is rare enough, and skipping
+    // a header safely (instead of corrupting the buffer/undo entry with a
+    // headerless-but-tab-shaped garbage item) is enough for a first pass.
     function yankRange(startIdx, endIdx) {
       if (!visibleTabs.length) return;
       const [lo, hi] = clampRange(startIdx, endIdx);
-      yankTargets(visibleTabs.slice(lo, hi + 1));
+      yankTargets(visibleTabs.slice(lo, hi + 1).filter((t) => !isHeaderRow(t)));
     }
 
     function cutRange(startIdx, endIdx) {
       if (!visibleTabs.length) return;
       const [lo, hi] = clampRange(startIdx, endIdx);
-      cutTargets(visibleTabs.slice(lo, hi + 1));
+      cutTargets(visibleTabs.slice(lo, hi + 1).filter((t) => !isHeaderRow(t)));
     }
 
     function closeRange(startIdx, endIdx) {
       if (!visibleTabs.length) return;
       const [lo, hi] = clampRange(startIdx, endIdx);
-      closeTargets(visibleTabs.slice(lo, hi + 1));
+      closeTargets(visibleTabs.slice(lo, hi + 1).filter((t) => !isHeaderRow(t)));
     }
 
     function handleYank() {
       yankTargets(getActionTargets());
     }
 
+    // dd on a window-header row closes that whole window (§4/§13) — a
+    // completely different action from cutting a tab, so it's branched
+    // here, before ever reaching getActionTargets() (which deliberately
+    // excludes headers — see its own comment). Only takes this path with
+    // no active bulk selection; if one exists, dd acts on the selection as
+    // usual even if the cursor also happens to be resting on a header.
+    function closeWindowAtHeader(headerRow) {
+      chrome.runtime.sendMessage({ type: "vimscope:close_window", windowId: headerRow.windowId }, () => {
+        refresh({ resetCursorToTop: true });
+      });
+    }
+
     function handleDD() {
+      const cursorRow = visibleTabs[cursor];
+      if (selectedIds.size === 0 && cursorRow && isHeaderRow(cursorRow)) {
+        closeWindowAtHeader(cursorRow);
+        return;
+      }
       cutTargets(getActionTargets());
     }
 
@@ -2776,15 +3060,41 @@ window.VimscopePicker = (function () {
     // a second D within the window actually closes. Any other key cancels
     // the pending confirmation (handled in handleKey), same convention as
     // bookmarks-mode's own D confirmation.
+    //
+    // In all-windows view (§13): D directly on a window-header row is the
+    // same as dd there — closes just that one window, full stop, rather
+    // than being interpreted as "range from here to the end" (which would
+    // otherwise cascade into every subsequent window's tabs AND headers
+    // too). D on a tab row is scoped to the rest of THAT WINDOW's tabs
+    // only — it stops just before the next header rather than continuing
+    // across a window boundary. Both choices exist so one D press always
+    // needs at most one undo entry to fully reverse: mixing a window_close
+    // entry with a close_tabs entry in the same keystroke isn't worth the
+    // complexity for how rare deliberately spanning a window boundary this
+    // way would actually be.
     function handleRangeClose() {
       if (!visibleTabs.length) return;
+      const cursorRow = visibleTabs[cursor];
+      if (cursorRow && isHeaderRow(cursorRow)) {
+        closeWindowAtHeader(cursorRow);
+        return;
+      }
+      let endIdx = visibleTabs.length - 1;
+      if (allWindowsView) {
+        for (let i = cursor + 1; i < visibleTabs.length; i++) {
+          if (isHeaderRow(visibleTabs[i])) {
+            endIdx = i - 1;
+            break;
+          }
+        }
+      }
       if (pendingBulkCloseConfirm) {
         clearTimeout(pendingBulkCloseConfirmTimer);
         pendingBulkCloseConfirm = false;
-        closeRange(cursor, visibleTabs.length - 1);
+        closeRange(cursor, endIdx);
         return;
       }
-      const count = visibleTabs.length - cursor;
+      const count = endIdx - cursor + 1;
       if (count >= bulkCloseConfirmThreshold) {
         pendingBulkCloseConfirm = true;
         pendingBulkCloseConfirmCount = count;
@@ -2795,20 +3105,26 @@ window.VimscopePicker = (function () {
         }, CHORD_TIMEOUT_MS * 3);
         return;
       }
-      closeRange(cursor, visibleTabs.length - 1);
+      closeRange(cursor, endIdx);
     }
 
     // Sequentially creates one tab per URL, each landing right after the
     // previous one, so a bulk-yank paste lands as a contiguous, order-
     // preserving block instead of all piling up at the same spot. Must be
     // sequential (not Promise.all) since each index depends on where the
-    // previous one actually landed.
-    async function createSequence(items, startIndex) {
+    // previous one actually landed. targetWindowId is whichever window the
+    // paste actually targets — the hovered tab's own window (or a hovered
+    // header's window) in all-windows view, not necessarily this picker's
+    // own single-window `windowId`.
+    async function createSequence(items, startIndex, targetWindowId) {
       const ids = [];
       let index = startIndex;
       for (const item of items) {
         const response = await new Promise((resolve) => {
-          chrome.runtime.sendMessage({ type: "vimscope:create_tab", url: item.url, index, windowId }, resolve);
+          chrome.runtime.sendMessage(
+            { type: "vimscope:create_tab", url: item.url, index, windowId: targetWindowId },
+            resolve
+          );
         });
         if (response?.tab) {
           ids.push(response.tab.id);
@@ -2821,14 +3137,20 @@ window.VimscopePicker = (function () {
     // Sequentially moves each cut tab to land right after the previously-
     // placed one (after the first, which lands relative to the actual
     // cursor target), so a bulk-cut paste also lands as one contiguous,
-    // order-preserving block.
-    async function moveSequence(tabIds, targetTabId, placement) {
+    // order-preserving block. targetWindowId only actually matters for the
+    // very first move in the sequence, when there's no real target tab to
+    // anchor to (targetTabId null — pasting directly onto a window header,
+    // see handlePaste) — background.js's vimscope:move_tab handler derives
+    // the destination window from the target tab's own current window
+    // whenever targetTabId is a real tab, ignoring this field entirely in
+    // that case, so it's harmless to just always pass it through.
+    async function moveSequence(tabIds, targetTabId, placement, targetWindowId) {
       let anchorId = targetTabId;
       let anchorPlacement = placement;
       for (const tabId of tabIds) {
         await new Promise((resolve) => {
           chrome.runtime.sendMessage(
-            { type: "vimscope:move_tab", tabId, targetTabId: anchorId, placement: anchorPlacement },
+            { type: "vimscope:move_tab", tabId, targetTabId: anchorId, placement: anchorPlacement, windowId: targetWindowId },
             resolve
           );
         });
@@ -2839,11 +3161,18 @@ window.VimscopePicker = (function () {
 
     function handlePaste(placement) {
       if (!buffer || !buffer.items.length) return;
-      const target = visibleTabs[cursor];
+      const cursorRow = visibleTabs[cursor];
+      // Pasting directly onto a window header: no real tab to anchor
+      // to, so the paste targets that window itself instead — a new
+      // tab (yank) or a moved tab (cut) lands appended in it, rather
+      // than the paste silently doing nothing.
+      const targetIsHeader = cursorRow && isHeaderRow(cursorRow);
+      const target = targetIsHeader ? null : cursorRow;
+      const targetWindowId = targetIsHeader ? cursorRow.windowId : target ? target.windowId : windowId;
 
       if (buffer.kind === "yank") {
-        const index = target ? (placement === "before" ? target.index : target.index + 1) : allTabs.length;
-        createSequence(buffer.items, index).then((createdIds) => {
+        const index = target ? (placement === "before" ? target.index : target.index + 1) : undefined;
+        createSequence(buffer.items, index, targetWindowId).then((createdIds) => {
           refresh({ preferTabId: createdIds[0] ?? null });
         });
         return;
@@ -2852,7 +3181,7 @@ window.VimscopePicker = (function () {
       if (buffer.kind === "cut") {
         if (target && buffer.items.some((i) => i.tabId === target.id)) return; // can't paste onto its own row
         const tabIds = buffer.items.map((i) => i.tabId);
-        moveSequence(tabIds, target?.id ?? null, placement).then(() => {
+        moveSequence(tabIds, target?.id ?? null, placement, targetWindowId).then(() => {
           if (pendingCloseTabId && tabIds.includes(pendingCloseTabId)) pendingCloseTabId = null; // resolved as "moved", not "closed"
           if (buffer) buffer.pasted = true;
           refresh({ preferTabId: tabIds[0] });
@@ -2888,7 +3217,7 @@ window.VimscopePicker = (function () {
       searchInputEl.value = committedKind === kind ? committedQuery : "";
       searchBarEl.style.display = "flex";
       applySearch(searchInputEl.value, searchKind);
-      if (searchKind === "fuzzy") cursor = 0;
+      if (searchKind === "fuzzy") cursor = firstNonHeaderIndex();
       renderList();
       searchInputEl.focus();
     }
@@ -2905,7 +3234,7 @@ window.VimscopePicker = (function () {
         return;
       }
       applySearch(searchInputEl.value, searchKind);
-      if (searchKind === "fuzzy") cursor = 0;
+      if (searchKind === "fuzzy") cursor = firstNonHeaderIndex();
       renderList();
     }
 
@@ -3032,7 +3361,7 @@ window.VimscopePicker = (function () {
       if (committedKind === "regex") {
         jumpToNearestMatch();
       } else {
-        cursor = 0;
+        cursor = firstNonHeaderIndex();
         renderList();
       }
     }
@@ -3117,7 +3446,13 @@ window.VimscopePicker = (function () {
       exitInsert();
       if (!chosenSuggestion && !raw) return;
       const url = chosenSuggestion ? chosenSuggestion.url : parseInsertInput(raw);
-      const hovered = visibleTabs[cursor] || null;
+      const cursorRow = visibleTabs[cursor] || null;
+      // A header row is never "hovered" as a tab (nothing to retarget/index
+      // relative to) — but its own windowId still gets used below as the
+      // insert target, so a new tab lands in whichever window's header you
+      // were on rather than silently falling back to launchWindowId.
+      const hovered = cursorRow && !isHeaderRow(cursorRow) ? cursorRow : null;
+      const insertWindowId = hovered ? hovered.windowId : cursorRow && isHeaderRow(cursorRow) ? cursorRow.windowId : windowId;
       const shouldJump = !!insertJumpAfter[action];
 
       if (action === "i") {
@@ -3136,11 +3471,14 @@ window.VimscopePicker = (function () {
       // "A"/"$" (and I/a with nothing hovered) leave index undefined —
       // chrome.tabs.create's own default, appended at the very end.
 
-      chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: false, index }, (response) => {
-        const newTab = response?.tab;
-        if (shouldJump && newTab) jumpToTab(newTab.id, newTab.windowId);
-        else refresh({ preferTabId: newTab?.id ?? null });
-      });
+      chrome.runtime.sendMessage(
+        { type: "vimscope:create_tab", url, windowId: insertWindowId, active: false, index },
+        (response) => {
+          const newTab = response?.tab;
+          if (shouldJump && newTab) jumpToTab(newTab.id, newTab.windowId);
+          else refresh({ preferTabId: newTab?.id ?? null });
+        }
+      );
     }
 
     function selectAllVisible() {
@@ -3262,7 +3600,21 @@ window.VimscopePicker = (function () {
         return;
       }
 
-      if (/^[1-9]$/.test(event.key) || (pendingCount !== "" && event.key === "0")) {
+      // !event.shiftKey on both branches: Shift-1..Shift-9 (window-header
+      // jump, below) must not get swallowed as a count-prefix digit first.
+      // §4/§13's window-jump binding settled on Shift rather than the
+      // originally-considered Ctrl-<N> specifically because Chrome/Brave
+      // itself already reserves Ctrl-1..Ctrl-9 as a built-in "switch to
+      // tab N" browser shortcut — that would very likely intercept the
+      // keystroke at the browser-chrome level before this content script's
+      // keydown listener ever saw it, the same way a real accelerator key
+      // always wins over page-level JS. Detected via event.code
+      // ("Digit1".."Digit9", the physical key) rather than event.key,
+      // since Shift remaps event.key to a layout-dependent shifted symbol
+      // (e.g. "!" for Shift-1 on a US layout) that isn't portable across
+      // keyboard layouts; event.code stays the same physical key
+      // regardless of layout or modifiers.
+      if ((/^[1-9]$/.test(event.key) && !event.shiftKey) || (pendingCount !== "" && event.key === "0" && !event.shiftKey)) {
         event.preventDefault();
         pendingCount += event.key;
         return;
@@ -3289,6 +3641,16 @@ window.VimscopePicker = (function () {
       if (event.ctrlKey && event.key === "a") {
         event.preventDefault();
         selectAllVisible();
+        return;
+      }
+      if (event.ctrlKey && event.key === allWindowsToggleKey) {
+        event.preventDefault();
+        toggleAllWindowsView();
+        return;
+      }
+      if (event.shiftKey && /^Digit[1-9]$/.test(event.code)) {
+        event.preventDefault();
+        jumpToWindowHeader(Number(event.code.slice(5)));
         return;
       }
 
@@ -3415,6 +3777,15 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           activateCursor();
           break;
+        case "h":
+          // Single-window view only — a no-op if all-windows view is
+          // already on (turnOnAllWindowsView() itself early-returns in
+          // that case). Unlike bookmarks mode's own h (go up a folder
+          // level), tabs mode has no other use for h, so this can't
+          // collide with anything else here.
+          event.preventDefault();
+          turnOnAllWindowsView();
+          break;
         case "Escape":
           event.preventDefault();
           closeOrClearState();
@@ -3427,10 +3798,14 @@ window.VimscopePicker = (function () {
     }
 
     function initialLoad(startOnActive) {
-      chrome.runtime.sendMessage({ type: "vimscope:get_tabs", windowId }, (response) => {
-        if (destroyed) return;
-        allTabs = response?.tabs || [];
+      fetchRows(() => {
         applySearch(committedQuery, committedKind);
+        // findIndex(t => t.active) naturally skips header rows (they have
+        // no .active field at all) and, since the launch window is always
+        // first in all-windows view, naturally finds THAT window's active
+        // tab first even when other windows' own active tabs also exist
+        // further down the list — exactly "the tab you were on when you
+        // opened the picker," unchanged from single-window view.
         if (startOnActive) {
           const idx = visibleTabs.findIndex((t) => t.active);
           cursor = idx >= 0 ? idx : 0;
@@ -3448,9 +3823,10 @@ window.VimscopePicker = (function () {
     }
 
     function load() {
-      chrome.storage.local.get(CURSOR_START_KEY).then((result) => {
+      chrome.storage.local.get([CURSOR_START_KEY, ALL_WINDOWS_VIEW_KEY]).then((result) => {
         if (destroyed) return;
         const startOnActive = CURSOR_START_KEY in result ? !!result[CURSOR_START_KEY] : true;
+        allWindowsView = !!result[ALL_WINDOWS_VIEW_KEY];
         initialLoad(startOnActive);
       });
     }

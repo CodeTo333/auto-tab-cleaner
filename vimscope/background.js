@@ -181,6 +181,24 @@ async function handleMessage(message, sender) {
       return { ok: true };
     }
     case "vimscope:get_tabs": {
+      // All-windows view (§4, step 13): one round-trip for every window's
+      // tabs at once, grouped client-side (picker.js builds the header
+      // rows) — windowIds preserves chrome.windows.getAll()'s own order,
+      // which picker.js reorders to put the launch window first before
+      // assigning 1-9 header numbers. windowTypes: ["normal"] excludes
+      // popup/panel/devtools/app windows — without it, this would also
+      // enumerate the picker's own popup-window fallback (openPopupWindow()
+      // creates a type: "popup" window) as if it were a real browsing
+      // window whenever the picker itself happens to be running as one.
+      if (message.allWindows) {
+        const windows = await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] });
+        const windowIds = windows.map((w) => w.id);
+        const tabsByWindow = {};
+        for (const win of windows) {
+          tabsByWindow[win.id] = (win.tabs || []).sort((a, b) => a.index - b.index).map(serializeTab);
+        }
+        return { allWindows: true, windowIds, tabsByWindow };
+      }
       const tabs = await chrome.tabs.query({ windowId: message.windowId });
       return { tabs: tabs.sort((a, b) => a.index - b.index).map(serializeTab) };
     }
@@ -414,22 +432,57 @@ async function handleMessage(message, sender) {
     // means something different depending on which side of the target the
     // moving tab started on. Getting this wrong is exactly what caused the
     // old "p pastes based on which direction you came from" bug.
+    // Cross-window moves (§4, step 13's all-windows view — pasting a cut
+    // tab onto a row in a different window than it's currently in) need an
+    // explicit windowId passed to chrome.tabs.move, which otherwise only
+    // ever reorders a tab within whatever window it's already in even if
+    // given an out-of-range index. toWindowId is derived from the real
+    // target tab's own current window whenever there is one (the common
+    // case); message.windowId is only consulted as a fallback for the
+    // "paste directly onto a window header, no real target tab to anchor
+    // to" case (picker.js's handlePaste) — see there.
     case "vimscope:move_tab": {
       const movingTab = await chrome.tabs.get(message.tabId);
       const fromIndex = movingTab.index;
+      const fromWindowId = movingTab.windowId;
       let toIndex;
+      let toWindowId = message.windowId ?? fromWindowId;
       if (message.targetTabId == null) {
         toIndex = -1;
       } else if (message.targetTabId === message.tabId) {
         return { ok: true };
       } else {
         const targetTab = await chrome.tabs.get(message.targetTabId);
-        const adjustedTargetIndex = fromIndex < targetTab.index ? targetTab.index - 1 : targetTab.index;
+        toWindowId = targetTab.windowId;
+        const sameWindow = toWindowId === fromWindowId;
+        const adjustedTargetIndex = sameWindow && fromIndex < targetTab.index ? targetTab.index - 1 : targetTab.index;
         toIndex = message.placement === "before" ? adjustedTargetIndex : adjustedTargetIndex + 1;
       }
-      await chrome.tabs.move(message.tabId, { index: toIndex });
+      await chrome.tabs.move(message.tabId, { index: toIndex, windowId: toWindowId });
       const movedTab = await chrome.tabs.get(message.tabId);
-      await recordAction({ type: "move_tab", tabId: message.tabId, fromIndex, toIndex: movedTab.index });
+      await recordAction({
+        type: "move_tab",
+        tabId: message.tabId,
+        fromIndex,
+        fromWindowId,
+        toIndex: movedTab.index,
+        toWindowId: movedTab.windowId
+      });
+      return { ok: true };
+    }
+
+    // Closes a whole window at once (§4, step 13 — `dd` on a window-header
+    // row in all-windows view). Captures each tab's url/pinned state
+    // (sorted into their original tab-strip order) before closing so `u`
+    // can recreate the window in one step — see the window_close/
+    // remove_window_by_id applyEntry cases below for how.
+    case "vimscope:close_window": {
+      const win = await chrome.windows.get(message.windowId, { populate: true });
+      const tabs = (win.tabs || [])
+        .sort((a, b) => a.index - b.index)
+        .map((t) => ({ url: t.url, pinned: t.pinned }));
+      await chrome.windows.remove(message.windowId);
+      await recordAction({ type: "window_close", tabs });
       return { ok: true };
     }
 
@@ -595,8 +648,41 @@ async function applyEntry(entry, direction) {
 
     case "move_tab": {
       const targetIndex = direction === "undo" ? entry.fromIndex : entry.toIndex;
-      await chrome.tabs.move(entry.tabId, { index: targetIndex });
+      // fromWindowId/toWindowId are undefined on entries recorded before
+      // cross-window moves existed (§4, step 13) — falls back to whatever
+      // window the tab's already in, same as chrome.tabs.move's own
+      // behavior when windowId is omitted, so old entries in an in-flight
+      // undo stack keep working exactly as before.
+      const targetWindowId = direction === "undo" ? entry.fromWindowId : entry.toWindowId;
+      const moveOptions = { index: targetIndex };
+      if (targetWindowId != null) moveOptions.windowId = targetWindowId;
+      await chrome.tabs.move(entry.tabId, moveOptions);
       return entry;
+    }
+
+    // Whole-window close (§4, step 13 — `dd` on a window-header row).
+    // Mirrors materialize_tab/remove_tab_by_id's companion-swap pattern
+    // exactly, just at window granularity: undoing a close recreates the
+    // window (chrome.windows.create's url array preserves tab order for
+    // free; pinned state is restored as a separate pass afterward, since
+    // windows.create has no per-tab pinned option) and hands back
+    // remove_window_by_id — carrying the NEW window's id, since closing and
+    // recreating a window can never reuse its original id — as the
+    // companion for the redo stack. Redoing (remove_window_by_id) closes it
+    // again and hands window_close back for the undo stack, so this
+    // oscillates indefinitely like every other entry type here.
+    case "window_close": {
+      const win = await chrome.windows.create({ url: entry.tabs.map((t) => t.url) });
+      const createdTabs = (await chrome.tabs.query({ windowId: win.id })).sort((a, b) => a.index - b.index);
+      for (let i = 0; i < createdTabs.length; i++) {
+        if (entry.tabs[i]?.pinned) await chrome.tabs.update(createdTabs[i].id, { pinned: true });
+      }
+      return { type: "remove_window_by_id", windowId: win.id };
+    }
+
+    case "remove_window_by_id": {
+      await chrome.windows.remove(entry.windowId);
+      return { type: "window_close", tabs: entry.tabs };
     }
 
     // Insert-family's `i` — symmetric like move_tab just above: undo

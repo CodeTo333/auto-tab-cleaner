@@ -53,6 +53,7 @@
       align-items: center;
     }
     input[type="number"],
+    input[type="text"],
     select {
       font-family: inherit;
       font-size: inherit;
@@ -65,7 +66,12 @@
     input[type="number"] {
       width: 6em;
     }
+    input[type="text"] {
+      width: 3em;
+      text-align: center;
+    }
     input[type="number"]:focus,
+    input[type="text"]:focus,
     select:focus {
       outline: 2px solid #89b4fa;
       outline-offset: 1px;
@@ -160,6 +166,23 @@
     if "keep Vimscope open after activating a tab" above is also on — same as pressing
     <code>Enter</code>/<code>l</code> on an existing row. Turn any of these off individually to
     keep editing the list instead, with the tab created/updated only in the background.
+  </p>
+
+  <hr />
+
+  <label class="row">
+    <span>All-windows view toggle key: Ctrl+</span>
+    <input type="text" id="all-windows-toggle-key" maxlength="1" autocomplete="off" spellcheck="false" />
+  </label>
+  <p class="hint">
+    Default <code>o</code>. Toggles tabs mode between showing just the current window's tabs
+    (the default) and every open window's tabs at once, grouped under numbered window
+    headers — <code>Shift+1</code> through <code>Shift+9</code> jump the cursor straight to a
+    header while in that view (not <code>Ctrl+1</code>-<code>9</code>, since Brave itself
+    already uses those to switch to a specific tab), <code>Enter</code>/<code>l</code> on a
+    header drills into just that window, and <code>h</code> backs back out to the grouped
+    view. This toggle key itself isn't remappable to <code>Shift+…</code> — only single
+    characters, held with Ctrl. Single character only, case-sensitive.
   </p>
 
   <hr />

@@ -223,6 +223,27 @@
             inset 4px 0 0 0 var(--vimscope-selection-color, #cba6f7),
             inset 0 0 0 1px rgba(255, 255, 255, 0.4);
         }
+        /* All-windows view's window-header pseudo-rows (§4/§13) — visually
+           distinct from a real tab row (bold label, subtle tint, a divider
+           above each one but the very first) so the grouping reads at a
+           glance without needing a favicon/title/url of its own. */
+        .row.window-header {
+          font-weight: bold;
+          opacity: 0.85;
+          background: rgba(137, 180, 250, 0.08);
+          border-top: 1px solid #45475a;
+        }
+        .row.window-header:first-child {
+          border-top: none;
+        }
+        .row.window-header.active {
+          background: #313244;
+        }
+        .window-header-label {
+          flex: 1 1 auto;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
         .row.match .title,
         .row.match .url {
           color: #a6e3a1;
