@@ -281,6 +281,29 @@
   <hr />
 
   <label class="row">
+    <span>Bookmarks mode <code>/</code> and <code>?</code> search scope:</span>
+    <select id="bookmarks-search-scope">
+      <option value="recursive">Current folder and all subfolders</option>
+      <option value="folder">Current folder only</option>
+    </select>
+  </label>
+  <p class="hint">
+    Default: current folder and all subfolders (never parent folders — search never reaches
+    above whichever folder you're currently in). <code>/</code> fuzzy-narrows to matches from
+    that scope, ranked best-first; <code>?</code> vim-regex highlights matches without narrowing,
+    with <code>n</code>/<code>N</code> to jump between them — both the same as tabs mode's own
+    search. A match found in a subfolder shows its path so you can tell it apart from same-named
+    bookmarks elsewhere; <code>Enter</code>/<code>l</code> opens it or descends straight to it,
+    same as normal. While a search is actively narrowing or covering more than the current
+    folder's own direct children, editing (<code>dd</code>/<code>x</code>/<code>D</code>/
+    <code>p</code>/<code>P</code>/<code>Space</code>/<code>i</code>) is disabled — clear the
+    search (<code>Escape</code>) first. <code>yy</code> still works during search, so you can
+    find something buried in a subfolder, yank it, then clear the search and paste it elsewhere.
+  </p>
+
+  <hr />
+
+  <label class="row">
     <span>Bookmarks preview pane: max rows rendered:</span>
     <input type="number" id="preview-max-items" min="1" step="1" />
   </label>

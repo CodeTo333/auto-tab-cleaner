@@ -245,7 +245,8 @@
           text-overflow: ellipsis;
         }
         .row.match .title,
-        .row.match .url {
+        .row.match .url,
+        .row.match .bm-item-title {
           color: #a6e3a1;
         }
         .row.match .match-chars {

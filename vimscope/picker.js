@@ -37,6 +37,13 @@ window.VimscopePicker = (function () {
   // directly, no relay needed (chrome.storage is available to content
   // scripts, unlike chrome.bookmarks itself).
   const START_FOLDER_KEY = "vimscopeStartFolderId";
+  // Bookmarks mode's / and ? search — how far the search reaches from the
+  // current folder (never parent folders either way). Default "recursive"
+  // (current folder + all subfolders); "folder" limits it to the current
+  // folder's own direct children, the same scope tabs mode's own search has
+  // always had.
+  const BOOKMARKS_SEARCH_SCOPE_KEY = "vimscopeBookmarksSearchScope";
+  const DEFAULT_BOOKMARKS_SEARCH_SCOPE = "recursive";
   // Per-insert-family-key toggle (tabs mode) — whether submitting that key's
   // text field jumps straight to the resulting tab (activate + close the
   // picker, like Enter/l on an existing row) or just stays in the list with
@@ -482,6 +489,47 @@ window.VimscopePicker = (function () {
     let pendingOperatorG = false;
     let pendingOperatorTimer = null;
 
+    // / (fuzzy) and ? (vim-regex) search — ported from tabs mode, adapted
+    // to the tree data model. Reuses the shared cmd-bar DOM (cmdBarEl/
+    // cmdPrefixEl/cmdInputEl) as a third cmdMode value, "search" — same
+    // sharing convention "command"/"newFolder" already established there.
+    let searchKind = "fuzzy"; // "fuzzy" | "regex" — kind currently being typed
+    let committedQuery = "";
+    let committedKind = "fuzzy";
+    // null when no search is committed — currentChildren() falls back to
+    // currentFolder().children, completely unchanged from before this
+    // feature existed. Otherwise, the exact node list currentChildren()
+    // should show instead: for regex (non-narrowing, matching tabs mode's
+    // own philosophy) this is the *entire* search scope, matches just
+    // marked via matchNodes; for fuzzy it's that same scope narrowed down
+    // to matches, sorted best-first. Node object references, not copies —
+    // matches how selectedNodes/flashingNodes already key off identity
+    // rather than id (a pasted-but-unsaved node has no real id yet).
+    let visibleNodes = null;
+    let matchNodes = null; // Set<node>
+    let matchRanges = null; // Map<node, {title:[[s,e],...], url:[[s,e],...]}> — regex only
+    let regexError = false;
+    // Options-page setting — "recursive" (current folder + all subfolders)
+    // or "folder" (current folder's direct children only, matching tabs
+    // mode's own search scope exactly). Never reaches parent folders
+    // either way.
+    let searchScope = DEFAULT_BOOKMARKS_SEARCH_SCOPE;
+    // Recursive-scope search needs every descendant of the current folder
+    // flattened into one array, built once per folder-entry and reused
+    // across keystrokes (matching tabs mode's own bookmarksFlatCache for
+    // its insert-family suggestion feature) rather than re-walking the
+    // subtree on every keystroke. flatCacheFolder tracks which folder (by
+    // object reference) the cache belongs to, so navigating to a different
+    // folder invalidates it automatically. flatPathOf records each
+    // flattened node's ancestor chain *relative to the current folder*
+    // (i.e. the folders between the current folder, exclusive, and the
+    // node's own real parent, inclusive) — used both for the breadcrumb
+    // shown on a nested match and for correctly extending folderStack when
+    // Enter/l descends into a matched folder several levels deep.
+    let flatCache = null;
+    let flatCacheFolder = null;
+    let flatPathOf = new Map();
+
     chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
       relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
       render();
@@ -506,6 +554,9 @@ window.VimscopePicker = (function () {
         Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
           ? result[SCROLLOFF_KEY]
           : DEFAULT_SCROLLOFF;
+    });
+    chrome.storage.local.get(BOOKMARKS_SEARCH_SCOPE_KEY).then((result) => {
+      searchScope = result[BOOKMARKS_SEARCH_SCOPE_KEY] || DEFAULT_BOOKMARKS_SEARCH_SCOPE;
     });
     chrome.storage.local.get(BULK_OPEN_CONFIRM_THRESHOLD_KEY).then((result) => {
       bulkOpenConfirmThreshold =
@@ -557,8 +608,177 @@ window.VimscopePicker = (function () {
       return folderStack[folderStack.length - 1];
     }
 
+    // Every existing reader in this file already goes through
+    // currentChildren() rather than currentFolder().children directly, so
+    // substituting a search's own node list here is enough to make
+    // rendering, virtualization, cursor movement, and favicon
+    // loading all respect it for free, with zero changes to any of
+    // them — see applySearch()/isSearchNarrowing() for the mutation-safety
+    // implications of that substitution.
     function currentChildren() {
+      if (visibleNodes) return visibleNodes;
       return currentFolder()?.children || [];
+    }
+
+    // True whenever currentChildren() is NOT the real, live children array
+    // of currentFolder() — i.e. splicing it (as deleteRange()/cutTargets()
+    // do) wouldn't actually mutate the real tree, or would mutate the
+    // wrong thing. This is the case for any active fuzzy search (always a
+    // newly-computed, filtered/sorted array) and for regex search under
+    // "recursive" scope (a newly-flattened array) — but NOT for regex
+    // search under "folder" scope, where visibleNodes is set to the exact
+    // same array reference as currentFolder().children (see applySearch()),
+    // so editing stays fully, safely functional in that one specific
+    // combination. Read-only actions (yy, Enter/l to open/descend, n/N,
+    // j/k/gg/G/Ctrl-d/Ctrl-u) are all still fine regardless — this only
+    // gates the handful of functions that actually splice currentChildren().
+    function isSearchNarrowing() {
+      return visibleNodes !== null && visibleNodes !== currentFolder().children;
+    }
+
+    // Shared guard for every mutation entry point below — returns true (and
+    // explains why via the status line) if the action was blocked.
+    function blockedBySearch() {
+      if (!isSearchNarrowing()) return false;
+      setStatusOverride("Can't edit while a search is narrowing/covering the list — clear it first (Escape)");
+      return true;
+    }
+
+    // Flattens every descendant of the current folder (both bookmarks and
+    // folders, at any depth) into one array, for "recursive" scope search —
+    // built once per folder-entry and reused across keystrokes (same "fetch
+    // once, filter locally" reasoning as tabs-mode's own bookmarksFlatCache
+    // for its insert-family suggestion feature), invalidated automatically
+    // whenever the current folder changes (compared by object reference,
+    // not id — a folder reached via a staged/pending path has no real id
+    // yet either). flatPathOf is populated alongside it — see its own
+    // declaration above for exactly what it records.
+    function ensureFlatCache() {
+      const folder = currentFolder();
+      if (flatCacheFolder === folder && flatCache) return flatCache;
+      flatCacheFolder = folder;
+      flatCache = [];
+      flatPathOf = new Map();
+      function walk(node, path) {
+        for (const child of node.children || []) {
+          flatCache.push(child);
+          flatPathOf.set(child, path);
+          if (child.children) walk(child, [...path, child]);
+        }
+      }
+      walk(folder, []);
+      return flatCache;
+    }
+
+    // Ported from tabs mode's own applySearch(), adapted to the tree: the
+    // "base scope" is either the current folder's direct children (scope
+    // "folder") or the whole flattened subtree (scope "recursive",
+    // options-page setting) — regex search shows that whole scope
+    // unnarrowed (matches just marked, exactly like tabs mode's own ? never
+    // narrows the tab list), fuzzy narrows it down to matches sorted
+    // best-first. The scope "folder" + kind "regex" combination is the one
+    // case where visibleNodes ends up being the *exact same array
+    // reference* as currentFolder().children (baseNodes here, unmodified)
+    // rather than a newly-built one — see isSearchNarrowing(), which is
+    // what keeps editing fully functional in that specific combination.
+    function applySearch(query, kind) {
+      regexError = false;
+      matchRanges = null;
+      if (!query) {
+        visibleNodes = null;
+        matchNodes = null;
+        return;
+      }
+      const baseNodes = searchScope === "recursive" ? ensureFlatCache() : currentFolder()?.children || [];
+
+      if (kind === "regex") {
+        visibleNodes = baseNodes;
+        const testRe = compileRegex(query, "i");
+        if (!testRe) {
+          regexError = true;
+          matchNodes = new Set();
+          return;
+        }
+        matchNodes = new Set();
+        matchRanges = new Map();
+        for (const node of baseNodes) {
+          const title = node.title || "";
+          const url = node.url || "";
+          if (!testRe.test(`${title} ${url}`)) continue;
+          matchNodes.add(node);
+          matchRanges.set(node, {
+            title: findMatchRanges(compileRegex(query, "gi"), title),
+            url: findMatchRanges(compileRegex(query, "gi"), url)
+          });
+        }
+        return;
+      }
+
+      const scored = [];
+      for (const node of baseNodes) {
+        const score = fuzzyScore(query, `${node.title || ""} ${node.url || ""}`);
+        if (score !== null) scored.push({ node, score });
+      }
+      scored.sort((a, b) => b.score - a.score);
+      visibleNodes = scored.map((s) => s.node);
+      matchNodes = new Set(visibleNodes);
+    }
+
+    // Fully exits search state, reverting currentChildren() back to the
+    // current folder's real children — called on Escape (see handleKey)
+    // and after Enter/l descends into a matched folder.
+    function clearSearch() {
+      committedQuery = "";
+      committedKind = "fuzzy";
+      visibleNodes = null;
+      matchNodes = null;
+      matchRanges = null;
+      regexError = false;
+    }
+
+    // Used right after committing a regex (?) search — jump to the nearest
+    // match starting from (and including) the current cursor position,
+    // mirroring vim's own /pattern<Enter> and tabs-mode's identical
+    // function.
+    function jumpToNearestMatch() {
+      const children = currentChildren();
+      if (!children.length || !matchNodes || matchNodes.size === 0) return;
+      if (children[cursor] && matchNodes.has(children[cursor])) {
+        render();
+        return;
+      }
+      for (let i = 1; i <= children.length; i++) {
+        const idx = (cursor + i) % children.length;
+        if (matchNodes.has(children[idx])) {
+          cursor = idx;
+          break;
+        }
+      }
+      render();
+    }
+
+    // n/N — cycles the cursor among matchNodes specifically (skipping
+    // non-matching rows), with wraparound, same as tabs mode's own
+    // cycleMatch(). Falls back to plain wraparound-cycle-everything when no
+    // filter is active.
+    function cycleMatch(direction) {
+      const children = currentChildren();
+      if (!children.length) return;
+      const n = children.length;
+      const prev = cursor;
+      if (matchNodes && matchNodes.size > 0) {
+        for (let i = 1; i <= n; i++) {
+          const idx = (((cursor + direction * i) % n) + n) % n;
+          if (matchNodes.has(children[idx])) {
+            cursor = idx;
+            if (!ensureCursorInWindow()) updateCursor(prev);
+            return;
+          }
+        }
+        return;
+      }
+      cursor = ((cursor + direction) % n + n) % n;
+      if (!ensureCursorInWindow()) updateCursor(prev);
     }
 
     // True while viewing the synthetic tree root itself — the very first
@@ -614,6 +834,13 @@ window.VimscopePicker = (function () {
       if (index === cursor) classes.push("active");
       if (selectedNodes.has(node)) classes.push("selected");
       if (flashingNodes.has(node)) classes.push("flash");
+      // Reflects whichever kind is CURRENTLY active while typing (cmdMode
+      // "search"), otherwise the committed one — same reasoning as tabs
+      // mode's own regexActive (using committedKind alone missed live
+      // typing's own highlighting the first time a regex search ever ran).
+      const regexActive = (cmdMode === "search" ? searchKind : committedKind) === "regex";
+      const isMatch = regexActive && matchNodes && matchNodes.has(node);
+      if (isMatch) classes.push("match");
       // Left blank at render time, not computed here for every row — an
       // off-screen row's relative number is never useful until it's
       // actually visible, so computing Math.abs(index-cursor) and building
@@ -622,15 +849,27 @@ window.VimscopePicker = (function () {
       // immediately after by updateRelativeNumbers(), which is already
       // viewport-bounded — see render()'s tail.
       const relativeHtml = relativeNumbersEnabled ? `<span class="rownum relative"></span>` : "";
-      const title = escapeHtml(node.title || node.url || "(untitled)");
-      const suffix = node.children
-        ? `<span class="marker">${node.children.length} item${node.children.length === 1 ? "" : "s"}</span>`
-        : "";
+      const titleText = node.title || node.url || "(untitled)";
+      const ranges = isMatch && matchRanges ? matchRanges.get(node) : null;
+      const titleHtml = ranges
+        ? highlightRanges(titleText, node.title ? ranges.title : ranges.url)
+        : escapeHtml(titleText);
+      // Only ever populated for a node discovered via the recursive-scope
+      // flatten (see ensureFlatCache()) — undefined/empty for every direct
+      // child in normal, non-search browsing, so this never shows up
+      // outside of an active search. Combined with the item-count marker
+      // (rather than a second, separate marker span) matching this file's
+      // own convention elsewhere of joining multiple marker texts with " · ".
+      const path = visibleNodes ? flatPathOf.get(node) : null;
+      const markers = [];
+      if (path && path.length) markers.push(path.map((f) => f.title || "Bookmarks").join(" / "));
+      if (node.children) markers.push(`${node.children.length} item${node.children.length === 1 ? "" : "s"}`);
+      const markerHtml = markers.length ? `<span class="marker">${escapeHtml(markers.join(" · "))}</span>` : "";
       return `<div class="${classes.join(
         " "
       )}" data-index="${index}">${relativeHtml}<span class="rownum">${index + 1}</span>${iconHtmlLazy(
         node
-      )}<span class="bm-item-title">${title}</span>${suffix}</div>`;
+      )}<span class="bm-item-title">${titleHtml}</span>${markerHtml}</div>`;
     }
 
     function renderPreview() {
@@ -686,9 +925,26 @@ window.VimscopePicker = (function () {
       // getActionTargets()).
       const selectedHere = children.reduce((n, child) => n + (selectedNodes.has(child) ? 1 : 0), 0);
       const selectionLabel = selectedHere > 0 ? ` — ${selectedHere} selected` : "";
+      // Mirrors tabs mode's own filterLabel exactly: live-typing state
+      // (cmdMode "search") takes priority over the committed one, so
+      // typing shows its own match count immediately rather than a stale
+      // count left over from a previous committed search.
+      let filterLabel = "";
+      if (cmdMode === "search") {
+        if (searchKind === "regex" && regexError) {
+          filterLabel = " — invalid regex";
+        } else {
+          const n = matchNodes ? matchNodes.size : children.length;
+          filterLabel = ` — ${n} match${n === 1 ? "" : "es"}`;
+        }
+      } else if (committedQuery) {
+        const prefix = committedKind === "regex" ? "?" : "/";
+        const n = matchNodes ? matchNodes.size : children.length;
+        filterLabel = ` — filter ${prefix}${committedQuery} (${n} match${n === 1 ? "" : "es"})`;
+      }
       statusEl.textContent = `Vimscope — bookmarks — ${pathLabel} — ${children.length} item${
         children.length === 1 ? "" : "s"
-      }${selectionLabel}${bufferLabel}`;
+      }${filterLabel}${selectionLabel}${bufferLabel}`;
     }
 
     // Shows a message in place of the normal path/count status line until
@@ -1105,8 +1361,19 @@ window.VimscopePicker = (function () {
       const node = currentChildren()[cursor];
       if (!node) return;
       if (node.children) {
-        folderStack.push(node);
+        // flatPathOf only ever has entries while a search is actually
+        // active (visibleNodes non-null) — see its own declaration — so a
+        // matched folder found several levels deep (recursive-scope
+        // search) pushes its *entire* intermediate path, not just itself,
+        // keeping folderStack a valid, contiguous root-to-leaf chain the
+        // same way manual h/l navigation always would. Empty/undefined in
+        // normal (non-search) browsing, where node is always already a
+        // direct child, so this is exactly equivalent to the original
+        // folderStack.push(node) in that case.
+        const path = visibleNodes ? flatPathOf.get(node) || [] : [];
+        folderStack.push(...path, node);
         cursor = 0;
+        if (visibleNodes) clearSearch();
         render();
       } else if (node.url) {
         openBookmark(node.url);
@@ -1114,6 +1381,12 @@ window.VimscopePicker = (function () {
     }
 
     function ascend() {
+      // No coherent "go up one level" while a search is narrowing/covering
+      // the list — you're not looking at one well-defined folder's own
+      // children to begin with (especially under recursive scope). Escape
+      // already clears the search first (see handleKey); h simply doesn't
+      // also try to compose "go up" with that in one press.
+      if (isSearchNarrowing()) return;
       if (folderStack.length <= 1) return;
       const leaving = folderStack.pop();
       // leaving.id is null for a folder that only exists as a staged paste
@@ -1292,6 +1565,7 @@ window.VimscopePicker = (function () {
     function deleteRange(startIdx, endIdx, setBuffer) {
       const children = currentChildren();
       if (!children.length) return;
+      if (blockedBySearch()) return;
       if (atRootLevel()) {
         setStatusOverride(
           "Can't remove or reorder the top-level folders (Bookmarks Bar/Other Bookmarks/Mobile Bookmarks) — Chrome doesn't allow it"
@@ -1315,6 +1589,7 @@ window.VimscopePicker = (function () {
     // count both need a full render() here anyway, so the cursor advance
     // rides along in that same render.
     function toggleSelected() {
+      if (blockedBySearch()) return;
       const children = currentChildren();
       const node = children[cursor];
       if (!node) return;
@@ -1352,6 +1627,7 @@ window.VimscopePicker = (function () {
     // always is.
     function cutTargets(targets, setBuffer) {
       if (!targets.length) return;
+      if (blockedBySearch()) return;
       if (atRootLevel()) {
         setStatusOverride(
           "Can't remove or reorder the top-level folders (Bookmarks Bar/Other Bookmarks/Mobile Bookmarks) — Chrome doesn't allow it"
@@ -1512,6 +1788,7 @@ window.VimscopePicker = (function () {
     // free, since a node reference doesn't go stale when its neighbors shift.
     function pasteBuffer(before) {
       if (!buffer) return;
+      if (blockedBySearch()) return;
       if (atRootLevel()) {
         setStatusOverride(
           "Can't add items at the top level — only Bookmarks Bar/Other Bookmarks/Mobile Bookmarks can live here"
@@ -1700,6 +1977,7 @@ window.VimscopePicker = (function () {
     // for the same reason dd/x/D/p/P are (see atRootLevel()) — Chrome
     // rejects adding a child directly to the real tree root.
     function enterNewFolderMode() {
+      if (blockedBySearch()) return;
       if (atRootLevel()) {
         setStatusOverride(
           "Can't add a folder at the top level — only Bookmarks Bar/Other Bookmarks/Mobile Bookmarks can live here"
@@ -1716,6 +1994,49 @@ window.VimscopePicker = (function () {
     function exitCommandMode() {
       cmdBarEl.style.display = "none";
       container.focus();
+    }
+
+    // / and ? — a third cmd-bar purpose alongside ":" commands and "i"'s
+    // new-folder prompt, ported from tabs mode's identically-named
+    // function. searchKind tracks which of the two is currently being
+    // typed; committedQuery/committedKind (set by commitSearchMode()) are
+    // what's actually narrowing/highlighting the list once Enter is
+    // pressed and the bar closes.
+    function enterSearchMode(kind) {
+      cmdMode = "search";
+      searchKind = kind;
+      cmdPrefixEl.textContent = kind === "regex" ? "?" : "/";
+      cmdInputEl.value = committedKind === kind ? committedQuery : "";
+      cmdBarEl.style.display = "flex";
+      applySearch(cmdInputEl.value, searchKind);
+      if (searchKind === "fuzzy") cursor = 0;
+      render();
+      cmdInputEl.focus();
+    }
+
+    function onSearchCmdInput() {
+      applySearch(cmdInputEl.value, searchKind);
+      if (searchKind === "fuzzy") cursor = 0;
+      render();
+    }
+
+    function commitSearchMode() {
+      committedQuery = cmdInputEl.value;
+      committedKind = searchKind;
+      exitCommandMode();
+      applySearch(committedQuery, committedKind);
+      if (committedKind === "regex") {
+        jumpToNearestMatch();
+      } else {
+        cursor = 0;
+        render();
+      }
+    }
+
+    function cancelSearchMode() {
+      exitCommandMode();
+      applySearch(committedQuery, committedKind);
+      render();
     }
 
     function runCommand(cmd) {
@@ -1766,6 +2087,10 @@ window.VimscopePicker = (function () {
       event.stopPropagation();
       if (event.key === "Enter") {
         event.preventDefault();
+        if (cmdMode === "search") {
+          commitSearchMode();
+          return;
+        }
         const value = cmdInputEl.value.trim();
         const mode = cmdMode;
         exitCommandMode();
@@ -1773,6 +2098,10 @@ window.VimscopePicker = (function () {
         else runCommand(value);
       } else if (event.key === "Escape") {
         event.preventDefault();
+        if (cmdMode === "search") {
+          cancelSearchMode();
+          return;
+        }
         exitCommandMode();
       }
     }
@@ -2054,6 +2383,22 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           enterCommandMode();
           break;
+        case "/":
+          event.preventDefault();
+          enterSearchMode("fuzzy");
+          break;
+        case "?":
+          event.preventDefault();
+          enterSearchMode("regex");
+          break;
+        case "n":
+          event.preventDefault();
+          cycleMatch(1);
+          break;
+        case "N":
+          event.preventDefault();
+          cycleMatch(-1);
+          break;
         case "Enter":
           event.preventDefault();
           activateOrOpenAll();
@@ -2061,6 +2406,19 @@ window.VimscopePicker = (function () {
         case "Escape":
         case "q":
           event.preventDefault();
+          // A committed search narrowing/covering the list is cleared
+          // first, same "Escape backs out one layer at a time before
+          // actually closing" convention tabs mode's own closeOrClearState()
+          // already established — mirrors clearCommittedFilter() there,
+          // trying to keep the cursor on the same node post-clear.
+          if (visibleNodes !== null) {
+            const prevNode = currentChildren()[cursor] ?? null;
+            clearSearch();
+            const idx = prevNode ? currentChildren().indexOf(prevNode) : -1;
+            cursor = idx >= 0 ? idx : 0;
+            render();
+            break;
+          }
           requestClose();
           break;
       }
@@ -2105,6 +2463,9 @@ window.VimscopePicker = (function () {
 
     container.addEventListener("keydown", handleKey);
     cmdInputEl.addEventListener("keydown", handleCommandInputKey);
+    cmdInputEl.addEventListener("input", () => {
+      if (cmdMode === "search") onSearchCmdInput();
+    });
     load();
 
     return {

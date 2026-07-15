@@ -31,6 +31,13 @@ const DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD = 7;
 // original, always-been-there default. picker.js's load() reads this same
 // key directly to decide where bookmarks mode's folderStack starts.
 const START_FOLDER_KEY = "vimscopeStartFolderId";
+// Bookmarks mode's / and ? search — how far the search reaches from the
+// current folder. Never reaches parent folders either way. Default
+// "recursive" (current folder + all subfolders); "folder" limits it to the
+// current folder's own direct children only, same scope tabs mode's own
+// search has always had.
+const BOOKMARKS_SEARCH_SCOPE_KEY = "vimscopeBookmarksSearchScope";
+const DEFAULT_BOOKMARKS_SEARCH_SCOPE = "recursive";
 // Per-insert-family-key toggle (tabs mode) — see picker.js's own comment on
 // its copy of this key for the full rationale (independently configurable
 // per key, all six default on).
@@ -70,6 +77,7 @@ const openModeSelect = document.getElementById("open-mode");
 const openModeFallbackSelect = document.getElementById("open-mode-fallback");
 const openModeFallbackThresholdInput = document.getElementById("open-mode-fallback-threshold");
 const startFolderSelect = document.getElementById("start-folder");
+const bookmarksSearchScopeSelect = document.getElementById("bookmarks-search-scope");
 const ntpOverrideCheckbox = document.getElementById("ntp-override");
 const allWindowsToggleKeyInput = document.getElementById("all-windows-toggle-key");
 
@@ -203,6 +211,14 @@ allWindowsToggleKeyInput.addEventListener("input", () => {
   if (value) {
     chrome.storage.local.set({ [ALL_WINDOWS_TOGGLE_KEY_KEY]: value });
   }
+});
+
+chrome.storage.local.get(BOOKMARKS_SEARCH_SCOPE_KEY).then((result) => {
+  bookmarksSearchScopeSelect.value = result[BOOKMARKS_SEARCH_SCOPE_KEY] || DEFAULT_BOOKMARKS_SEARCH_SCOPE;
+});
+
+bookmarksSearchScopeSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [BOOKMARKS_SEARCH_SCOPE_KEY]: bookmarksSearchScopeSelect.value });
 });
 
 relativeNumbersCheckbox.addEventListener("change", () => {
