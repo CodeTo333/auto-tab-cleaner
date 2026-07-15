@@ -3778,13 +3778,14 @@ window.VimscopePicker = (function () {
           activateCursor();
           break;
         case "h":
-          // Single-window view only — a no-op if all-windows view is
-          // already on (turnOnAllWindowsView() itself early-returns in
-          // that case). Unlike bookmarks mode's own h (go up a folder
-          // level), tabs mode has no other use for h, so this can't
-          // collide with anything else here.
+          // A true toggle, same as Ctrl-o — turns all-windows view on from
+          // single-window view (cursor lands on the header you came from),
+          // or back off from all-windows view (cursor resets to the top).
+          // Unlike bookmarks mode's own h (go up a folder level), tabs
+          // mode has no other use for h, so this can't collide with
+          // anything else here.
           event.preventDefault();
-          turnOnAllWindowsView();
+          toggleAllWindowsView();
           break;
         case "Escape":
           event.preventDefault();
