@@ -143,9 +143,9 @@
         .bm-list-spacer {
           flex-shrink: 0;
         }
-        /* Folder-only right-hand preview — hidden (display:none, set by
-           renderFolderPreview()) unless the cursor row is a folder, in
-           which case it lists that folder's own children one level down. */
+        /* Right-hand preview pane — a folder row shows its own children
+           one level down; a bookmark row shows its url (see
+           renderFolderPreview()). */
         .bm-preview {
           flex: 1 1 50%;
           overflow-y: auto;
@@ -156,29 +156,29 @@
         .preview-row {
           opacity: 0.9;
         }
-        /* Small, fixed-max-height strip below .bm-layout showing the
-           cursor row's own full title/url, wrapped rather than truncated
-           — a bookmark's url used to only ever show unwrapped in
-           .bm-preview above, which never actually solved reading a long
-           one in full. flex: 0 0 auto so it only ever takes the space its
-           own (capped) content needs, never competing with .bm-layout for
-           room. */
+        /* Small, fixed-height (one line each) strip below .bm-layout
+           showing the cursor row's own title/url — truncated with an
+           ellipsis rather than wrapped, so it never grows beyond two
+           lines regardless of how long either one is. flex: 0 0 auto so
+           it only ever takes that fixed space, never competing with
+           .bm-layout for room. */
         .bm-detail {
           flex: 0 0 auto;
-          max-height: 4.5em;
-          overflow-y: auto;
           padding-top: 6px;
           border-top: 1px solid #45475a;
           font-size: 12px;
         }
+        .bm-detail-title,
+        .bm-detail-url {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
         .bm-detail-title {
           font-weight: bold;
-          overflow-wrap: break-word;
         }
         .bm-detail-url {
           opacity: 0.6;
-          overflow-wrap: break-word;
-          word-break: break-all;
         }
         .bm-icon {
           flex: 0 0 auto;

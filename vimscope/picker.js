@@ -8,7 +8,7 @@ window.VimscopePicker = (function () {
   const SELECTION_COLOR_KEY = "vimscopeSelectionColor";
   const DEFAULT_SELECTION_COLOR = "#cba6f7";
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
-  // Folder-only right-hand preview (see renderFolderPreview()) — not an
+  // Right-hand preview pane (see renderFolderPreview()) — not an
   // options-page setting, just a fixed sanity cap so hovering a folder with
   // hundreds of children doesn't rebuild that many favicon <img>s on every
   // single cursor move.
@@ -588,7 +588,7 @@ window.VimscopePicker = (function () {
       </div>
       <div class="bm-layout">
         <div class="bm-list"></div>
-        <div class="bm-preview" style="display:none"></div>
+        <div class="bm-preview"></div>
       </div>
       <div class="bm-detail"></div>
     `
@@ -800,7 +800,7 @@ window.VimscopePicker = (function () {
       return folderStack.length === 1;
     }
 
-    // Eager — used only by the folder-only preview pane, which is already
+    // Eager — used only by the preview pane's folder-children rows, already
     // capped at FOLDER_PREVIEW_MAX_ITEMS rows, small enough that loading all
     // of it immediately is fine.
     function iconHtml(node) {
@@ -869,10 +869,11 @@ window.VimscopePicker = (function () {
       )}<span class="bm-item-title">${titleHtml}</span>${markerHtml}</div>`;
     }
 
-    // Small, non-interactive strip at the bottom showing the cursor row's
-    // own full title/url, wrapped rather than truncated — a bookmark's
-    // bare url used to show unwrapped in the right-hand preview pane below,
-    // which never actually solved "let me read a long one in full."
+    // Small, non-interactive strip at the bottom, one line each for the
+    // cursor row's title and url, truncated with an ellipsis rather than
+    // wrapped if either doesn't fit — an at-a-glance companion to the
+    // right-hand preview pane, which shows the same info but can be a
+    // whole level of navigation away visually.
     function renderDetail() {
       const node = currentChildren()[cursor];
       if (!node) {
@@ -886,19 +887,21 @@ window.VimscopePicker = (function () {
       setHTML(detailEl, `${titleHtml}<div class="bm-detail-url">${subtitle}</div>`);
     }
 
-    // Right-hand pane, folders only — shows the cursor row's own children
-    // one level down, live as the cursor moves. Hidden entirely (rather
-    // than shown empty) for a bookmark row, since a bookmark has nothing
-    // "one level down" to preview; its own title/url is what renderDetail()
-    // above is for.
+    // Right-hand pane — for a folder row, shows its own children one level
+    // down, live as the cursor moves; for a bookmark row, shows its url
+    // (renderDetail() above shows the same url too, wrapped instead of
+    // truncated, so a long one is still readable in full even though this
+    // pane itself still truncates single-line).
     function renderFolderPreview() {
       const node = currentChildren()[cursor];
-      if (!node || !node.children) {
-        previewEl.style.display = "none";
-        setHTML(previewEl, "");
+      if (!node) {
+        setHTML(previewEl, `<div class="empty">—</div>`);
         return;
       }
-      previewEl.style.display = "";
+      if (!node.children) {
+        setHTML(previewEl, `<div class="empty">${escapeHtml(node.url || "")}</div>`);
+        return;
+      }
       if (!node.children.length) {
         setHTML(previewEl, `<div class="empty">Empty folder</div>`);
         return;
