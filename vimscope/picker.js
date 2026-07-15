@@ -153,6 +153,25 @@ window.VimscopePicker = (function () {
   // treat null as "fall back to a plain scrollIntoView({block:'nearest'})",
   // the original, unadjusted behavior.
   //
+  // cursorOffsetTop/cursorHeight are the cursor row's REAL, measured
+  // position and height within the scrollable content (see callers — both
+  // derived from the actual DOM element, via getBoundingClientRect, not
+  // computed as cursorIndex * rowH). This matters specifically for
+  // bookmarks mode's large-folder virtualization: an estimated rowH
+  // multiplied out across hundreds of rows compounds any sub-pixel
+  // measurement error into something large enough to visibly cut off the
+  // last row or two once scrolled "all the way down" (confirmed live,
+  // 747-item folder) — measuring the cursor row directly has no such
+  // compounding, regardless of folder size. Likewise, scrollHeight is the
+  // real, browser-measured total scrollable height (accurate even under
+  // virtualization, since the spacer <div>s' real rendered heights sum
+  // with the real rows' real heights to produce it) rather than our own
+  // totalCount * rowH guess — used for the boundary clamp so "scrolled all
+  // the way down" is always the browser's own real max, never short of it.
+  // rowH is still needed, but only to convert "scrolloff rows of margin"
+  // into a pixel distance — a much smaller, non-compounding source of
+  // imprecision than using it for the cursor's own absolute position.
+  //
   // A large scrolloff (e.g. 999, "always centered") isn't handled as a
   // separate special case — it falls out of the same formula. Once
   // `scrolloff * 2 + 1` can't fit inside the viewport's row count at all
@@ -165,16 +184,24 @@ window.VimscopePicker = (function () {
   // taken here too — both branches still go through the same final clamp
   // to [0, maxScrollTop], which is what correctly stops the cursor from
   // "centering" past the actual start/end of the list.
-  function computeScrolloffScrollTop(cursorIndex, totalCount, rowH, viewportHeight, scrolloff, currentScrollTop) {
+  function computeScrolloffScrollTop(
+    cursorOffsetTop,
+    cursorHeight,
+    scrollHeight,
+    viewportHeight,
+    scrolloff,
+    currentScrollTop,
+    rowH
+  ) {
     if (!rowH || scrolloff <= 0) return null;
     const viewportRows = Math.max(1, Math.round(viewportHeight / rowH));
-    const cursorTop = cursorIndex * rowH;
-    const cursorBottom = cursorTop + rowH;
-    const maxScrollTop = Math.max(0, totalCount * rowH - viewportHeight);
+    const cursorTop = cursorOffsetTop;
+    const cursorBottom = cursorOffsetTop + cursorHeight;
+    const maxScrollTop = Math.max(0, scrollHeight - viewportHeight);
 
     let desired;
     if (scrolloff * 2 + 1 >= viewportRows) {
-      desired = cursorTop - Math.floor((viewportHeight - rowH) / 2);
+      desired = cursorTop - Math.floor((viewportHeight - cursorHeight) / 2);
     } else {
       desired = currentScrollTop;
       const minTopMargin = cursorTop - scrolloff * rowH;
@@ -183,6 +210,14 @@ window.VimscopePicker = (function () {
       if (desired < minBottomMargin) desired = minBottomMargin;
     }
     return Math.max(0, Math.min(maxScrollTop, desired));
+  }
+
+  // Real pixel offset of el's top edge within listEl's scrollable content
+  // — works regardless of CSS positioning context (unlike el.offsetTop,
+  // which is relative to the nearest positioned ancestor, not necessarily
+  // listEl itself).
+  function measureOffsetTop(el, listEl) {
+    return el.getBoundingClientRect().top - listEl.getBoundingClientRect().top + listEl.scrollTop;
   }
 
   // Lightweight fzf-style fuzzy subsequence scorer: query chars must appear
@@ -671,14 +706,23 @@ window.VimscopePicker = (function () {
     function scrollActiveIntoView() {
       const el = rowEls[cursor];
       if (!el) return;
+      // Skips straight to scrollIntoView when scrolloff is off (the
+      // default) without ever calling measureOffsetTop() — that forces a
+      // synchronous layout read, no reason to pay for it on every single
+      // cursor move when the result would just be discarded anyway.
+      if (scrolloff <= 0) {
+        el.scrollIntoView({ block: "nearest" });
+        return;
+      }
       const rowH = cachedRowHeight || el.offsetHeight;
       const newScrollTop = computeScrolloffScrollTop(
-        cursor,
-        currentChildren().length,
-        rowH,
+        measureOffsetTop(el, listEl),
+        el.offsetHeight,
+        listEl.scrollHeight,
         listEl.clientHeight,
         scrolloff,
-        listEl.scrollTop
+        listEl.scrollTop,
+        rowH
       );
       if (newScrollTop === null) el.scrollIntoView({ block: "nearest" });
       else listEl.scrollTop = newScrollTop;
@@ -754,13 +798,49 @@ window.VimscopePicker = (function () {
     }
 
     // If the cursor just moved outside the currently-rendered window,
+    // How many rows of REAL rendered content scrolloff actually needs on
+    // either side of the cursor to avoid ever showing blank spacer space
+    // instead — capped the same way computeScrolloffScrollTop()'s own
+    // centering fallback is (a scrolloff bigger than the viewport can't
+    // need more real margin than roughly half the viewport anyway, however
+    // large the setting itself is). +1 for a little headroom. 0 when
+    // scrolloff is off, matching the original cursor-only check exactly.
+    function requiredVisualMargin() {
+      if (scrolloff <= 0) return 0;
+      const rowH = cachedRowHeight || FALLBACK_ROW_HEIGHT;
+      const viewportRows = Math.max(1, Math.round((listEl.clientHeight || 0) / rowH));
+      return Math.min(scrolloff, Math.ceil(viewportRows / 2)) + 1;
+    }
+
     // rebuild it (centered on the new cursor) and return true — callers
     // skip the updateCursor() fast path in that case, since render()
     // already did everything a rebuild needs (scroll, relative numbers,
     // favicons, preview, status). Returns false when the existing window
     // still covers the cursor, meaning the fast path applies as normal.
+    //
+    // Checking only "is the cursor itself inside the window" (the original
+    // condition) isn't enough once scrolloff is active: scrolloff/centering
+    // wants real rendered rows some distance *around* the cursor too, not
+    // just the cursor's own row. If the cursor is still technically inside
+    // the window but close enough to its edge that scrolloff's margin would
+    // reach past it, the rows needed for that margin don't exist yet
+    // (that's blank spacer space, not real DOM) — visible on a large,
+    // virtualized folder as the "N rows above" count shrinking as you
+    // approach the edge, then the area going fully blank, until the cursor
+    // itself finally crosses the boundary and a rebuild snaps everything
+    // back. requiredVisualMargin() (0 when scrolloff is off) closes that
+    // gap by triggering the same rebuild slightly earlier — before
+    // scrolloff ever needs to show a row that isn't real yet — while
+    // skipping the check entirely at the true start/end of the folder
+    // (windowStart === 0 / windowEnd === n - 1), where there's nothing
+    // further to reveal regardless of margin, and re-rebuilding there on
+    // every keystroke would just be wasted work.
     function ensureCursorInWindow() {
-      if (cursor < windowStart || cursor > windowEnd) {
+      const margin = requiredVisualMargin();
+      const n = currentChildren().length;
+      const needsEarlierTop = windowStart > 0 && cursor - margin < windowStart;
+      const needsEarlierBottom = windowEnd < n - 1 && cursor + margin > windowEnd;
+      if (cursor < windowStart || cursor > windowEnd || needsEarlierTop || needsEarlierBottom) {
         render();
         return true;
       }
@@ -2469,14 +2549,23 @@ window.VimscopePicker = (function () {
     function scrollActiveIntoView() {
       const el = rowEls[cursor];
       if (!el) return;
+      // Skips straight to scrollIntoView when scrolloff is off (the
+      // default) without ever calling measureOffsetTop() — that forces a
+      // synchronous layout read, no reason to pay for it on every single
+      // cursor move when the result would just be discarded anyway.
+      if (scrolloff <= 0) {
+        el.scrollIntoView({ block: "nearest" });
+        return;
+      }
       const rowH = el.offsetHeight;
       const newScrollTop = computeScrolloffScrollTop(
-        cursor,
-        visibleTabs.length,
+        measureOffsetTop(el, listEl),
         rowH,
+        listEl.scrollHeight,
         listEl.clientHeight,
         scrolloff,
-        listEl.scrollTop
+        listEl.scrollTop,
+        rowH
       );
       if (newScrollTop === null) el.scrollIntoView({ block: "nearest" });
       else listEl.scrollTop = newScrollTop;

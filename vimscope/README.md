@@ -110,6 +110,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Changed**: all-windows view no longer carries over between picker opens — leaving it on and closing the picker used to mean the next time you opened it, it opened straight into all-windows view again. Now every fresh open always starts single-window, scoped to whichever window you opened it from, regardless of how you last left it. `Ctrl-o`/`h` still toggle it live within a session exactly as before.
 
+**Fixed two real bugs during testing**, both on a large (747-item) bookmarks folder with `scrolloff` set to `999`: scrolling all the way to the bottom still cut off the last row or two (an accumulated rounding error from estimating positions instead of measuring the real ones — compounds enough over hundreds of rows to visibly clip content); and scrolling back up from the bottom showed a shrinking, then blank, margin above the cursor every ~50 rows before snapping back to normal, with a noticeable lag each time. Both are fixed — the same 747-item folder now scrolls and centers correctly and smoothly from top to bottom.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status
