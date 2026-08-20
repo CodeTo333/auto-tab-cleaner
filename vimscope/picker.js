@@ -1308,8 +1308,15 @@ window.VimscopePicker = (function () {
       if (!ensureCursorInWindow()) updateCursor(prev);
     }
 
+    // requestClose() (not onRequestClose() directly) — same q/Esc close path,
+    // so a bookmark opened with staged edits still pending (dd/x from
+    // earlier in the same visit, not yet :w'd) gets the same treatment
+    // closing any other way already gets: a clean quit closes immediately,
+    // a non-destructive staged move/paste auto-saves first, and a pending
+    // delete warns instead of silently discarding it. Shared by both Enter
+    // and l on a bookmark row (descend()), since both call this directly.
     function openBookmark(url) {
-      chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: true }, () => onRequestClose());
+      chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: true }, () => requestClose());
     }
 
     function collectBookmarkUrls(node) {
@@ -1359,14 +1366,15 @@ window.VimscopePicker = (function () {
     // a bulk selection" (the flattened union of every selected node's
     // entries) — see activateOrOpenAll().
     //
-    // closeAfter defaults to true (opening something and leaving, same as
-    // Enter/l on a single row) — but the bulk-selection caller passes
-    // false: those tabs were opened alongside whatever else you were doing
-    // in the folder (dd/x-ing other rows to clean it up, say), and closing
-    // out from under that would leave any still-staged edits uncommitted
-    // with no chance to :w them. Left open, render()s away the now-cleared
-    // selection and a brief status message confirms what happened instead.
-    function openEntries(entries, { closeAfter = true } = {}) {
+    // Closes via requestClose(), not onRequestClose() directly — same
+    // reasoning as openBookmark() above: a folder or selection opened while
+    // staged edits are still pending (unsaved dd/x from earlier in the
+    // visit) shouldn't silently discard them just because Enter also opens
+    // something. render() first either way, so the now-cleared selection
+    // (for the bulk-selection caller) shows correctly regardless of whether
+    // requestClose() ends up closing immediately, auto-saving first, or
+    // staying open to warn about a pending delete.
+    function openEntries(entries) {
       if (!entries.length) return;
       const mode = entries.length >= openModeFallbackThreshold ? openModeFallback : openMode;
       Promise.all(
@@ -1387,17 +1395,13 @@ window.VimscopePicker = (function () {
             })
         )
       ).then(() => {
-        if (closeAfter) {
-          onRequestClose();
-          return;
-        }
         // The picker itself may have been torn down (e.g. the user closed
         // it some other way) while these tabs were still being created —
         // same guard used after the :w save round-trip, for the same
-        // reason: nothing left here to safely render() or show a status on.
+        // reason: nothing left here to safely render()/requestClose() on.
         if (destroyed) return;
         render();
-        setStatusOverride(`Opened ${entries.length} tab${entries.length === 1 ? "" : "s"}.`);
+        requestClose();
       });
     }
 
@@ -1478,7 +1482,7 @@ window.VimscopePicker = (function () {
           // actually opened, not the whole Set, so an unrelated selection
           // sitting in some other folder survives.
           selected.forEach((n) => selectedNodes.delete(n));
-          openEntries(selected.flatMap(collectBookmarkEntries), { closeAfter: false });
+          openEntries(selected.flatMap(collectBookmarkEntries));
           return;
         }
         const entries = selected.flatMap(collectBookmarkEntries);
@@ -1495,7 +1499,7 @@ window.VimscopePicker = (function () {
           }, CHORD_TIMEOUT_MS * 3);
         } else {
           selected.forEach((n) => selectedNodes.delete(n));
-          openEntries(entries, { closeAfter: false });
+          openEntries(entries);
         }
         return;
       }
