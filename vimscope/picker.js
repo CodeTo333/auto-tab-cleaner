@@ -1730,6 +1730,36 @@ window.VimscopePicker = (function () {
       const children = currentChildren();
       pushUndoSnapshot([currentFolder()]);
       const targetSet = new Set(targets);
+      // Pick, by identity, which surviving node the cursor should land on
+      // — captured before the splice below removes anything. A naive
+      // "clamp the old numeric index to the new (shorter) length" (the
+      // previous approach) has no relationship to where the cursor
+      // actually was once a scattered Space selection deletes rows from
+      // all over the list, not just a contiguous block after it — it
+      // tends to land the cursor far past where the eye was, often at the
+      // very bottom. If the cursor's own row survives (wasn't selected),
+      // stay on it; otherwise prefer the nearest surviving row below,
+      // falling back to the nearest surviving row above if everything
+      // below is also being removed — never a row that's about to
+      // disappear along with it.
+      let anchorNode = children[cursor];
+      if (anchorNode && targetSet.has(anchorNode)) {
+        anchorNode = null;
+        for (let i = cursor + 1; i < children.length; i++) {
+          if (!targetSet.has(children[i])) {
+            anchorNode = children[i];
+            break;
+          }
+        }
+        if (!anchorNode) {
+          for (let i = cursor - 1; i >= 0; i--) {
+            if (!targetSet.has(children[i])) {
+              anchorNode = children[i];
+              break;
+            }
+          }
+        }
+      }
       for (let i = children.length - 1; i >= 0; i--) {
         if (targetSet.has(children[i])) children.splice(i, 1);
       }
@@ -1740,7 +1770,8 @@ window.VimscopePicker = (function () {
       // would otherwise silently wipe out an unrelated selection sitting in
       // some other folder that this action never touched.
       targets.forEach((n) => selectedNodes.delete(n));
-      cursor = Math.min(cursor, Math.max(0, children.length - 1));
+      const anchorIdx = anchorNode ? children.indexOf(anchorNode) : -1;
+      cursor = anchorIdx >= 0 ? anchorIdx : Math.min(cursor, Math.max(0, children.length - 1));
       render();
     }
 
