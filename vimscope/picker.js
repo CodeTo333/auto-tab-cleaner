@@ -466,9 +466,14 @@ window.VimscopePicker = (function () {
     let saveInFlight = null;
     // The folder node awaiting a second Enter to confirm opening all its
     // (recursively counted) bookmarks as tabs — null when nothing's
-    // pending. See activateOrOpenAll().
+    // pending. Also doubles for the bulk-selection case (Enter with a
+    // non-empty selection): set to BULK_OPEN_SELECTION, a sentinel that can
+    // never match a real node by identity, instead of any specific node,
+    // since the confirmation there isn't tied to one row. See
+    // activateOrOpenAll().
     let pendingBulkOpenConfirm = null;
     let pendingBulkOpenConfirmTimer = null;
+    const BULK_OPEN_SELECTION = Symbol("bulk-open-selection");
     // True while a D awaits a second D to confirm deleting more than
     // bulkDeleteConfirmThreshold (recursively counted) bookmarks — a simple
     // boolean rather than an object-identity check like
@@ -1349,9 +1354,11 @@ window.VimscopePicker = (function () {
     // fully, but switch to cached placeholders once it's 7+ tabs"). This is
     // independent of, and can fire alongside, the bulk-open-confirm warning
     // above (activateOrOpenAll()) — a folder can need both a confirmation
-    // *and* end up using the fallback strategy, or either alone.
-    function openAllInFolder(node) {
-      const entries = collectBookmarkEntries(node);
+    // *and* end up using the fallback strategy, or either alone. Shared by
+    // both "Enter on a folder" (a single node's own entries) and "Enter on
+    // a bulk selection" (the flattened union of every selected node's
+    // entries) — see activateOrOpenAll().
+    function openEntries(entries) {
       if (!entries.length) return;
       const mode = entries.length >= openModeFallbackThreshold ? openModeFallback : openMode;
       Promise.all(
@@ -1372,6 +1379,10 @@ window.VimscopePicker = (function () {
             })
         )
       ).then(() => onRequestClose());
+    }
+
+    function openAllInFolder(node) {
+      openEntries(collectBookmarkEntries(node));
     }
 
     function descend() {
@@ -1426,8 +1437,49 @@ window.VimscopePicker = (function () {
     // the *same* folder within the window actually opens it. Moving to a
     // different folder, or any other key, cancels the pending confirmation
     // (handled in handleKey) rather than accidentally confirming it later.
+    //
+    // With a non-empty bulk selection (Space), Enter instead opens every
+    // selected node's bookmarks — each selected folder recursively, each
+    // selected bookmark itself — as one batch, same confirmation threshold
+    // and same second-Enter-to-confirm convention, just keyed off the
+    // BULK_OPEN_SELECTION sentinel instead of a specific node's identity
+    // (a selection isn't one row that could stay put across two presses,
+    // so there's nothing more specific to compare against). This takes
+    // priority over the single-row behavior below, same as dd/x/yy already
+    // prefer the selection via getActionTargets() when one exists.
     function activateOrOpenAll() {
-      const node = currentChildren()[cursor];
+      const children = currentChildren();
+      const selected = children.filter((n) => selectedNodes.has(n));
+      if (selected.length) {
+        if (pendingBulkOpenConfirm === BULK_OPEN_SELECTION) {
+          clearTimeout(pendingBulkOpenConfirmTimer);
+          pendingBulkOpenConfirm = null;
+          // Same reasoning as cutTargets/yankTargets: only clear what was
+          // actually opened, not the whole Set, so an unrelated selection
+          // sitting in some other folder survives.
+          selected.forEach((n) => selectedNodes.delete(n));
+          openEntries(selected.flatMap(collectBookmarkEntries));
+          return;
+        }
+        const entries = selected.flatMap(collectBookmarkEntries);
+        if (!entries.length) return;
+        if (entries.length > bulkOpenConfirmThreshold) {
+          pendingBulkOpenConfirm = BULK_OPEN_SELECTION;
+          setStatusOverride(
+            `This will open ${entries.length} tabs — press Enter again to confirm, or any other key to cancel`
+          );
+          pendingBulkOpenConfirmTimer = setTimeout(() => {
+            pendingBulkOpenConfirm = null;
+            clearStatusOverride();
+            updateStatus();
+          }, CHORD_TIMEOUT_MS * 3);
+        } else {
+          selected.forEach((n) => selectedNodes.delete(n));
+          openEntries(entries);
+        }
+        return;
+      }
+      const node = children[cursor];
       if (!node) return;
       if (node.children) {
         if (pendingBulkOpenConfirm === node) {
