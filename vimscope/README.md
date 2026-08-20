@@ -132,6 +132,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Fixed a real bug during testing, at explicit request**: deleting a large, scattered `Space` selection with `dd`/`x` could leave the cursor (and the view along with it) way below both the top-most and bottom-most deleted row, nowhere near where you'd actually been looking. Now, if the cursor's own row wasn't part of what got deleted, it stays exactly where it was; if it was, the cursor lands on the nearest surviving row below it, or the nearest surviving row above if nothing survives below — never on something that also just got deleted.
 
+**Fixed a real bug reported live**: `dd`/`x`/`Space` in bookmarks mode would sometimes leave one or more visible favicons stuck as blank white boxes — the only fix used to be leaving the folder and coming back. A favicon was being marked "loaded" the instant it started loading rather than once it actually finished, so an occasional stalled request (more likely when these three keys get pressed rapidly in a row) never got retried. It now retries automatically the next time that row's on screen, no folder round-trip needed.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status

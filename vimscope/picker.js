@@ -380,6 +380,15 @@ window.VimscopePicker = (function () {
     // top" from "just a same-folder window rebuild, keep going from where
     // the fill already got to."
     let idleFillFolderId = null;
+    // How many children the folder had the last time idleFillIndex was
+    // (re)based — a dd/x/paste/undo/redo changes the folder's own child
+    // count without changing idleFillFolderId, and idleFillIndex is a
+    // plain array position, not a node identity — after a splice it no
+    // longer points at the same node it did before, so progress has to
+    // restart rather than silently walking mismatched rows (or, worse,
+    // stopping early forever if the new count is shorter than however far
+    // the walk had already gotten).
+    let idleFillChildrenLength = -1;
 
     // --- Staged editing (dd/yy/p/P, :w/:wq/:q/:q!) ---
     //
@@ -1062,13 +1071,17 @@ window.VimscopePicker = (function () {
       updateRelativeNumbers(); // fills in the blank spans left by renderRow(), viewport-bounded
       loadFaviconsInViewport();
 
-      // Only a genuine folder change restarts the idle-fill walk from the
-      // top — a same-folder window rebuild (cursor moved far enough to
-      // need a new window) should pick up the background fill where it
-      // left off, not throw away that progress.
+      // A genuine folder change, or the child count changing within the
+      // same folder (dd/x/paste/undo/redo), both restart the idle-fill
+      // walk from the top — only a same-folder window rebuild with the
+      // same count (cursor moved far enough to need a new window, nothing
+      // actually added/removed) picks up the background fill where it
+      // left off, since idleFillIndex is a plain array position and a
+      // splice invalidates what it used to point at.
       const folderId = currentFolder()?.id ?? null;
-      if (folderId !== idleFillFolderId) {
+      if (folderId !== idleFillFolderId || n !== idleFillChildrenLength) {
         idleFillFolderId = folderId;
+        idleFillChildrenLength = n;
         idleFillIndex = 0;
       }
       scheduleIdleFill();
@@ -1141,12 +1154,45 @@ window.VimscopePicker = (function () {
       return faviconImgEls[i];
     }
 
+    // Marks an <img> "loaded" only once the browser actually confirms it
+    // (a real `load` event), not the instant `src` is assigned — assigning
+    // `src` and having it actually resolve to a painted image turned out
+    // not to be the same thing often enough to matter here: a row deleted
+    // or selected/deselected in quick succession (dd/x/Space, especially
+    // spammed rapidly) tears down and recreates every row's <img> in the
+    // window on every single render(), and occasionally one of those fresh
+    // elements' requests would silently never resolve, leaving a blank 1x1
+    // placeholder behind that nothing ever retried — since the old
+    // fire-and-forget version stamped dataset.loaded="1" unconditionally
+    // right after the assignment, no future loadFaviconsInViewport()/
+    // updateCursor() pass ever tried again for that element, and the only
+    // way to actually get a fresh element (and thus a fresh attempt) was
+    // leaving and re-entering the folder. Now a stalled or failed request
+    // (`error`) clears the in-flight marker instead of leaving it stuck,
+    // so the very next viewport check retries it — no folder round-trip
+    // needed. dataset.loading guards against re-issuing the request while
+    // one's already genuinely in flight for this element.
     function loadFavicon(img) {
-      if (!img || img.dataset.loaded) return;
+      if (!img || img.dataset.loaded || img.dataset.loading) return;
       const src = img.dataset.faviconSrc;
       if (!src) return;
+      img.dataset.loading = "1";
+      img.addEventListener(
+        "load",
+        () => {
+          img.dataset.loaded = "1";
+          delete img.dataset.loading;
+        },
+        { once: true }
+      );
+      img.addEventListener(
+        "error",
+        () => {
+          delete img.dataset.loading;
+        },
+        { once: true }
+      );
       img.src = src;
-      img.dataset.loaded = "1";
     }
 
     // Computes the row-index range currently within the scroll viewport
@@ -1201,7 +1247,9 @@ window.VimscopePicker = (function () {
         if (node.url) {
           const img = getFaviconImg(idleFillIndex);
           if (img) {
-            if (!img.dataset.loaded) loadFavicon(img);
+            // loadFavicon() already guards on dataset.loaded/dataset.loading
+            // internally — no need to duplicate that check here.
+            loadFavicon(img);
           } else {
             const warmer = new Image();
             warmer.src = faviconUrlFor(node.url);
