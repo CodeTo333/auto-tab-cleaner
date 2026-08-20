@@ -134,6 +134,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Fixed a real bug reported live**: `dd`/`x`/`Space` in bookmarks mode would sometimes leave one or more visible favicons stuck as blank white boxes — the only fix used to be leaving the folder and coming back. A favicon was being marked "loaded" the instant it started loading rather than once it actually finished, so an occasional stalled request (more likely when these three keys get pressed rapidly in a row) never got retried. It now retries automatically the next time that row's on screen, no folder round-trip needed.
 
+**Fixed a second, unrelated favicon bug reported live**: `G`, or a big count-jump like `565j`/`566j`, landing on one of the very last rows of a large folder would leave that row's own favicon permanently blank — but never `j`/`k`/`Ctrl-d`/`Ctrl-u`, however fast, and never a jump landing a couple of rows earlier. Root cause was a rounding error in figuring out which rows count as "on screen" for favicon-loading purposes, specifically at the very bottom of a large, virtualized folder (a case that a previous fix — see the scrolloff bugfix entry above — already ran into once for the scroll position itself, but hadn't been applied to favicon loading). Fixed the same way: measuring the real position of a row instead of estimating it.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status

@@ -1200,14 +1200,35 @@ window.VimscopePicker = (function () {
     // and favicon loading, since both only ever care about what's
     // currently visible-ish. Returns null if there's nothing to compute
     // against yet.
+    //
+    // Anchored on rowEls[windowStart]'s REAL measured position (via
+    // measureOffsetTop(), the same helper computeScrolloffScrollTop()'s own
+    // fix already uses), not an assumed windowStart * rowH — see that
+    // function's own comment for the general problem: an estimated rowH
+    // multiplied out across hundreds of rows (windowStart is easily in the
+    // hundreds, once virtualized) compounds any sub-pixel measurement
+    // error into something large enough to matter. There, it visibly cut
+    // off the last row or two on screen; here, the equivalent error
+    // instead silently excludes the last row or two from this *computed*
+    // range — the row is still really on screen, but loadFaviconsInViewport()
+    // never gets told to load it, so it's stuck at its blank placeholder
+    // until something else (a subsequent, differently-positioned render())
+    // happens to include it. Confirmed live: G, or any big jump that lands
+    // the cursor on one of the last couple of rows in a large folder, would
+    // leave that row's own favicon blank; ordinary j/k/Ctrl-d/Ctrl-u never
+    // moves far enough in one step for the compounded error to matter.
+    // Anchoring the whole calculation on the window's own first *real* row
+    // instead of index 0 keeps the remaining rowH division scoped to the
+    // small, non-compounding distance from that known-real point to the
+    // current scroll position.
     function computeViewportRange(buffer) {
-      // cachedRowHeight, not a measurement off rowEls[0] — row 0 may not
-      // even be in the currently-rendered window once virtualized.
       const rowH = cachedRowHeight;
-      if (!rowH || !rowEls.length) return null;
+      const anchorEl = rowEls[windowStart];
+      if (!rowH || !rowEls.length || !anchorEl) return null;
+      const relativeTop = listEl.scrollTop - measureOffsetTop(anchorEl, listEl);
       return {
-        start: Math.max(windowStart, Math.floor(listEl.scrollTop / rowH) - buffer),
-        end: Math.min(windowEnd, Math.ceil((listEl.scrollTop + listEl.clientHeight) / rowH) + buffer)
+        start: Math.max(windowStart, windowStart + Math.floor(relativeTop / rowH) - buffer),
+        end: Math.min(windowEnd, windowStart + Math.ceil((relativeTop + listEl.clientHeight) / rowH) + buffer)
       };
     }
 
