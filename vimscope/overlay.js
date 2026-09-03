@@ -29,10 +29,18 @@
           font-size: 14px;
         }
         .card {
-          width: 640px;
-          max-width: 90vw;
-          height: 420px;
-          max-height: 80vh;
+          /* Percentage-of-viewport by default (options page: "Picker
+             width/height"), not a fixed pixel box — a fixed box visibly
+             grows relative to the page the more you zoom in, since zooming
+             shrinks the viewport in CSS px while a fixed px size stays put.
+             min/max-* below are just a sanity clamp so an extreme setting
+             (or a tiny/huge viewport) can't collapse or blow out the UI. */
+          width: var(--vimscope-picker-width, 50vw);
+          min-width: 420px;
+          max-width: 98vw;
+          height: var(--vimscope-picker-height, 55vh);
+          min-height: 280px;
+          max-height: 95vh;
           background: #1e1e2e;
           color: #cdd6f4;
           border-radius: 8px;

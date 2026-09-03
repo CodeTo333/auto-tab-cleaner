@@ -7,6 +7,18 @@ window.VimscopePicker = (function () {
   const DEFAULT_RELATIVE_NUMBER_COLOR = "#f38ba8";
   const SELECTION_COLOR_KEY = "vimscopeSelectionColor";
   const DEFAULT_SELECTION_COLOR = "#cba6f7";
+  // Overlay .card size (see overlay.js's --vimscope-picker-width/height
+  // custom properties), as a percentage of the viewport rather than a fixed
+  // pixel box — a fixed px size visibly grows relative to the page the more
+  // you zoom in, since zooming shrinks the viewport in CSS px while the
+  // fixed box stays put; a vw/vh-based size stays proportional regardless.
+  // Only meaningful for the in-page overlay — popup.html (the fallback
+  // window on pages that block content scripts) is a separate real OS
+  // window sized in background.js instead, unaffected by page zoom.
+  const WIDTH_PERCENT_KEY = "vimscopeWidthPercent";
+  const DEFAULT_WIDTH_PERCENT = 50;
+  const HEIGHT_PERCENT_KEY = "vimscopeHeightPercent";
+  const DEFAULT_HEIGHT_PERCENT = 55;
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
   // Right-hand preview pane (see renderFolderPreview()) — not an
   // options-page setting, just a fixed sanity cap so hovering a folder with
@@ -557,6 +569,20 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get(SELECTION_COLOR_KEY).then((result) => {
       const color = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
       container.style.setProperty("--vimscope-selection-color", color);
+    });
+    chrome.storage.local.get(WIDTH_PERCENT_KEY).then((result) => {
+      const pct =
+        Number.isFinite(result[WIDTH_PERCENT_KEY]) && result[WIDTH_PERCENT_KEY] > 0
+          ? result[WIDTH_PERCENT_KEY]
+          : DEFAULT_WIDTH_PERCENT;
+      container.style.setProperty("--vimscope-picker-width", `${pct}vw`);
+    });
+    chrome.storage.local.get(HEIGHT_PERCENT_KEY).then((result) => {
+      const pct =
+        Number.isFinite(result[HEIGHT_PERCENT_KEY]) && result[HEIGHT_PERCENT_KEY] > 0
+          ? result[HEIGHT_PERCENT_KEY]
+          : DEFAULT_HEIGHT_PERCENT;
+      container.style.setProperty("--vimscope-picker-height", `${pct}vh`);
     });
     chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
       scrolloff =
@@ -2824,6 +2850,20 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get(SELECTION_COLOR_KEY).then((result) => {
       const color = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
       container.style.setProperty("--vimscope-selection-color", color);
+    });
+    chrome.storage.local.get(WIDTH_PERCENT_KEY).then((result) => {
+      const pct =
+        Number.isFinite(result[WIDTH_PERCENT_KEY]) && result[WIDTH_PERCENT_KEY] > 0
+          ? result[WIDTH_PERCENT_KEY]
+          : DEFAULT_WIDTH_PERCENT;
+      container.style.setProperty("--vimscope-picker-width", `${pct}vw`);
+    });
+    chrome.storage.local.get(HEIGHT_PERCENT_KEY).then((result) => {
+      const pct =
+        Number.isFinite(result[HEIGHT_PERCENT_KEY]) && result[HEIGHT_PERCENT_KEY] > 0
+          ? result[HEIGHT_PERCENT_KEY]
+          : DEFAULT_HEIGHT_PERCENT;
+      container.style.setProperty("--vimscope-picker-height", `${pct}vh`);
     });
     chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
       scrolloff =

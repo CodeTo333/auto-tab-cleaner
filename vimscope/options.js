@@ -4,6 +4,13 @@ const RELATIVE_NUMBER_COLOR_KEY = "vimscopeRelativeNumberColor";
 const DEFAULT_RELATIVE_NUMBER_COLOR = "#f38ba8";
 const SELECTION_COLOR_KEY = "vimscopeSelectionColor";
 const DEFAULT_SELECTION_COLOR = "#cba6f7";
+// Overlay .card size, as a percentage of the viewport (vw/vh) rather than a
+// fixed pixel box — see picker.js's own copies of these keys for why (kept
+// the size proportional to the screen regardless of page zoom).
+const WIDTH_PERCENT_KEY = "vimscopeWidthPercent";
+const DEFAULT_WIDTH_PERCENT = 50;
+const HEIGHT_PERCENT_KEY = "vimscopeHeightPercent";
+const DEFAULT_HEIGHT_PERCENT = 55;
 const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
 // Vim-style scrolloff, shared by tabs mode and bookmarks mode's own main
 // list — see picker.js's computeScrolloffScrollTop() for the actual math.
@@ -63,6 +70,8 @@ const insertJumpCheckboxes = {
 const relativeNumbersCheckbox = document.getElementById("relative-numbers");
 const relativeNumberColorInput = document.getElementById("relative-number-color");
 const selectionColorInput = document.getElementById("selection-color");
+const widthPercentInput = document.getElementById("picker-width-percent");
+const heightPercentInput = document.getElementById("picker-height-percent");
 const cursorStartCheckbox = document.getElementById("cursor-start-active");
 const scrolloffInput = document.getElementById("scrolloff");
 const undoCapInput = document.getElementById("undo-cap");
@@ -84,6 +93,8 @@ chrome.storage.local
     RELATIVE_NUMBERS_KEY,
     RELATIVE_NUMBER_COLOR_KEY,
     SELECTION_COLOR_KEY,
+    WIDTH_PERCENT_KEY,
+    HEIGHT_PERCENT_KEY,
     CURSOR_START_KEY,
     SCROLLOFF_KEY,
     UNDO_CAP_KEY,
@@ -102,6 +113,12 @@ chrome.storage.local
     relativeNumbersCheckbox.checked = !!result[RELATIVE_NUMBERS_KEY];
     relativeNumberColorInput.value = result[RELATIVE_NUMBER_COLOR_KEY] || DEFAULT_RELATIVE_NUMBER_COLOR;
     selectionColorInput.value = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
+    widthPercentInput.value = Number.isFinite(result[WIDTH_PERCENT_KEY]) && result[WIDTH_PERCENT_KEY] > 0
+      ? result[WIDTH_PERCENT_KEY]
+      : DEFAULT_WIDTH_PERCENT;
+    heightPercentInput.value = Number.isFinite(result[HEIGHT_PERCENT_KEY]) && result[HEIGHT_PERCENT_KEY] > 0
+      ? result[HEIGHT_PERCENT_KEY]
+      : DEFAULT_HEIGHT_PERCENT;
     cursorStartCheckbox.checked = CURSOR_START_KEY in result ? !!result[CURSOR_START_KEY] : true;
     scrolloffInput.value =
       Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
@@ -224,6 +241,26 @@ relativeNumberColorInput.addEventListener("input", () => {
 
 selectionColorInput.addEventListener("input", () => {
   chrome.storage.local.set({ [SELECTION_COLOR_KEY]: selectionColorInput.value });
+});
+
+widthPercentInput.addEventListener("change", () => {
+  const n = parseInt(widthPercentInput.value, 10);
+  if (Number.isFinite(n) && n > 0) {
+    chrome.storage.local.set({ [WIDTH_PERCENT_KEY]: n });
+  } else {
+    widthPercentInput.value = DEFAULT_WIDTH_PERCENT;
+    chrome.storage.local.set({ [WIDTH_PERCENT_KEY]: DEFAULT_WIDTH_PERCENT });
+  }
+});
+
+heightPercentInput.addEventListener("change", () => {
+  const n = parseInt(heightPercentInput.value, 10);
+  if (Number.isFinite(n) && n > 0) {
+    chrome.storage.local.set({ [HEIGHT_PERCENT_KEY]: n });
+  } else {
+    heightPercentInput.value = DEFAULT_HEIGHT_PERCENT;
+    chrome.storage.local.set({ [HEIGHT_PERCENT_KEY]: DEFAULT_HEIGHT_PERCENT });
+  }
 });
 
 cursorStartCheckbox.addEventListener("change", () => {

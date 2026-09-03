@@ -226,6 +226,23 @@
   </label>
   <p class="hint">Default purple. Colors both the row's left-edge bar and a tinted background wash.</p>
 
+  <label class="row">
+    <span>Picker width (% of viewport):</span>
+    <input type="number" id="picker-width-percent" min="10" max="100" step="1" />
+  </label>
+  <label class="row">
+    <span>Picker height (% of viewport):</span>
+    <input type="number" id="picker-height-percent" min="10" max="100" step="1" />
+  </label>
+  <p class="hint">
+    Default 50% wide / 55% tall. Sized as a percentage of the browser window's viewport rather
+    than a fixed pixel box, so the picker stays the same proportion of the screen no matter the
+    page's zoom level — previously a fixed-pixel size meant it visibly grew relative to the page
+    the more you zoomed in. Only applies to the normal in-page overlay; the popup-window fallback
+    (used on pages that block content scripts, like <code>chrome://</code> pages) keeps its own
+    fixed window size, since it's a separate OS window rather than something drawn on the page.
+  </p>
+
   <hr />
 
   <label>
