@@ -57,12 +57,8 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 
 // Cleans up a closed window's history entry — without this, a long browsing
 // session that opens/closes many windows over time would leave this object
-// growing forever in storage. Also drops it from popupWindowIds (declared
-// further below, alongside the rest of the external-change undo bridging)
-// if it was one of those — otherwise that set would grow forever too, the
-// exact same leak, just for a different piece of state.
+// growing forever in storage.
 chrome.windows.onRemoved.addListener(async (windowId) => {
-  popupWindowIds.delete(windowId);
   const result = await chrome.storage.session.get(TAB_HISTORY_KEY);
   const history = result[TAB_HISTORY_KEY] || {};
   const winKey = String(windowId);
@@ -122,177 +118,6 @@ chrome.tabs.onMoved.addListener(scheduleTabsChangedBroadcast);
 chrome.tabs.onAttached.addListener(scheduleTabsChangedBroadcast);
 chrome.tabs.onDetached.addListener(scheduleTabsChangedBroadcast);
 chrome.tabs.onActivated.addListener(scheduleTabsChangedBroadcast);
-
-// ---------------------------------------------------------------------
-// External tab-change -> undo/redo bridging (requested outright, same day
-// as the live-refresh feature above): a tab closed, created, or moved/
-// reassigned to a different window from OUTSIDE the picker (the real tab
-// strip, another extension, a keyboard shortcut) is recorded onto the
-// exact same undo stack the picker's own dd/D/paste/etc. already use, via
-// the exact same entry types (materialize_tab / remove_tab_by_id /
-// move_tab — see recordAction()/applyEntry() below) — so `u` inside the
-// picker reverses it exactly as if it had happened there. Deliberately
-// scoped to *structural* changes only, matching those same existing entry
-// types — a tab merely navigating (its url/title/favicon changing in
-// place) has no clean "undo" meaning the way a structural change does
-// (reversing it would just mean re-navigating to whatever URL it had
-// before, not a real back button), so that's not recorded here, only
-// picked up by the plain live-refresh above.
-//
-// Every one of the picker's OWN internal mutations (the message handlers
-// further below, and applyEntry()'s own undo/redo application) already
-// calls chrome.tabs.remove/create/move directly and records its own undo
-// entry explicitly. Without suppression, this section's listeners would
-// ALSO see those same chrome.tabs.* events fire and record a second,
-// redundant entry for the exact same change — or, applied to undo/redo
-// itself, misinterpret an undo/redo application as a brand-new external
-// change and corrupt the stacks entirely. markExpectedTab()/
-// markExpectedCreate() (called at every one of those existing call sites,
-// immediately before the chrome.tabs.*/chrome.windows.* call it guards)
-// mark a tab id — or, for creates, just increment a counter, since a new
-// tab's id isn't known until the call resolves — as "ours"; the listeners
-// below consume that marker instead of recording anything. Marking
-// happens synchronously, before the await that triggers the real browser
-// action, so it's guaranteed to be in place before the corresponding
-// event can possibly fire — no race with event-dispatch ordering. A short
-// timeout also clears each marker regardless of whether it's ever
-// consumed, so one can never permanently wedge future real external
-// detection if its expected event somehow doesn't fire (e.g. the tab was
-// already gone).
-const expectedTabIds = new Set();
-let expectedCreateCount = 0;
-const EXPECTED_MARKER_TIMEOUT_MS = 5000;
-
-function markExpectedTab(tabId) {
-  expectedTabIds.add(tabId);
-  setTimeout(() => expectedTabIds.delete(tabId), EXPECTED_MARKER_TIMEOUT_MS);
-}
-function consumeExpectedTab(tabId) {
-  if (!expectedTabIds.has(tabId)) return false;
-  expectedTabIds.delete(tabId);
-  return true;
-}
-function markExpectedCreate(count = 1) {
-  expectedCreateCount += count;
-  setTimeout(() => {
-    expectedCreateCount = Math.max(0, expectedCreateCount - count);
-  }, EXPECTED_MARKER_TIMEOUT_MS);
-}
-function consumeExpectedCreate() {
-  if (expectedCreateCount <= 0) return false;
-  expectedCreateCount--;
-  return true;
-}
-
-// The picker's own popup-window fallback (openPopupWindow(), below) is a
-// real chrome.windows.create()/tab too — its one tab (hosting popup.html)
-// isn't a browsing tab a user would ever want undo semantics for, so its
-// creation/removal is excluded from external tracking entirely rather
-// than routed through the expected-marker dance above. Its removal in
-// particular (window.close() called directly from popup.js itself) never
-// goes through background.js at all, so there'd be nothing to mark
-// expected in time for anyway — this is the only real defense for that
-// case. Populated in openPopupWindow(); cleaned up in the existing
-// chrome.windows.onRemoved listener above.
-const popupWindowIds = new Set();
-
-// Live cache of every open (real, non-popup-infra) tab's own url/index/
-// pinned/windowId. chrome.tabs.onRemoved's removeInfo carries neither the
-// tab's own last-known state nor a copy of the tab object, so recreating
-// an externally-closed tab (materialize_tab, same as an internal dd/x)
-// needs *something* captured beforehand — this is that something.
-// Populated at service-worker startup, kept in sync by onCreated/
-// onUpdated/onMoved/onAttached/onDetached below, consulted (then deleted)
-// in onRemoved.
-const tabSnapshotCache = new Map(); // tabId -> {url, index, pinned, windowId}
-
-function snapshotTab(tab) {
-  if (!tab || tab.id == null) return;
-  tabSnapshotCache.set(tab.id, { url: tab.url, index: tab.index, pinned: tab.pinned, windowId: tab.windowId });
-}
-
-chrome.tabs.query({}).then((tabs) => tabs.forEach(snapshotTab));
-
-chrome.tabs.onCreated.addListener((tab) => {
-  snapshotTab(tab);
-  if (popupWindowIds.has(tab.windowId)) return;
-  if (consumeExpectedCreate()) return;
-  recordAction({
-    type: "remove_tab_by_id",
-    tabId: tab.id,
-    tab: { url: tab.url, index: tab.index, pinned: tab.pinned, windowId: tab.windowId }
-  });
-});
-
-chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
-  const snapshot = tabSnapshotCache.get(tabId);
-  tabSnapshotCache.delete(tabId);
-  // Defensive only — a detach should always be followed by a matching
-  // attach, never a removal, but this stops a stray entry from leaking
-  // forever in the (believed-impossible) case it somehow isn't.
-  pendingDetaches.delete(tabId);
-  // No snapshot means either a popup-infra tab (never snapshotted — see
-  // onCreated above) or a startup-timing edge case (removed before the
-  // initial chrome.tabs.query({}) above resolved) — either way, nothing
-  // to restore, so nothing to record.
-  if (!snapshot) return;
-  if (popupWindowIds.has(snapshot.windowId)) return;
-  if (consumeExpectedTab(tabId)) return;
-  // A whole window closing takes every one of its tabs down individually
-  // too (each fires this same listener) — a real externally-closed window
-  // ends up as N separate materialize_tab entries (one `u` per tab)
-  // rather than window_close's own single-entry-for-the-whole-window
-  // treatment. That's fine: window_close's one-undo-for-N-tabs design
-  // exists to match `dd` on a header row being one deliberate action from
-  // the picker's perspective — an externally-closed window was never
-  // that to begin with, so there's no equivalent single action to fold
-  // it into.
-  recordAction({ type: "materialize_tab", tab: snapshot });
-});
-
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  snapshotTab(tab);
-});
-
-chrome.tabs.onMoved.addListener((tabId, moveInfo) => {
-  if (popupWindowIds.has(moveInfo.windowId)) return;
-  if (consumeExpectedTab(tabId)) return;
-  recordAction({
-    type: "move_tab",
-    tabId,
-    fromIndex: moveInfo.fromIndex,
-    fromWindowId: moveInfo.windowId,
-    toIndex: moveInfo.toIndex,
-    toWindowId: moveInfo.windowId
-  });
-});
-
-// Cross-window moves fire onDetached then onAttached as a pair for the
-// same tab (not onMoved, which is same-window reordering only) — held
-// here just long enough to correlate the pair into one move_tab entry
-// (fromWindowId/fromIndex from the detach, toWindowId/toIndex from the
-// matching attach), mirroring vimscope:move_tab's own cross-window case.
-const pendingDetaches = new Map(); // tabId -> {oldWindowId, oldPosition}
-
-chrome.tabs.onDetached.addListener((tabId, detachInfo) => {
-  pendingDetaches.set(tabId, detachInfo);
-});
-
-chrome.tabs.onAttached.addListener((tabId, attachInfo) => {
-  const detachInfo = pendingDetaches.get(tabId);
-  pendingDetaches.delete(tabId);
-  if (popupWindowIds.has(attachInfo.newWindowId)) return;
-  if (consumeExpectedTab(tabId)) return;
-  if (!detachInfo) return; // shouldn't happen — onDetached always precedes onAttached for the same move
-  recordAction({
-    type: "move_tab",
-    tabId,
-    fromIndex: detachInfo.oldPosition,
-    fromWindowId: detachInfo.oldWindowId,
-    toIndex: attachInfo.newPosition,
-    toWindowId: attachInfo.newWindowId
-  });
-});
 
 // §8's "cached" bulk-open strategy: a bookmark opened this way lands on
 // lazy.html (a passive placeholder — see there) instead of loading the real
@@ -453,7 +278,6 @@ async function handleMessage(message, sender) {
         const tab = await chrome.tabs.get(id);
         tabsInfo.push({ url: tab.url, index: tab.index, pinned: tab.pinned, windowId: tab.windowId });
       }
-      tabIds.forEach(markExpectedTab);
       await chrome.tabs.remove(tabIds);
       await recordAction({ type: "materialize_tabs", tabs: tabsInfo });
       return { ok: true };
@@ -483,7 +307,6 @@ async function handleMessage(message, sender) {
         const blankUrl = chrome.runtime.getURL(
           `blank.html?mode=${encodeURIComponent(message.mode)}&windowId=${message.windowId ?? ""}&displayType=${encodeURIComponent(message.displayType || "overlay")}`
         );
-        markExpectedCreate();
         await chrome.tabs.create({ windowId: message.windowId, active: true, url: blankUrl });
         await chrome.windows.update(message.windowId, { focused: true });
         // Always attempted below regardless of message.reopen (the "keep
@@ -498,7 +321,6 @@ async function handleMessage(message, sender) {
         forceReopen = true;
       }
       const closingTab = await chrome.tabs.get(message.closeTabId);
-      markExpectedTab(message.closeTabId);
       await chrome.tabs.remove(message.closeTabId);
       await recordAction({
         type: "materialize_tab",
@@ -544,7 +366,6 @@ async function handleMessage(message, sender) {
       } else if (message.url) {
         createOptions.url = message.url;
       }
-      markExpectedCreate();
       const newTab = await chrome.tabs.create(createOptions);
       if (mode === "memory-saving") {
         // Waits for the tab's navigation to actually commit (status
@@ -704,7 +525,6 @@ async function handleMessage(message, sender) {
         const adjustedTargetIndex = sameWindow && fromIndex < targetTab.index ? targetTab.index - 1 : targetTab.index;
         toIndex = message.placement === "before" ? adjustedTargetIndex : adjustedTargetIndex + 1;
       }
-      markExpectedTab(message.tabId);
       await chrome.tabs.move(message.tabId, { index: toIndex, windowId: toWindowId });
       const movedTab = await chrome.tabs.get(message.tabId);
       await recordAction({
@@ -728,7 +548,6 @@ async function handleMessage(message, sender) {
       const tabs = (win.tabs || [])
         .sort((a, b) => a.index - b.index)
         .map((t) => ({ url: t.url, pinned: t.pinned }));
-      (win.tabs || []).forEach((t) => markExpectedTab(t.id));
       await chrome.windows.remove(message.windowId);
       await recordAction({ type: "window_close", tabs });
       return { ok: true };
@@ -856,7 +675,6 @@ async function recordAction(entry) {
 async function applyEntry(entry, direction) {
   switch (entry.type) {
     case "materialize_tab": {
-      markExpectedCreate();
       const newTab = await chrome.tabs.create({
         windowId: entry.tab.windowId,
         index: entry.tab.index,
@@ -868,7 +686,6 @@ async function applyEntry(entry, direction) {
     }
 
     case "remove_tab_by_id": {
-      markExpectedTab(entry.tabId);
       await chrome.tabs.remove(entry.tabId);
       return { type: "materialize_tab", tab: entry.tab };
     }
@@ -877,7 +694,6 @@ async function applyEntry(entry, direction) {
     // select / D range-close) — same companion-swap pattern, just N tabs at
     // once instead of one, so undo/redo still oscillate cleanly.
     case "materialize_tabs": {
-      markExpectedCreate(entry.tabs.length);
       const newTabs = [];
       for (const t of entry.tabs) {
         const newTab = await chrome.tabs.create({
@@ -893,7 +709,6 @@ async function applyEntry(entry, direction) {
     }
 
     case "remove_tabs_by_id": {
-      entry.tabIds.forEach(markExpectedTab);
       await chrome.tabs.remove(entry.tabIds);
       return { type: "materialize_tabs", tabs: entry.tabs };
     }
@@ -908,7 +723,6 @@ async function applyEntry(entry, direction) {
       const targetWindowId = direction === "undo" ? entry.fromWindowId : entry.toWindowId;
       const moveOptions = { index: targetIndex };
       if (targetWindowId != null) moveOptions.windowId = targetWindowId;
-      markExpectedTab(entry.tabId);
       await chrome.tabs.move(entry.tabId, moveOptions);
       return entry;
     }
@@ -925,7 +739,6 @@ async function applyEntry(entry, direction) {
     // again and hands window_close back for the undo stack, so this
     // oscillates indefinitely like every other entry type here.
     case "window_close": {
-      markExpectedCreate(entry.tabs.length);
       const win = await chrome.windows.create({ url: entry.tabs.map((t) => t.url) });
       const createdTabs = (await chrome.tabs.query({ windowId: win.id })).sort((a, b) => a.index - b.index);
       for (let i = 0; i < createdTabs.length; i++) {
@@ -935,8 +748,6 @@ async function applyEntry(entry, direction) {
     }
 
     case "remove_window_by_id": {
-      const win = await chrome.windows.get(entry.windowId, { populate: true });
-      (win.tabs || []).forEach((t) => markExpectedTab(t.id));
       await chrome.windows.remove(entry.windowId);
       return { type: "window_close", tabs: entry.tabs };
     }
@@ -1076,16 +887,10 @@ async function reopenPicker(mode, displayType, startInInsert) {
 
 async function openPopupWindow(mode, windowId, startInSearch, startInInsert) {
   const search = (startInSearch ? "&startInSearch=1" : "") + (startInInsert ? "&startInInsert=1" : "");
-  // markExpectedCreate() + popupWindowIds (both declared alongside the rest
-  // of the external-change undo bridging, above) — this window's one tab
-  // (hosting popup.html) isn't a real browsing tab, so its own creation
-  // shouldn't get recorded as an external "tab opened" undo entry.
-  markExpectedCreate();
-  const win = await chrome.windows.create({
+  await chrome.windows.create({
     url: chrome.runtime.getURL(`popup.html?mode=${mode}&windowId=${windowId ?? ""}${search}`),
     type: "popup",
     width: PICKER_WIDTH,
     height: PICKER_HEIGHT
   });
-  popupWindowIds.add(win.id);
 }
