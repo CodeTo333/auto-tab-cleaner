@@ -607,6 +607,20 @@ window.VimscopePicker = (function () {
     // never reaches back into a different folder's selection.
     let selectedNodes = new Set();
 
+    // Shift-V — vim-style linewise visual select, same design as tabs
+    // mode's own (see its copy of these four for the full rationale).
+    // visualModeActive is true only for the "live extending" span; once
+    // false, whatever got selected just sits in selectedNodes like an
+    // ordinary Space-built selection. Cleared (stop-extending only,
+    // selectedNodes itself untouched) by h/l folder navigation too, not
+    // just Escape — a block's [visualAnchor, cursor] range is indices into
+    // *this* folder's currentChildren(), which stops meaning anything the
+    // moment h/l changes which folder that even is.
+    let visualModeActive = false;
+    let visualAnchor = -1;
+    let visualRangeLo = -1;
+    let visualRangeHi = -1;
+
     // Yank feedback (the same yellow .row.flash CSS tabs mode's own
     // yankTargets() uses — already generic/shared between both modes'
     // rows, so no new CSS was needed). Keyed by node object reference, same
@@ -943,6 +957,7 @@ window.VimscopePicker = (function () {
     function jumpToNearestMatch() {
       const children = currentChildren();
       if (!children.length || !matchNodes || matchNodes.size === 0) return;
+      const prev = cursor;
       if (children[cursor] && matchNodes.has(children[cursor])) {
         render();
         return;
@@ -954,7 +969,7 @@ window.VimscopePicker = (function () {
           break;
         }
       }
-      render();
+      afterCursorMove(prev);
     }
 
     // n/N — cycles the cursor among matchNodes specifically (skipping
@@ -971,14 +986,14 @@ window.VimscopePicker = (function () {
           const idx = (((cursor + direction * i) % n) + n) % n;
           if (matchNodes.has(children[idx])) {
             cursor = idx;
-            if (!ensureCursorInWindow()) updateCursor(prev);
+            afterCursorMove(prev);
             return;
           }
         }
         return;
       }
       cursor = ((cursor + direction) % n + n) % n;
-      if (!ensureCursorInWindow()) updateCursor(prev);
+      afterCursorMove(prev);
     }
 
     // True while viewing the synthetic tree root itself — the very first
@@ -1537,7 +1552,7 @@ window.VimscopePicker = (function () {
       const prev = cursor;
       cursor = Math.max(0, Math.min(n - 1, cursor + delta));
       if (cursor === prev) return;
-      if (!ensureCursorInWindow()) updateCursor(prev);
+      afterCursorMove(prev);
     }
 
     function jumpTop() {
@@ -1545,7 +1560,7 @@ window.VimscopePicker = (function () {
       const prev = cursor;
       cursor = 0;
       if (cursor === prev) return;
-      if (!ensureCursorInWindow()) updateCursor(prev);
+      afterCursorMove(prev);
     }
 
     function jumpBottom() {
@@ -1554,7 +1569,7 @@ window.VimscopePicker = (function () {
       const prev = cursor;
       cursor = n - 1;
       if (cursor === prev) return;
-      if (!ensureCursorInWindow()) updateCursor(prev);
+      afterCursorMove(prev);
     }
 
     function jumpToRowNumber(n) {
@@ -1563,7 +1578,7 @@ window.VimscopePicker = (function () {
       const prev = cursor;
       cursor = Math.max(0, Math.min(len - 1, n - 1));
       if (cursor === prev) return;
-      if (!ensureCursorInWindow()) updateCursor(prev);
+      afterCursorMove(prev);
     }
 
     // requestClose() (not onRequestClose() directly) — same q/Esc close path,
@@ -1671,6 +1686,11 @@ window.VimscopePicker = (function () {
       const node = currentChildren()[cursor];
       if (!node) return;
       if (node.children) {
+        // A live Shift-V block's [visualAnchor, cursor] range is indices
+        // into the folder being LEFT — stops meaning anything the instant
+        // currentChildren() becomes a different folder's list. Whatever
+        // was already selected (in any folder) is untouched.
+        visualModeActive = false;
         // flatPathOf only ever has entries while a search is actually
         // active (visibleNodes non-null) — see its own declaration — so a
         // matched folder found several levels deep (recursive-scope
@@ -1698,6 +1718,9 @@ window.VimscopePicker = (function () {
       // also try to compose "go up" with that in one press.
       if (isSearchNarrowing()) return;
       if (folderStack.length <= 1) return;
+      // Same reasoning as descend()'s own reset — the range a live block
+      // was tracking belongs to the folder being left.
+      visualModeActive = false;
       const leaving = folderStack.pop();
       // leaving.id is null for a folder that only exists as a staged paste
       // (__pendingCreate) — every such node still gets its own __tempId, so
@@ -1859,6 +1882,10 @@ window.VimscopePicker = (function () {
     }
 
     function restoreSnapshot(snap) {
+      // Same reasoning as cutTargets()/deleteRange()/pasteBuffer()'s own
+      // reset — an undo/redo swaps a whole folder's children array out
+      // from under any live block's index-based range.
+      visualModeActive = false;
       for (const { folder, children } of snap.folderSnapshots) folder.children = children;
       buffer = snap.buffer ? { ...snap.buffer } : null;
       cursor = snap.cursor;
@@ -1924,6 +1951,9 @@ window.VimscopePicker = (function () {
         return;
       }
       const [lo, hi] = clampRange(startIdx, endIdx);
+      // Same reasoning as cutTargets()'s own reset — splicing children
+      // invalidates any live block's index-based range.
+      visualModeActive = false;
       pushUndoSnapshot([currentFolder()]);
       const removed = children.splice(lo, hi - lo + 1);
       if (setBuffer) buffer = { kind: "cut", nodes: removed, parent: null, index: null };
@@ -1941,6 +1971,11 @@ window.VimscopePicker = (function () {
     // rides along in that same render.
     function toggleSelected() {
       if (blockedBySearch()) return;
+      // Reserved for AFTER a Shift-V block stops actively extending (first
+      // Escape) — see the Escape/q case's own comment. Toggling one row
+      // mid-extend would just get overwritten by the very next j/k's own
+      // range resync.
+      if (visualModeActive) return;
       const children = currentChildren();
       const node = children[cursor];
       if (!node) return;
@@ -1948,6 +1983,80 @@ window.VimscopePicker = (function () {
       else selectedNodes.add(node);
       if (children.length) cursor = Math.max(0, Math.min(children.length - 1, cursor + 1));
       render();
+    }
+
+    // Ctrl-a — selects everything currently on screen: every match while a
+    // search is narrowing the list (matchNodes), otherwise the whole
+    // current folder. Same blockedBySearch() gate as Space/Shift-V, since
+    // this is just another way of building the identical selection.
+    function selectAllVisible() {
+      if (blockedBySearch()) return;
+      const children = currentChildren();
+      const nodes = matchNodes && matchNodes.size > 0 ? matchNodes : children;
+      for (const node of nodes) selectedNodes.add(node);
+      render();
+    }
+
+    // Shift-V's entry point — anchors a new block at the cursor and
+    // immediately selects that single node, vim-V-style. Doesn't clear any
+    // existing selection first (repeated Shift-V/Escape pairs accumulate
+    // several disjoint ranges, plus whatever Space/Ctrl-a added, into one
+    // exact selection) — see the state comment above for the full design,
+    // shared with tabs mode's identical copy of this.
+    function enterVisualMode() {
+      if (blockedBySearch()) return;
+      const children = currentChildren();
+      const node = children[cursor];
+      if (!node) return;
+      visualModeActive = true;
+      visualAnchor = cursor;
+      visualRangeLo = cursor;
+      visualRangeHi = cursor;
+      selectedNodes.add(node);
+      render();
+    }
+
+    // Called after every cursor move while visualModeActive — grows or
+    // shrinks the selection to cover [visualAnchor, cursor] exactly,
+    // vim-V-style, diffing against [visualRangeLo, visualRangeHi] (what
+    // THIS block currently has selected) so moving back the other way
+    // correctly drops nodes the block no longer covers. Node-keyed, same
+    // as selectedNodes itself (not id-keyed — a staged/pasted node has no
+    // real id yet). Always a full render() — bypasses the virtualized
+    // fast path entirely while a block is live, same tradeoff tabs mode's
+    // identical copy accepts, since the .selected class change isn't part
+    // of what either fast path touches.
+    function syncVisualSelection() {
+      const children = currentChildren();
+      const lo = Math.min(visualAnchor, cursor);
+      const hi = Math.max(visualAnchor, cursor);
+      for (let i = visualRangeLo; i <= visualRangeHi; i++) {
+        if (i < lo || i > hi) {
+          const node = children[i];
+          if (node) selectedNodes.delete(node);
+        }
+      }
+      for (let i = lo; i <= hi; i++) {
+        const node = children[i];
+        if (node) selectedNodes.add(node);
+      }
+      visualRangeLo = lo;
+      visualRangeHi = hi;
+      render();
+    }
+
+    // Every cursor-movement function below calls this instead of the
+    // if (!ensureCursorInWindow()) updateCursor(prev) pattern directly —
+    // while a Shift-V block is actively live-extending, it takes over
+    // entirely (see syncVisualSelection()'s own comment for why a full
+    // render() is used instead of either fast path); otherwise it's a
+    // pure passthrough to the exact same logic every call site already had.
+    function afterCursorMove(prev) {
+      if (visualModeActive) {
+        syncVisualSelection();
+        return;
+      }
+      if (!ensureCursorInWindow()) updateCursor(prev);
     }
 
     // Returns the nodes a bare dd/x/yy (no count, no motion) should act on:
@@ -1986,6 +2095,10 @@ window.VimscopePicker = (function () {
         return;
       }
       const children = currentChildren();
+      // Splicing children below invalidates any live block's index-based
+      // [visualAnchor, cursor] range regardless of whether targets even
+      // came from a Shift-V selection — safest to just end it here.
+      visualModeActive = false;
       pushUndoSnapshot([currentFolder()]);
       const targetSet = new Set(targets);
       // Pick, by identity, which surviving node the cursor should land on
@@ -2177,6 +2290,10 @@ window.VimscopePicker = (function () {
         );
         return;
       }
+      // Same reasoning as cutTargets()/deleteRange()'s own reset —
+      // inserting into children shifts every index after the insert point,
+      // invalidating any live block's index-based range.
+      visualModeActive = false;
       const touchedFolders = [currentFolder()];
       if (buffer.kind === "cut" && buffer.parent && buffer.parent !== currentFolder()) {
         touchedFolders.push(buffer.parent);
@@ -2344,6 +2461,11 @@ window.VimscopePicker = (function () {
     }
 
     function enterCommandMode() {
+      // A live Shift-V block can't meaningfully keep tracking [visualAnchor,
+      // cursor] once keystrokes stop being cursor motions at all (typing
+      // into the cmd bar) — same reasoning as descend()/ascend()'s own
+      // reset. Whatever's already selected is untouched.
+      visualModeActive = false;
       cmdMode = "command";
       cmdPrefixEl.textContent = ":";
       cmdInputEl.value = "";
@@ -2366,6 +2488,8 @@ window.VimscopePicker = (function () {
         );
         return;
       }
+      // Same reasoning as enterCommandMode()'s own reset.
+      visualModeActive = false;
       cmdMode = "newFolder";
       cmdPrefixEl.textContent = "New folder:";
       cmdInputEl.value = "";
@@ -2385,6 +2509,8 @@ window.VimscopePicker = (function () {
     // what's actually narrowing/highlighting the list once Enter is
     // pressed and the bar closes.
     function enterSearchMode(kind) {
+      // Same reasoning as enterCommandMode()'s own reset.
+      visualModeActive = false;
       cmdMode = "search";
       searchKind = kind;
       cmdPrefixEl.textContent = kind === "regex" ? "?" : "/";
@@ -2682,6 +2808,11 @@ window.VimscopePicker = (function () {
         redo();
         return;
       }
+      if (event.ctrlKey && event.key === "a") {
+        event.preventDefault();
+        selectAllVisible();
+        return;
+      }
 
       switch (event.key) {
         case "j":
@@ -2753,6 +2884,10 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           toggleSelected();
           break;
+        case "V":
+          event.preventDefault();
+          if (!visualModeActive) enterVisualMode();
+          break;
         case "i":
           event.preventDefault();
           enterNewFolderMode();
@@ -2788,13 +2923,28 @@ window.VimscopePicker = (function () {
         case "Escape":
         case "q":
           event.preventDefault();
-          // A committed search narrowing/covering the list is cleared
-          // first, same "Escape backs out one layer at a time before
-          // actually closing" convention tabs mode's own closeOrClearState()
-          // already established — mirrors clearCommittedFilter() there,
-          // trying to keep the cursor on the same node post-clear.
-          if (visibleNodes !== null) {
+          // First Escape after Shift-V: stop live-extending but keep
+          // whatever got selected — see closeOrClearState()'s tabs-mode
+          // twin for the same two-stage idea. A second, separate Escape
+          // (falling through to the branch below, now that this is false)
+          // is what actually discards the selection.
+          if (visualModeActive) {
+            visualModeActive = false;
+            visualAnchor = -1;
+            visualRangeLo = -1;
+            visualRangeHi = -1;
+            render();
+            break;
+          }
+          // A non-empty bulk selection and/or a committed search narrowing/
+          // covering the list are cleared together, same "Escape backs out
+          // one layer at a time before actually closing" convention tabs
+          // mode's own closeOrClearState() already established — mirrors
+          // clearCommittedFilter() there, trying to keep the cursor on the
+          // same node post-clear.
+          if (selectedNodes.size > 0 || visibleNodes !== null) {
             const prevNode = currentChildren()[cursor] ?? null;
+            selectedNodes.clear();
             clearSearch();
             const idx = prevNode ? currentChildren().indexOf(prevNode) : -1;
             cursor = idx >= 0 ? idx : 0;
@@ -2930,6 +3080,24 @@ window.VimscopePicker = (function () {
     let matchRanges = null; // Map<tabId, {title: [[s,e],...], url: [[s,e],...]}> — regex mode only
     let regexError = false;
     let selectedIds = new Set();
+
+    // Shift-V — vim-style linewise visual select. visualModeActive is true
+    // only for the "live extending" span, from the moment Shift-V is
+    // pressed until the first Escape after it — j/k/etc. grow/shrink the
+    // selection to cover [visualAnchor, cursor] while it's true. Once
+    // false again, whatever got selected just sits there as an ordinary
+    // selectedIds selection (Space can add/remove individual rows from it,
+    // or another Shift-V can start a fresh, independent block that adds to
+    // it too) — see closeOrClearState()'s own comment for the two-stage
+    // Escape semantics, and syncVisualSelection() for the live-extend math.
+    // visualRangeLo/Hi track which rows are *currently* selected because of
+    // THIS block specifically (reset fresh on every new Shift-V press), so
+    // moving the cursor back the other way correctly deselects rows the
+    // block no longer covers instead of only ever adding.
+    let visualModeActive = false;
+    let visualAnchor = -1;
+    let visualRangeLo = -1;
+    let visualRangeHi = -1;
 
     // Insert-family (§4 "Insert-family" — i/I/a/A/0/$) reuses the exact same
     // search-bar DOM (searchBarEl/searchPrefixEl/searchInputEl) the fuzzy/
@@ -3375,6 +3543,16 @@ window.VimscopePicker = (function () {
     // rowEls cache (array index, O(1)) rather than queried from the DOM.
     function updateCursor(prevCursor) {
       if (prevCursor === cursor) return;
+      // A live Shift-V block needs its selection re-synced on every move —
+      // syncVisualSelection() calls renderList() itself (the .selected
+      // class change means the fast path below isn't enough), which
+      // already includes everything the fast path would have done
+      // (.active, scroll-into-view, relative numbers), so there's nothing
+      // left for the fast path to add here.
+      if (visualModeActive) {
+        syncVisualSelection();
+        return;
+      }
       const prevEl = rowEls[prevCursor];
       const nextEl = rowEls[cursor];
       if (prevEl) prevEl.classList.remove("active");
@@ -3558,6 +3736,15 @@ window.VimscopePicker = (function () {
     // preference at all (undo/redo, etc.) that just want the cursor to
     // stay in-bounds after the list potentially shrank.
     function refresh(opts = {}) {
+      // A refresh means the underlying list may have just changed shape
+      // (tabs closed/moved/created — by this very picker's own dd/paste/
+      // undo, or externally), so any Shift-V block actively tracking a
+      // [visualAnchor, cursor] range against the OLD indices is no longer
+      // meaningful — safest to just end it here rather than risk it
+      // resyncing against rows that shifted out from under it. Whatever
+      // was already selected stays selected; only the "still live-
+      // extending" part ends.
+      visualModeActive = false;
       const preferTabId =
         "preferTabId" in opts
           ? opts.preferTabId
@@ -3604,7 +3791,12 @@ window.VimscopePicker = (function () {
       clearTimeout(liveRefreshTimer);
       liveRefreshTimer = setTimeout(() => {
         if (destroyed) return;
-        if (searchMode || insertMode) {
+        // visualModeActive: an automatic external refresh mid-drag would
+        // cut the Shift-V block short (refresh() itself ends it — see its
+        // own comment) — deferred here for the same reason search/insert
+        // typing is, so the picker's own in-progress action wins over an
+        // unrelated background change.
+        if (searchMode || insertMode || visualModeActive) {
           scheduleLiveRefresh(LIVE_REFRESH_RETRY_MS);
           return;
         }
@@ -3707,6 +3899,19 @@ window.VimscopePicker = (function () {
     }
 
     function closeOrClearState() {
+      // First Escape after Shift-V: stop live-extending but keep whatever
+      // got selected — a second, separate Escape (falling through to the
+      // selectedIds branch below, now that this is false) is what actually
+      // discards it. Checked first, before even pendingCloseTabId, since
+      // it's the most immediate thing the user's in the middle of.
+      if (visualModeActive) {
+        visualModeActive = false;
+        visualAnchor = -1;
+        visualRangeLo = -1;
+        visualRangeHi = -1;
+        renderList();
+        return;
+      }
       if (pendingCloseTabId != null) {
         removeFromBuffer(pendingCloseTabId);
         pendingCloseTabId = null;
@@ -3714,7 +3919,7 @@ window.VimscopePicker = (function () {
         return;
       }
       if (selectedIds.size > 0 || committedQuery !== "") {
-        selectedIds.clear();
+        clearSelection();
         clearCommittedFilter();
         return;
       }
@@ -3772,6 +3977,12 @@ window.VimscopePicker = (function () {
     }
 
     function toggleAllWindowsView() {
+      // A live Shift-V block's [visualAnchor, cursor] range is indices
+      // into the view being left — single-window and all-windows are
+      // different row sets entirely (headers appear/disappear), so it
+      // stops meaning anything either direction. Whatever's already
+      // selected is untouched.
+      visualModeActive = false;
       if (allWindowsView) turnOffAllWindowsView();
       else turnOnAllWindowsView();
     }
@@ -3879,7 +4090,26 @@ window.VimscopePicker = (function () {
       );
     }
 
+    // Every place that clears selectedIds routes through here instead of
+    // calling .clear() directly, so a Shift-V block in progress can never
+    // outlive the selection it was extending (which would otherwise let a
+    // later cursor move resurrect rows into a selection that was supposed
+    // to already be gone — e.g. right after dd deletes the block itself).
+    function clearSelection() {
+      selectedIds.clear();
+      visualModeActive = false;
+      visualAnchor = -1;
+      visualRangeLo = -1;
+      visualRangeHi = -1;
+    }
+
     function toggleSelected() {
+      // Space is reserved for AFTER a Shift-V block stops actively
+      // extending (first Escape) — see closeOrClearState() — toggling one
+      // row in the middle of a live extend would just get overwritten by
+      // the very next j/k's own range resync, which would feel like a bug
+      // rather than a feature.
+      if (visualModeActive) return;
       const tab = visibleTabs[cursor];
       // No-op on a window-header row, same as x — bulk-selecting "a
       // window" isn't a defined concept, and dd's own header behavior
@@ -3897,6 +4127,48 @@ window.VimscopePicker = (function () {
       if (visibleTabs.length) {
         cursor = Math.max(0, Math.min(visibleTabs.length - 1, cursor + 1));
       }
+      renderList();
+    }
+
+    // Shift-V's entry point — anchors a new block at the cursor and
+    // immediately selects that single row, vim-V-style. Doesn't clear any
+    // existing selection first (deliberate — repeated Shift-V/Escape pairs
+    // are meant to accumulate several disjoint ranges, plus whatever Space
+    // added individually, into one exact selection).
+    function enterVisualMode() {
+      const tab = visibleTabs[cursor];
+      if (!tab || isHeaderRow(tab)) return; // nothing sensible to anchor a block to
+      visualModeActive = true;
+      visualAnchor = cursor;
+      visualRangeLo = cursor;
+      visualRangeHi = cursor;
+      selectedIds.add(tab.id);
+      renderList();
+    }
+
+    // Called after every cursor move while visualModeActive — grows or
+    // shrinks the selection to cover [visualAnchor, cursor] exactly,
+    // vim-V-style (the highlighted range tracks the cursor live, it isn't
+    // just "mark everything passed over and never unmark it"). Diffs
+    // against [visualRangeLo, visualRangeHi] (what THIS block currently
+    // has selected) rather than re-deriving the whole range from scratch,
+    // so moving back the other way correctly drops rows the block no
+    // longer covers. Header rows are skipped both ways, same as Space.
+    function syncVisualSelection() {
+      const lo = Math.min(visualAnchor, cursor);
+      const hi = Math.max(visualAnchor, cursor);
+      for (let i = visualRangeLo; i <= visualRangeHi; i++) {
+        if (i < lo || i > hi) {
+          const row = visibleTabs[i];
+          if (row && !isHeaderRow(row)) selectedIds.delete(row.id);
+        }
+      }
+      for (let i = lo; i <= hi; i++) {
+        const row = visibleTabs[i];
+        if (row && !isHeaderRow(row)) selectedIds.add(row.id);
+      }
+      visualRangeLo = lo;
+      visualRangeHi = hi;
       renderList();
     }
 
@@ -3920,7 +4192,7 @@ window.VimscopePicker = (function () {
       // separation reads as one indistinct block.
       navigator.clipboard?.writeText(targets.map((t) => t.url).join("\n\n")).catch(() => {});
       const tabIds = targets.map((t) => t.id);
-      selectedIds.clear();
+      clearSelection();
       flashRows(tabIds);
     }
 
@@ -3945,7 +4217,7 @@ window.VimscopePicker = (function () {
         pasted: false
       };
       if (activeTarget) pendingCloseTabId = activeTarget.id;
-      selectedIds.clear();
+      clearSelection();
       renderList();
     }
 
@@ -3960,7 +4232,7 @@ window.VimscopePicker = (function () {
       const activeTarget = targets.find((t) => t.active && t.windowId === launchWindowId);
       const otherTargets = targets.filter((t) => t !== activeTarget);
 
-      selectedIds.clear();
+      clearSelection();
 
       if (activeTarget) {
         buffer = {
@@ -4196,6 +4468,10 @@ window.VimscopePicker = (function () {
     }
 
     function enterSearch(kind) {
+      // A live Shift-V block can't meaningfully keep tracking [visualAnchor,
+      // cursor] once keystrokes stop being cursor motions at all (typing
+      // into the search bar) — whatever's already selected is untouched.
+      visualModeActive = false;
       searchMode = true;
       searchKind = kind;
       searchPrefixEl.textContent = kind === "regex" ? "?" : "/";
@@ -4362,6 +4638,8 @@ window.VimscopePicker = (function () {
     // action records which of the six keys triggered this, read back by
     // commitInsert() once Enter is pressed.
     function enterInsert(action) {
+      // Same reasoning as enterSearch()'s own reset.
+      visualModeActive = false;
       insertMode = true;
       insertAction = action;
       searchPrefixEl.textContent = ">";
@@ -4466,9 +4744,16 @@ window.VimscopePicker = (function () {
       );
     }
 
+    // In regex mode, matchIds holds exactly the matches (already excludes
+    // headers, since a header row is never itself a match) — use it
+    // directly. Otherwise (fuzzy mode, where matchIds is never populated,
+    // or no filter at all) fall back to whatever's currently in
+    // visibleTabs, which already reflects a fuzzy filter's own narrowing
+    // (or the full unfiltered list, selecting everything on screen instead
+    // of being a no-op) — header rows filtered out explicitly, since
+    // (unlike a real tab) they have no .id at all to add to the Set.
     function selectAllVisible() {
-      if (!committedQuery) return; // per spec: only meaningful with an active filter
-      const ids = matchIds || new Set(visibleTabs.map((t) => t.id));
+      const ids = matchIds || new Set(visibleTabs.filter((t) => !isHeaderRow(t)).map((t) => t.id));
       for (const id of ids) selectedIds.add(id);
       renderList();
     }
@@ -4736,6 +5021,10 @@ window.VimscopePicker = (function () {
         case " ":
           event.preventDefault();
           toggleSelected();
+          break;
+        case "V":
+          event.preventDefault();
+          if (!visualModeActive) enterVisualMode();
           break;
         case "/":
           event.preventDefault();
