@@ -743,6 +743,24 @@ window.VimscopePicker = (function () {
     let flatCacheFolder = null;
     let flatPathOf = new Map();
 
+    // Where the cursor really was, right before / or ? was first pressed
+    // (not overwritten by re-opening / to edit an already-committed query
+    // — only captured on a genuinely fresh entry from real browsing, see
+    // enterSearchMode()) — {folderStack: node[], node: node|null}.
+    // Consumed by Escape/q's own jump-to-match logic below, which uses it
+    // to record a bmNavHistory entry so o/O can step back to it (and
+    // forward again) — see recordBmJump()/navigateBmHistory().
+    let searchOriginPosition = null;
+    // o/O history — an ordered list of real (non-search) positions the
+    // Escape/q jump-to-match below has visited, with bmNavIndex pointing
+    // at "where we currently are" in it. Unlike tabs mode's own o/O (a
+    // flat log of tab activations, jumping the cursor within a fixed
+    // list), each entry here has to carry its own folderStack too, since
+    // stepping through this history can mean switching folders entirely,
+    // not just moving the cursor.
+    let bmNavHistory = [];
+    let bmNavIndex = -1;
+
     chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
       relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
       render();
@@ -1764,6 +1782,46 @@ window.VimscopePicker = (function () {
       render();
     }
 
+    // Appends a from/to pair to bmNavHistory — called once, right after
+    // Escape/q's jump-to-match actually lands somewhere (see there). A
+    // fresh jump always starts a new branch, discarding any forward
+    // history past the current pointer, same convention as the undo/redo
+    // stacks (a new action clears the redo side). The "from" position is
+    // only pushed if it isn't already the history's own last entry —
+    // stepping o then O then searching again from that same spot
+    // shouldn't pile up an identical duplicate.
+    function recordBmJump(fromPos, toPos) {
+      bmNavHistory = bmNavHistory.slice(0, bmNavIndex + 1);
+      const last = bmNavHistory[bmNavHistory.length - 1];
+      if (!last || last.node !== fromPos.node) bmNavHistory.push(fromPos);
+      bmNavHistory.push(toPos);
+      bmNavIndex = bmNavHistory.length - 1;
+    }
+
+    function jumpToBmNavPosition(pos) {
+      // Same reasoning as descend()/ascend()'s own reset — folderStack is
+      // about to become a different folder's array entirely.
+      visualModeActive = false;
+      folderStack = pos.folderStack.slice();
+      const idx = pos.node ? currentChildren().indexOf(pos.node) : -1;
+      cursor = idx >= 0 ? idx : 0;
+      render();
+    }
+
+    // o (direction -1) / O (direction +1) — steps back/forward through
+    // bmNavHistory, mirroring tabs mode's own o/O (§4) but for jumps this
+    // mode actually makes: right now, only Escape/q's jump-to-match
+    // (below). Deliberately does NOT wrap — running past either end is a
+    // no-op, same as tabs mode's own version, so the next press in the
+    // opposite direction still resumes from the last real position rather
+    // than silently cycling around.
+    function navigateBmHistory(direction) {
+      const i = bmNavIndex + direction;
+      if (i < 0 || i >= bmNavHistory.length) return;
+      bmNavIndex = i;
+      jumpToBmNavPosition(bmNavHistory[i]);
+    }
+
     // Enter on a folder opens every bookmark inside it (recursively) as a
     // real tab — fine for a handful, a real hit to memory/responsiveness
     // for a folder with dozens or hundreds. Above bulkOpenConfirmThreshold
@@ -2541,6 +2599,15 @@ window.VimscopePicker = (function () {
     function enterSearchMode(kind) {
       // Same reasoning as enterCommandMode()'s own reset.
       visualModeActive = false;
+      // Only on a genuinely fresh entry from real browsing (visibleNodes
+      // null) — re-opening / to edit an already-committed query leaves
+      // this alone, so it still points at wherever the cursor *really*
+      // was before searching began at all, not the search's own
+      // already-narrowed view. See its own declaration for how this gets
+      // used (Escape/q's jump-to-match, below).
+      if (visibleNodes === null) {
+        searchOriginPosition = { folderStack: folderStack.slice(), node: currentChildren()[cursor] ?? null };
+      }
       cmdMode = "search";
       searchKind = kind;
       cmdPrefixEl.textContent = kind === "regex" ? "?" : "/";
@@ -2946,6 +3013,14 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           cycleMatch(-1);
           break;
+        case "o":
+          event.preventDefault();
+          if (!isSearchNarrowing()) navigateBmHistory(-1);
+          break;
+        case "O":
+          event.preventDefault();
+          if (!isSearchNarrowing()) navigateBmHistory(1);
+          break;
         case "Enter":
           event.preventDefault();
           activateOrOpenAll();
@@ -2970,14 +3045,41 @@ window.VimscopePicker = (function () {
           // covering the list are cleared together, same "Escape backs out
           // one layer at a time before actually closing" convention tabs
           // mode's own closeOrClearState() already established — mirrors
-          // clearCommittedFilter() there, trying to keep the cursor on the
-          // same node post-clear.
+          // clearCommittedFilter() there.
+          //
+          // Unlike the original version of this, the cursor doesn't just
+          // fall back to the top of whatever folder the search started
+          // from — if the row under the cursor is a nested match (found
+          // via the recursive flatten, flatPathOf has an entry for it),
+          // folderStack is extended with its real ancestor path first, so
+          // the cursor lands on the actual node in its actual location,
+          // exactly as if you'd navigated there by hand (added 2026-09-03,
+          // at request). A direct child of the folder the search started
+          // from (flatPathOf has no entry) needs none of this — it's
+          // already sitting right there once the search clears, same as
+          // before.
           if (selectedNodes.size > 0 || visibleNodes !== null) {
             const prevNode = currentChildren()[cursor] ?? null;
+            const prevPath = visibleNodes && prevNode ? flatPathOf.get(prevNode) : null;
             selectedNodes.clear();
             clearSearch();
+            if (prevPath && prevPath.length) folderStack.push(...prevPath);
             const idx = prevNode ? currentChildren().indexOf(prevNode) : -1;
             cursor = idx >= 0 ? idx : 0;
+            // o/O history (added same day, at request) — records the jump
+            // just made (from wherever the cursor really was when / or ?
+            // was first pressed, to wherever it just landed) so o steps
+            // back to the pre-search position and O steps forward to this
+            // one again. Only when the cursor actually moved somewhere
+            // (searchOriginPosition's own node differs from where we just
+            // landed) — landing back on the exact same node isn't a jump
+            // to remember. searchOriginPosition is null here whenever this
+            // branch fired for the selection-only-clear case (no search
+            // was ever active), which correctly records nothing.
+            if (searchOriginPosition && searchOriginPosition.node !== prevNode) {
+              recordBmJump(searchOriginPosition, { folderStack: folderStack.slice(), node: prevNode });
+            }
+            searchOriginPosition = null;
             render();
             break;
           }
