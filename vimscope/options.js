@@ -52,6 +52,10 @@ const START_FOLDER_KEY = "vimscopeStartFolderId";
 // search has always had.
 const BOOKMARKS_SEARCH_SCOPE_KEY = "vimscopeBookmarksSearchScope";
 const DEFAULT_BOOKMARKS_SEARCH_SCOPE = "recursive";
+// Whether the right-hand preview pane shows a nested search match's folder
+// path — see picker.js's own copy of this key for the full rationale.
+// Default on.
+const SHOW_PREVIEW_PATH_KEY = "vimscopeBookmarksPreviewPath";
 // Per-insert-family-key toggle (tabs mode) — see picker.js's own comment on
 // its copy of this key for the full rationale (independently configurable
 // per key, all six default on).
@@ -97,6 +101,7 @@ const openModeFallbackSelect = document.getElementById("open-mode-fallback");
 const openModeFallbackThresholdInput = document.getElementById("open-mode-fallback-threshold");
 const startFolderSelect = document.getElementById("start-folder");
 const bookmarksSearchScopeSelect = document.getElementById("bookmarks-search-scope");
+const bookmarksPreviewPathCheckbox = document.getElementById("bookmarks-preview-path");
 const ntpOverrideCheckbox = document.getElementById("ntp-override");
 const allWindowsToggleKeyInput = document.getElementById("all-windows-toggle-key");
 
@@ -254,6 +259,14 @@ chrome.storage.local.get(BOOKMARKS_SEARCH_SCOPE_KEY).then((result) => {
 
 bookmarksSearchScopeSelect.addEventListener("change", () => {
   chrome.storage.local.set({ [BOOKMARKS_SEARCH_SCOPE_KEY]: bookmarksSearchScopeSelect.value });
+});
+
+chrome.storage.local.get(SHOW_PREVIEW_PATH_KEY).then((result) => {
+  bookmarksPreviewPathCheckbox.checked = SHOW_PREVIEW_PATH_KEY in result ? !!result[SHOW_PREVIEW_PATH_KEY] : true;
+});
+
+bookmarksPreviewPathCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [SHOW_PREVIEW_PATH_KEY]: bookmarksPreviewPathCheckbox.checked });
 });
 
 relativeNumbersCheckbox.addEventListener("change", () => {

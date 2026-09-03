@@ -99,6 +99,12 @@ window.VimscopePicker = (function () {
   // always had.
   const BOOKMARKS_SEARCH_SCOPE_KEY = "vimscopeBookmarksSearchScope";
   const DEFAULT_BOOKMARKS_SEARCH_SCOPE = "recursive";
+  // Whether the right-hand preview pane shows a nested search match's
+  // folder path (flatPathOf breadcrumb) above its url/children preview —
+  // default on. Off just skips prepending pathHtml in
+  // renderFolderPreview(); the same breadcrumb inline on each matching row
+  // itself is untouched either way, this only gates the preview pane copy.
+  const SHOW_PREVIEW_PATH_KEY = "vimscopeBookmarksPreviewPath";
   // Per-insert-family-key toggle (tabs mode) — whether submitting that key's
   // text field jumps straight to the resulting tab (activate + close the
   // picker, like Enter/l on an existing row) or just stays in the list with
@@ -718,6 +724,9 @@ window.VimscopePicker = (function () {
     // mode's own search scope exactly). Never reaches parent folders
     // either way.
     let searchScope = DEFAULT_BOOKMARKS_SEARCH_SCOPE;
+    // Options-page setting — whether renderFolderPreview() prepends a
+    // nested match's folder path. Default on.
+    let showPreviewPath = true;
     // Recursive-scope search needs every descendant of the current folder
     // flattened into one array, built once per folder-entry and reused
     // across keystrokes (matching tabs mode's own bookmarksFlatCache for
@@ -769,6 +778,9 @@ window.VimscopePicker = (function () {
     });
     chrome.storage.local.get(BOOKMARKS_SEARCH_SCOPE_KEY).then((result) => {
       searchScope = result[BOOKMARKS_SEARCH_SCOPE_KEY] || DEFAULT_BOOKMARKS_SEARCH_SCOPE;
+    });
+    chrome.storage.local.get(SHOW_PREVIEW_PATH_KEY).then((result) => {
+      showPreviewPath = SHOW_PREVIEW_PATH_KEY in result ? !!result[SHOW_PREVIEW_PATH_KEY] : true;
     });
     chrome.storage.local.get(BULK_OPEN_CONFIRM_THRESHOLD_KEY).then((result) => {
       bulkOpenConfirmThreshold =
@@ -1126,8 +1138,10 @@ window.VimscopePicker = (function () {
       // normal, non-search browsing (nothing ambiguous about "where this
       // is" then — it's a direct child of the folder already open) and
       // for a match that already is a direct child of the current folder.
-      // Same source/format as each row's own inline marker (renderRow()).
-      const path = visibleNodes ? flatPathOf.get(node) : null;
+      // Same source/format as each row's own inline marker (renderRow()),
+      // which has no equivalent options-page gate — this only toggles the
+      // preview-pane copy, per request.
+      const path = showPreviewPath && visibleNodes ? flatPathOf.get(node) : null;
       const pathHtml =
         path && path.length
           ? `<div class="bm-preview-path">${escapeHtml(path.map((f) => f.title || "Bookmarks").join(" / "))}</div>`
