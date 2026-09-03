@@ -152,6 +152,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added, at request**: tabs mode's list now stays live — if you switch away from the tab the picker is open in and back, or any tab anywhere opens/closes/updates/moves while the picker is open, the list refreshes to match, instead of only updating when you do something inside the picker itself. Waits for a quiet moment if you're actively typing in the `/`/`?`/insert bar rather than yanking the list out from under you mid-keystroke. Tabs mode only — bookmarks mode's staged, not-yet-saved edits make a live external refresh too risky there.
 
+**Added, at request**: closing, opening, or moving/reassigning a tab from *outside* the picker (the real tab strip, a keyboard shortcut, another extension) is now undoable with `u` inside the picker too, exactly as if it had happened there — and redoable with `Ctrl-r` afterward. Only structural changes count (closed/opened/moved) — a tab just navigating somewhere isn't added to the undo stack, since "undo" doesn't have a clean meaning for that.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status
