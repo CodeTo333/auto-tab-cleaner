@@ -20,10 +20,10 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      /* Same clamp()-or-fixed font-size var overlay.js's .card sets (see
-         its comment there) — every other font-size below is em-relative to
-         this one. */
-      font-size: var(--vimscope-font-size, 14px);
+      /* Same clamp()-or-fixed font-size var overlay.js's .card sets, and
+         the same zoom-correction multiplier (see its comment there) —
+         every other font-size below is em-relative to this one. */
+      font-size: calc(var(--vimscope-font-size, 14px) * var(--vimscope-zoom-correction, 1));
       /* Positioning context for .search-bar (see below) — lets it overlay
          the top of the list instead of pushing it down when it appears,
          which would otherwise shift which rows are in view without the

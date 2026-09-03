@@ -67,6 +67,24 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   await chrome.storage.session.set({ [TAB_HISTORY_KEY]: history });
 });
 
+// Live zoom-correction relay (picker.js's setUpZoomCorrection()): content
+// scripts can't call chrome.tabs.* directly, so the initial zoom factor is
+// fetched via a "vimscope:get_zoom" message (handled below in
+// handleMessage()) and further changes — the user zooming the page while the
+// picker is already open — are pushed here instead of polled, since
+// chrome.tabs.onZoomChange is itself only available in a privileged context.
+// Fails silently (.catch) when nothing's listening in that tab, which is the
+// common case (the overlay isn't even injected there, or a picker isn't
+// currently open) — not an error, just nothing to relay to right now.
+chrome.tabs.onZoomChange.addListener((zoomChangeInfo) => {
+  chrome.tabs
+    .sendMessage(zoomChangeInfo.tabId, {
+      type: "vimscope:zoom_changed",
+      zoomFactor: zoomChangeInfo.newZoomFactor
+    })
+    .catch(() => {});
+});
+
 // §8's "cached" bulk-open strategy: a bookmark opened this way lands on
 // lazy.html (a passive placeholder — see there) instead of loading the real
 // page at all. This listener is what actually makes clicking into one work:
@@ -369,6 +387,21 @@ async function handleMessage(message, sender) {
     case "vimscope:get_bookmarks": {
       const tree = await chrome.bookmarks.getTree();
       return { tree };
+    }
+
+    // Initial read for picker.js's setUpZoomCorrection() — see the
+    // chrome.tabs.onZoomChange listener above for the live-update half of
+    // this. Falls back to 1 (no correction) if the sender somehow isn't a
+    // real tab, so the CSS-side var(--vimscope-zoom-correction, 1) fallback
+    // is never actually needed in practice, just defense in depth.
+    case "vimscope:get_zoom": {
+      if (!sender.tab) return { zoomFactor: 1 };
+      try {
+        const zoomFactor = await chrome.tabs.getZoom(sender.tab.id);
+        return { zoomFactor };
+      } catch (err) {
+        return { zoomFactor: 1 };
+      }
     }
 
     // Commits a batch of staged bookmark-mode edits (dd/yy/p/P, see

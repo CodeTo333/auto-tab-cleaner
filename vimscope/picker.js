@@ -299,6 +299,47 @@ window.VimscopePicker = (function () {
     return `clamp(${min}px, ${FONT_PREFERRED_VW}vw, ${max}px)`;
   }
 
+  // Corrects the picker's width/height/font-size for the tab's actual
+  // browser-zoom level — reported live (2026-09-02) that all three still
+  // visibly scaled in lockstep with the rest of the zoomed page, exactly
+  // like ordinary fixed-size content, rather than holding steady the way
+  // vw/vh/clamp() alone were expected to. Rather than keep relying on
+  // browser viewport-unit behavior under zoom that clearly isn't panning
+  // out as assumed here, this reads the tab's *actual* zoom factor via
+  // chrome.tabs.getZoom() (relayed through background.js — chrome.tabs
+  // isn't available directly to a content script) and applies its inverse
+  // as a plain multiplier, --vimscope-zoom-correction, that overlay.js's
+  // .card / popup.html's #root fold into their width/height/font-size via
+  // calc(<raw value> * var(--vimscope-zoom-correction, 1)). At the tab's
+  // current zoom factor z, a CSS length L renders at physical size L*z
+  // (that's what zooming *is*); multiplying L by 1/z beforehand cancels
+  // that back out to a constant physical size regardless of z, independent
+  // of whatever vw/vh/clamp() were or weren't already doing on their own.
+  // Registers a chrome.runtime.onMessage listener for live zoom changes
+  // while the picker stays open (the user zooming mid-session) — returns a
+  // cleanup function the caller must invoke from its own destroy().
+  function setUpZoomCorrection(container) {
+    let stopped = false;
+    function apply(zoomFactor) {
+      const z = Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
+      container.style.setProperty("--vimscope-zoom-correction", String(1 / z));
+    }
+    chrome.runtime.sendMessage({ type: "vimscope:get_zoom" }, (response) => {
+      if (stopped) return;
+      apply(response && response.zoomFactor);
+    });
+    function onMessage(message) {
+      if (message && message.type === "vimscope:zoom_changed") {
+        apply(message.zoomFactor);
+      }
+    }
+    chrome.runtime.onMessage.addListener(onMessage);
+    return function cleanup() {
+      stopped = true;
+      chrome.runtime.onMessage.removeListener(onMessage);
+    };
+  }
+
   // Lightweight fzf-style fuzzy subsequence scorer: query chars must appear
   // in order in the haystack (case-insensitive), contiguous runs score
   // increasingly higher, a gap resets the run. Returns null (no match) if
@@ -644,6 +685,7 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get([FONT_MIN_KEY, FONT_MAX_KEY, FONT_CONSTANT_KEY]).then((result) => {
       container.style.setProperty("--vimscope-font-size", computeFontSizeValue(result));
     });
+    const cleanupZoomCorrection = setUpZoomCorrection(container);
     chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
       scrolloff =
         Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
@@ -2759,6 +2801,7 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingBulkOpenConfirmTimer);
         clearTimeout(pendingBulkDeleteConfirmTimer);
         clearTimeout(idleFillTimer);
+        cleanupZoomCorrection();
         container.removeEventListener("keydown", handleKey);
         cmdInputEl.removeEventListener("keydown", handleCommandInputKey);
       }
@@ -2928,6 +2971,7 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get([FONT_MIN_KEY, FONT_MAX_KEY, FONT_CONSTANT_KEY]).then((result) => {
       container.style.setProperty("--vimscope-font-size", computeFontSizeValue(result));
     });
+    const cleanupZoomCorrection = setUpZoomCorrection(container);
     chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
       scrolloff =
         Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
@@ -4715,6 +4759,7 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingBulkCloseConfirmTimer);
+        cleanupZoomCorrection();
         container.removeEventListener("keydown", handleKey);
         searchInputEl.removeEventListener("keydown", handleSearchInputKey);
         searchInputEl.removeEventListener("input", onSearchInput);
