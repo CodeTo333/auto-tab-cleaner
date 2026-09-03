@@ -15,9 +15,9 @@ const DEFAULT_HEIGHT_PERCENT = 55;
 // picker.js's own copies of these keys (and computeFontSizeValue()) for the
 // actual clamp()/constant-mode logic.
 const FONT_MIN_KEY = "vimscopeFontMinSize";
-const DEFAULT_FONT_MIN = 10;
+const DEFAULT_FONT_MIN = 9;
 const FONT_MAX_KEY = "vimscopeFontMaxSize";
-const DEFAULT_FONT_MAX = 20;
+const DEFAULT_FONT_MAX = 26;
 const FONT_CONSTANT_KEY = "vimscopeFontSizeConstant";
 const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
 // Vim-style scrolloff, shared by tabs mode and bookmarks mode's own main

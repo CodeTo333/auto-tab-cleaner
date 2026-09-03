@@ -25,18 +25,37 @@ window.VimscopePicker = (function () {
   // grows/shrinks, bounded by these two options-page settings so it never
   // gets unreadably small or comically large. FONT_PREFERRED_VW is a fixed
   // internal coefficient (not user-configurable — min/max are the actual
-  // knobs), tuned so a ~1280px-wide viewport lands close to the old fixed
-  // 14px default. "Keep font size constant" (FONT_CONSTANT_KEY) turns the
-  // scaling off entirely and pins the font at DEFAULT_FONT_SIZE instead —
-  // itself still clamped to [min, max], so raising min (say) still has a
-  // visible effect even with scaling off.
+  // knobs). "Keep font size constant" (FONT_CONSTANT_KEY) turns the scaling
+  // off entirely and pins the font at DEFAULT_FONT_SIZE instead — itself
+  // still clamped to [min, max], so raising min (say) still has a visible
+  // effect even with scaling off.
+  //
+  // A real limit of clamp()-based scaling, not a bug: the vw-preferred value
+  // is genuinely zoom-invariant (browser zoom shrinks/grows the CSS-pixel
+  // viewport in exactly the inverse of how it scales the render, so a pure
+  // vw value's on-screen size cancels out and holds constant) — but only
+  // *inside* [min, max]. Once either bound is actually hit, the value it
+  // clamps to is a plain fixed px number, which — like any fixed px — then
+  // scales normally (shrinks/grows) with further zooming, same as pre-fix
+  // behavior. The first shipped defaults (10/20px, 1.1vw) clamped against
+  // the max on essentially any normal-width maximized browser window even
+  // at 100% zoom — 1.1vw of a common ~1920px-wide window is already 21px —
+  // so the "scaling" was actually pinned at a fixed 20px from the start,
+  // and reported live as "gets way smaller zooming out" the moment further
+  // zoom-out shrank that pinned value like ordinary fixed text. Retuned to
+  // a wider default band (9–26px) and a shallower coefficient (0.75vw, vs.
+  // 1.1vw) so the unclamped, genuinely zoom-invariant middle zone now spans
+  // roughly a 1000px–3600px CSS viewport width — comfortably covering
+  // ordinary zoom levels (~65%–160%) on ordinary screens, leaving min/max
+  // as a real outer safety net for extreme cases rather than the everyday
+  // operating point.
   const FONT_MIN_KEY = "vimscopeFontMinSize";
-  const DEFAULT_FONT_MIN = 10;
+  const DEFAULT_FONT_MIN = 9;
   const FONT_MAX_KEY = "vimscopeFontMaxSize";
-  const DEFAULT_FONT_MAX = 20;
+  const DEFAULT_FONT_MAX = 26;
   const FONT_CONSTANT_KEY = "vimscopeFontSizeConstant";
   const DEFAULT_FONT_SIZE = 14;
-  const FONT_PREFERRED_VW = 1.1;
+  const FONT_PREFERRED_VW = 0.75;
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
   // Right-hand preview pane (see renderFolderPreview()) — not an
   // options-page setting, just a fixed sanity cap so hovering a folder with

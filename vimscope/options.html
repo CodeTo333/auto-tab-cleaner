@@ -256,11 +256,15 @@
     <span>Keep font size constant, no matter the viewport size or zoom</span>
   </label>
   <p class="hint">
-    Default 10px–20px. By default the picker's text scales with the viewport too (same reasoning
-    as the width/height percentages above), clamped between these two bounds so it never gets
-    unreadably small or comically large. Check the box to turn scaling off and pin the text at
-    one constant size instead — still clamped between min/max as a safety net, so raising the
-    minimum (for example) still has an effect even with scaling off.
+    Default 9px–26px. By default the picker's text scales with the viewport (same reasoning as
+    the width/height percentages above) as long as it's between these two bounds — outside that
+    range it stops scaling and holds at whichever bound it hit, same as any fixed-size text would.
+    The defaults are wide enough that ordinary browser-window sizes and zoom levels shouldn't
+    actually reach either bound; narrow them if you want a smaller size range, but the tighter
+    they are, the more often you'll see it stop scaling and just shrink/grow with zoom like plain
+    fixed text near the edges of that range. Check the box below to skip scaling entirely and pin
+    the text at one constant size instead — still clamped between min/max as a safety net, so
+    raising the minimum (for example) still has an effect even with scaling off.
   </p>
 
   <hr />
