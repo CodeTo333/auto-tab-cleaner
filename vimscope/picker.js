@@ -19,6 +19,24 @@ window.VimscopePicker = (function () {
   const DEFAULT_WIDTH_PERCENT = 50;
   const HEIGHT_PERCENT_KEY = "vimscopeHeightPercent";
   const DEFAULT_HEIGHT_PERCENT = 55;
+  // Text size, same reasoning as the width/height percentages above — by
+  // default it scales with the viewport (a fixed-vw "preferred" size fed
+  // through CSS clamp()) so it stays proportionate as the picker itself
+  // grows/shrinks, bounded by these two options-page settings so it never
+  // gets unreadably small or comically large. FONT_PREFERRED_VW is a fixed
+  // internal coefficient (not user-configurable — min/max are the actual
+  // knobs), tuned so a ~1280px-wide viewport lands close to the old fixed
+  // 14px default. "Keep font size constant" (FONT_CONSTANT_KEY) turns the
+  // scaling off entirely and pins the font at DEFAULT_FONT_SIZE instead —
+  // itself still clamped to [min, max], so raising min (say) still has a
+  // visible effect even with scaling off.
+  const FONT_MIN_KEY = "vimscopeFontMinSize";
+  const DEFAULT_FONT_MIN = 10;
+  const FONT_MAX_KEY = "vimscopeFontMaxSize";
+  const DEFAULT_FONT_MAX = 20;
+  const FONT_CONSTANT_KEY = "vimscopeFontSizeConstant";
+  const DEFAULT_FONT_SIZE = 14;
+  const FONT_PREFERRED_VW = 1.1;
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
   // Right-hand preview pane (see renderFolderPreview()) — not an
   // options-page setting, just a fixed sanity cap so hovering a folder with
@@ -240,6 +258,26 @@ window.VimscopePicker = (function () {
   // listEl itself).
   function measureOffsetTop(el, listEl) {
     return el.getBoundingClientRect().top - listEl.getBoundingClientRect().top + listEl.scrollTop;
+  }
+
+  // Turns the three font-size options-page settings into the CSS value for
+  // --vimscope-font-size (see overlay.js's .card / popup.html's #root) —
+  // either a live clamp() that scales with the viewport, or a fixed size
+  // when "keep font size constant" is on. Shared by both pickers' setup so
+  // the min>max swap-guard and the constant-mode clamp only live in one
+  // place.
+  function computeFontSizeValue(result) {
+    let min = Number.isFinite(result[FONT_MIN_KEY]) && result[FONT_MIN_KEY] > 0 ? result[FONT_MIN_KEY] : DEFAULT_FONT_MIN;
+    let max = Number.isFinite(result[FONT_MAX_KEY]) && result[FONT_MAX_KEY] > 0 ? result[FONT_MAX_KEY] : DEFAULT_FONT_MAX;
+    if (min > max) {
+      const swap = min;
+      min = max;
+      max = swap;
+    }
+    if (result[FONT_CONSTANT_KEY]) {
+      return `${Math.min(Math.max(DEFAULT_FONT_SIZE, min), max)}px`;
+    }
+    return `clamp(${min}px, ${FONT_PREFERRED_VW}vw, ${max}px)`;
   }
 
   // Lightweight fzf-style fuzzy subsequence scorer: query chars must appear
@@ -583,6 +621,9 @@ window.VimscopePicker = (function () {
           ? result[HEIGHT_PERCENT_KEY]
           : DEFAULT_HEIGHT_PERCENT;
       container.style.setProperty("--vimscope-picker-height", `${pct}vh`);
+    });
+    chrome.storage.local.get([FONT_MIN_KEY, FONT_MAX_KEY, FONT_CONSTANT_KEY]).then((result) => {
+      container.style.setProperty("--vimscope-font-size", computeFontSizeValue(result));
     });
     chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
       scrolloff =
@@ -2864,6 +2905,9 @@ window.VimscopePicker = (function () {
           ? result[HEIGHT_PERCENT_KEY]
           : DEFAULT_HEIGHT_PERCENT;
       container.style.setProperty("--vimscope-picker-height", `${pct}vh`);
+    });
+    chrome.storage.local.get([FONT_MIN_KEY, FONT_MAX_KEY, FONT_CONSTANT_KEY]).then((result) => {
+      container.style.setProperty("--vimscope-font-size", computeFontSizeValue(result));
     });
     chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
       scrolloff =

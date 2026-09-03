@@ -26,7 +26,8 @@
           align-items: center;
           justify-content: center;
           font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-          font-size: 14px;
+          /* Not font-size — .card sets its own (see there); nothing here
+             is real content, just the dimmed backdrop .card floats over. */
         }
         .card {
           /* Percentage-of-viewport by default (options page: "Picker
@@ -41,6 +42,13 @@
           height: var(--vimscope-picker-height, 55vh);
           min-height: 280px;
           max-height: 95vh;
+          /* Same idea as width/height above (options page: "Min/max font
+             size" + "Keep font size constant") — a vw-based clamp() by
+             default so text scales with the viewport too, or a fixed value
+             when the constant option is on. Every other font-size in this
+             file is expressed in em relative to this one so they all scale
+             (or stay put) together. */
+          font-size: var(--vimscope-font-size, 14px);
           background: #1e1e2e;
           color: #cdd6f4;
           border-radius: 8px;
@@ -61,7 +69,7 @@
         .status {
           flex: 0 0 auto;
           opacity: 0.7;
-          font-size: 12px;
+          font-size: 0.857em;
           /* Truncate instead of wrap — a longer status line (e.g. a yank
              buffer label appearing) must never grow this element's height,
              since that would shrink .bm-list's available space and shift
@@ -174,7 +182,7 @@
           flex: 0 0 auto;
           padding-top: 6px;
           border-top: 1px solid #45475a;
-          font-size: 12px;
+          font-size: 0.857em;
         }
         .bm-detail-title,
         .bm-detail-url {
@@ -292,7 +300,7 @@
         .marker {
           margin-left: auto;
           flex: 0 0 auto;
-          font-size: 11px;
+          font-size: 0.786em;
           opacity: 0.7;
         }
         .rownum {
@@ -300,7 +308,7 @@
           width: 2em;
           text-align: right;
           opacity: 0.4;
-          font-size: 12px;
+          font-size: 0.857em;
         }
         .rownum.relative {
           color: var(--vimscope-relative-number-color, #f38ba8);
@@ -310,7 +318,7 @@
           flex: 0 0 auto;
           width: 0.8em;
           text-align: center;
-          font-size: 8px;
+          font-size: 0.571em;
           color: #a6e3a1;
         }
         .favicon {
@@ -356,7 +364,7 @@
           overflow: hidden;
           text-overflow: ellipsis;
           opacity: 0.6;
-          font-size: 12px;
+          font-size: 0.857em;
         }
       </style>
       <div class="backdrop">

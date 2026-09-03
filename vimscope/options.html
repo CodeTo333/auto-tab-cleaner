@@ -243,6 +243,26 @@
     fixed window size, since it's a separate OS window rather than something drawn on the page.
   </p>
 
+  <label class="row">
+    <span>Min font size (px):</span>
+    <input type="number" id="font-min-size" min="1" step="1" />
+  </label>
+  <label class="row">
+    <span>Max font size (px):</span>
+    <input type="number" id="font-max-size" min="1" step="1" />
+  </label>
+  <label>
+    <input type="checkbox" id="font-size-constant" />
+    <span>Keep font size constant, no matter the viewport size or zoom</span>
+  </label>
+  <p class="hint">
+    Default 10px–20px. By default the picker's text scales with the viewport too (same reasoning
+    as the width/height percentages above), clamped between these two bounds so it never gets
+    unreadably small or comically large. Check the box to turn scaling off and pin the text at
+    one constant size instead — still clamped between min/max as a safety net, so raising the
+    minimum (for example) still has an effect even with scaling off.
+  </p>
+
   <hr />
 
   <label>

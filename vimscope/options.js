@@ -11,6 +11,14 @@ const WIDTH_PERCENT_KEY = "vimscopeWidthPercent";
 const DEFAULT_WIDTH_PERCENT = 50;
 const HEIGHT_PERCENT_KEY = "vimscopeHeightPercent";
 const DEFAULT_HEIGHT_PERCENT = 55;
+// Font size — same reasoning as the width/height percentages above; see
+// picker.js's own copies of these keys (and computeFontSizeValue()) for the
+// actual clamp()/constant-mode logic.
+const FONT_MIN_KEY = "vimscopeFontMinSize";
+const DEFAULT_FONT_MIN = 10;
+const FONT_MAX_KEY = "vimscopeFontMaxSize";
+const DEFAULT_FONT_MAX = 20;
+const FONT_CONSTANT_KEY = "vimscopeFontSizeConstant";
 const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
 // Vim-style scrolloff, shared by tabs mode and bookmarks mode's own main
 // list — see picker.js's computeScrolloffScrollTop() for the actual math.
@@ -72,6 +80,9 @@ const relativeNumberColorInput = document.getElementById("relative-number-color"
 const selectionColorInput = document.getElementById("selection-color");
 const widthPercentInput = document.getElementById("picker-width-percent");
 const heightPercentInput = document.getElementById("picker-height-percent");
+const fontMinSizeInput = document.getElementById("font-min-size");
+const fontMaxSizeInput = document.getElementById("font-max-size");
+const fontSizeConstantCheckbox = document.getElementById("font-size-constant");
 const cursorStartCheckbox = document.getElementById("cursor-start-active");
 const scrolloffInput = document.getElementById("scrolloff");
 const undoCapInput = document.getElementById("undo-cap");
@@ -95,6 +106,9 @@ chrome.storage.local
     SELECTION_COLOR_KEY,
     WIDTH_PERCENT_KEY,
     HEIGHT_PERCENT_KEY,
+    FONT_MIN_KEY,
+    FONT_MAX_KEY,
+    FONT_CONSTANT_KEY,
     CURSOR_START_KEY,
     SCROLLOFF_KEY,
     UNDO_CAP_KEY,
@@ -119,6 +133,13 @@ chrome.storage.local
     heightPercentInput.value = Number.isFinite(result[HEIGHT_PERCENT_KEY]) && result[HEIGHT_PERCENT_KEY] > 0
       ? result[HEIGHT_PERCENT_KEY]
       : DEFAULT_HEIGHT_PERCENT;
+    fontMinSizeInput.value = Number.isFinite(result[FONT_MIN_KEY]) && result[FONT_MIN_KEY] > 0
+      ? result[FONT_MIN_KEY]
+      : DEFAULT_FONT_MIN;
+    fontMaxSizeInput.value = Number.isFinite(result[FONT_MAX_KEY]) && result[FONT_MAX_KEY] > 0
+      ? result[FONT_MAX_KEY]
+      : DEFAULT_FONT_MAX;
+    fontSizeConstantCheckbox.checked = !!result[FONT_CONSTANT_KEY];
     cursorStartCheckbox.checked = CURSOR_START_KEY in result ? !!result[CURSOR_START_KEY] : true;
     scrolloffInput.value =
       Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
@@ -261,6 +282,30 @@ heightPercentInput.addEventListener("change", () => {
     heightPercentInput.value = DEFAULT_HEIGHT_PERCENT;
     chrome.storage.local.set({ [HEIGHT_PERCENT_KEY]: DEFAULT_HEIGHT_PERCENT });
   }
+});
+
+fontMinSizeInput.addEventListener("change", () => {
+  const n = parseInt(fontMinSizeInput.value, 10);
+  if (Number.isFinite(n) && n > 0) {
+    chrome.storage.local.set({ [FONT_MIN_KEY]: n });
+  } else {
+    fontMinSizeInput.value = DEFAULT_FONT_MIN;
+    chrome.storage.local.set({ [FONT_MIN_KEY]: DEFAULT_FONT_MIN });
+  }
+});
+
+fontMaxSizeInput.addEventListener("change", () => {
+  const n = parseInt(fontMaxSizeInput.value, 10);
+  if (Number.isFinite(n) && n > 0) {
+    chrome.storage.local.set({ [FONT_MAX_KEY]: n });
+  } else {
+    fontMaxSizeInput.value = DEFAULT_FONT_MAX;
+    chrome.storage.local.set({ [FONT_MAX_KEY]: DEFAULT_FONT_MAX });
+  }
+});
+
+fontSizeConstantCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [FONT_CONSTANT_KEY]: fontSizeConstantCheckbox.checked });
 });
 
 cursorStartCheckbox.addEventListener("change", () => {
