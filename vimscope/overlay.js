@@ -36,28 +36,33 @@
              shrinks the viewport in CSS px while a fixed px size stays put.
              min/max-* below are just a sanity clamp so an extreme setting
              (or a tiny/huge viewport) can't collapse or blow out the UI.
-             Every raw value here (width/height/font-size) is additionally
-             multiplied by --vimscope-zoom-correction (picker.js's
-             setUpZoomCorrection(), 1/the tab's real chrome.tabs.getZoom()
-             factor) — vw/vh/clamp() alone turned out, reported live, to
-             still visibly scale in lockstep with the rest of the zoomed
-             page instead of holding steady, so this cancels that out using
-             Chrome's own authoritative zoom reading instead of relying on
-             viewport-unit behavior under zoom that isn't panning out as
-             expected here. */
-          width: calc(var(--vimscope-picker-width, 50vw) * var(--vimscope-zoom-correction, 1));
+             Deliberately plain vw/vh, NOT wrapped in the zoom-correction
+             calc() font-size uses below — confirmed live (2026-09-02) that
+             a bare, unclamped vw/vh value already renders at a constant
+             physical size regardless of zoom on its own (matching the
+             usual CSS viewport-unit theory after all); wrapping it in the
+             same 1/zoomFactor correction on top double-corrected it,
+             visibly changing size on every zoom step instead of holding
+             steady. Font-size needs the correction because its clamp()
+             saturates against fixed-px min/max bounds, which are NOT
+             viewport-relative and so aren't zoom-invariant on their own —
+             a difference specific to using clamp() with px bounds, not a
+             general property of vw/vh. See setUpZoomCorrection()'s own
+             comment in picker.js for the full history. */
+          width: var(--vimscope-picker-width, 50vw);
           min-width: 420px;
           max-width: 98vw;
-          height: calc(var(--vimscope-picker-height, 55vh) * var(--vimscope-zoom-correction, 1));
+          height: var(--vimscope-picker-height, 55vh);
           min-height: 280px;
           max-height: 95vh;
-          /* Same idea as width/height above (options page: "Min/max font
-             size" + "Keep font size constant") — a vw-based clamp() by
-             default so text scales with the viewport too, or a fixed value
-             when the constant option is on, then zoom-corrected the same
-             way width/height are. Every other font-size in this file is
-             expressed in em relative to this one so they all scale (or
-             stay put) together. */
+          /* Unlike width/height above, this one IS wrapped in the
+             zoom-correction multiplier (options page: "Min/max font size" +
+             "Keep font size constant") — its clamp() saturates against
+             fixed-px min/max bounds, which aren't viewport-relative and so
+             don't inherit vw's own zoom-invariance the way an unclamped
+             value does. Every other font-size in this file is expressed in
+             em relative to this one so they all scale (or stay put)
+             together. */
           font-size: calc(var(--vimscope-font-size, 14px) * var(--vimscope-zoom-correction, 1));
           background: #1e1e2e;
           color: #cdd6f4;
