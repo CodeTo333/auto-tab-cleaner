@@ -67,7 +67,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   await chrome.storage.session.set({ [TAB_HISTORY_KEY]: history });
 });
 
-// Live zoom-correction relay (picker.js's setUpZoomCorrection()): content
+// Live zoom-correction relay (picker.js's setUpFontSizing()): content
 // scripts can't call chrome.tabs.* directly, so the initial zoom factor is
 // fetched via a "vimscope:get_zoom" message (handled below in
 // handleMessage()) and further changes — the user zooming the page while the
@@ -84,6 +84,40 @@ chrome.tabs.onZoomChange.addListener((zoomChangeInfo) => {
     })
     .catch(() => {});
 });
+
+// Live tab-list refresh relay (picker.js's setUpLiveTabsRefresh(), tabs mode
+// only) — requested outright: a tabs-mode picker left open in a background
+// tab, or just sitting there while another tab opens/closes/updates
+// elsewhere, previously only ever showed a stale snapshot from whenever it
+// last fetched, until some unrelated internal action (a paste, an undo)
+// happened to trigger its own refresh(). Broadcasts to every open tab
+// (chrome.tabs.query({}), not just the one that changed) rather than
+// tracking which tab(s) currently have a picker open, since background.js
+// doesn't otherwise need that state — content scripts with nothing open
+// just ignore the message. Debounced here (not just on the content-script
+// side) since a single page load alone can fire onUpdated many times in a
+// row (status, favIconUrl, title, audible... each a separate event) and
+// opening several tabs at once fires onCreated repeatedly — no reason to
+// broadcast once per event when they'll all land within one short window.
+let tabsChangedBroadcastTimer = null;
+const TABS_CHANGED_BROADCAST_DEBOUNCE_MS = 250;
+function scheduleTabsChangedBroadcast() {
+  clearTimeout(tabsChangedBroadcastTimer);
+  tabsChangedBroadcastTimer = setTimeout(async () => {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (tab.id == null) continue;
+      chrome.tabs.sendMessage(tab.id, { type: "vimscope:tabs_changed" }).catch(() => {});
+    }
+  }, TABS_CHANGED_BROADCAST_DEBOUNCE_MS);
+}
+chrome.tabs.onCreated.addListener(scheduleTabsChangedBroadcast);
+chrome.tabs.onRemoved.addListener(scheduleTabsChangedBroadcast);
+chrome.tabs.onUpdated.addListener(scheduleTabsChangedBroadcast);
+chrome.tabs.onMoved.addListener(scheduleTabsChangedBroadcast);
+chrome.tabs.onAttached.addListener(scheduleTabsChangedBroadcast);
+chrome.tabs.onDetached.addListener(scheduleTabsChangedBroadcast);
+chrome.tabs.onActivated.addListener(scheduleTabsChangedBroadcast);
 
 // §8's "cached" bulk-open strategy: a bookmark opened this way lands on
 // lazy.html (a passive placeholder — see there) instead of loading the real
@@ -389,11 +423,11 @@ async function handleMessage(message, sender) {
       return { tree };
     }
 
-    // Initial read for picker.js's setUpZoomCorrection() — see the
+    // Initial read for picker.js's setUpFontSizing() — see the
     // chrome.tabs.onZoomChange listener above for the live-update half of
     // this. Falls back to 1 (no correction) if the sender somehow isn't a
-    // real tab, so the CSS-side var(--vimscope-zoom-correction, 1) fallback
-    // is never actually needed in practice, just defense in depth.
+    // real tab — computeFontSizeValue() already treats a non-finite/non-
+    // positive zoomFactor as 1 too, so this is just defense in depth.
     case "vimscope:get_zoom": {
       if (!sender.tab) return { zoomFactor: 1 };
       try {

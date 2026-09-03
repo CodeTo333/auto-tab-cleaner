@@ -1,6 +1,13 @@
 window.VimscopePicker = (function () {
   const CHORD_TIMEOUT_MS = 600;
   const FLASH_MS = 350;
+  // Tabs mode's live external-refresh scheduling (setUpLiveTabsRefresh()) —
+  // LIVE_REFRESH_DEBOUNCE_MS coalesces a burst of "vimscope:tabs_changed"
+  // signals into one refresh(); LIVE_REFRESH_RETRY_MS is how often it
+  // rechecks while deferred because the user is actively typing in the
+  // search/insert bar.
+  const LIVE_REFRESH_DEBOUNCE_MS = 350;
+  const LIVE_REFRESH_RETRY_MS = 1000;
   const KEEP_OPEN_KEY = "vimscopeKeepOpenAfterActivate";
   const RELATIVE_NUMBERS_KEY = "vimscopeRelativeNumbers";
   const RELATIVE_NUMBER_COLOR_KEY = "vimscopeRelativeNumberColor";
@@ -363,6 +370,37 @@ window.VimscopePicker = (function () {
     return function cleanup() {
       stopped = true;
       chrome.runtime.onMessage.removeListener(onMessage);
+    };
+  }
+
+  // Tabs mode only (bookmarks mode has its own staged-editing model — a
+  // live external refresh there risks clobbering not-yet-saved edits, so
+  // this is deliberately not shared with it). Two triggers, both just
+  // calling back into onLiveChangeSignal() — the caller (createPicker)
+  // owns the actual debounce/defer-while-typing logic, since that needs
+  // direct closure access to searchMode/insertMode/refresh():
+  //  - "vimscope:tabs_changed", relayed from background.js's own
+  //    chrome.tabs.onCreated/onRemoved/onUpdated/onMoved/onAttached/
+  //    onDetached/onActivated listeners (already debounced once there
+  //    too — a single page load fires onUpdated many times in a row) —
+  //    arrives whether or not this tab is the visible one, since message
+  //    delivery doesn't care about tab visibility.
+  //  - the Page Visibility API firing when this tab regains focus — a
+  //    redundant local safety net for the same "switched back to this
+  //    tab" case, independent of whether the relay message made it
+  //    through (e.g. a momentarily-asleep service worker).
+  function setUpLiveTabsRefresh(onLiveChangeSignal) {
+    function onMessage(message) {
+      if (message && message.type === "vimscope:tabs_changed") onLiveChangeSignal();
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") onLiveChangeSignal();
+    }
+    chrome.runtime.onMessage.addListener(onMessage);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return function cleanup() {
+      chrome.runtime.onMessage.removeListener(onMessage);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }
 
@@ -3553,6 +3591,27 @@ window.VimscopePicker = (function () {
       });
     }
 
+    // Debounces/defers setUpLiveTabsRefresh()'s two triggers into an actual
+    // refresh() call. Deferred (rescheduled, not dropped) while the
+    // search/insert bar is actively being typed into — refreshing out from
+    // under that would either revert a live, uncommitted filter preview
+    // back to the last committed one (applySearch(committedQuery, ...)
+    // inside refresh() knows nothing about text not yet committed), or
+    // disrupt an in-progress insert — so this just waits for a moment when
+    // neither is happening instead of never refreshing at all.
+    let liveRefreshTimer = null;
+    function scheduleLiveRefresh(delay) {
+      clearTimeout(liveRefreshTimer);
+      liveRefreshTimer = setTimeout(() => {
+        if (destroyed) return;
+        if (searchMode || insertMode) {
+          scheduleLiveRefresh(LIVE_REFRESH_RETRY_MS);
+          return;
+        }
+        refresh();
+      }, delay);
+    }
+
     function flashRows(tabIds) {
       flashingTabIds = new Set(tabIds);
       renderList();
@@ -4760,6 +4819,7 @@ window.VimscopePicker = (function () {
     container.addEventListener("keydown", handleKey);
     searchInputEl.addEventListener("keydown", handleSearchInputKey);
     searchInputEl.addEventListener("input", onSearchInput);
+    const cleanupLiveTabsRefresh = setUpLiveTabsRefresh(() => scheduleLiveRefresh(LIVE_REFRESH_DEBOUNCE_MS));
     load();
 
     return {
@@ -4779,7 +4839,9 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingBulkCloseConfirmTimer);
+        clearTimeout(liveRefreshTimer);
         cleanupFontSizing();
+        cleanupLiveTabsRefresh();
         container.removeEventListener("keydown", handleKey);
         searchInputEl.removeEventListener("keydown", handleSearchInputKey);
         searchInputEl.removeEventListener("input", onSearchInput);
