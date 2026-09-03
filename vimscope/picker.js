@@ -1109,19 +1109,35 @@ window.VimscopePicker = (function () {
     // down, live as the cursor moves; for a bookmark row, shows its url
     // (renderDetail() above shows the same url too, wrapped instead of
     // truncated, so a long one is still readable in full even though this
-    // pane itself still truncates single-line).
+    // pane itself still truncates single-line). During an active search
+    // (/ or ?), also shows which folder the cursor row actually lives in
+    // (added 2026-09-03, at request) — a nested match found via
+    // recursive-scope search isn't a child of whatever folder was open
+    // when the search started, so "here's its url" alone doesn't say
+    // where it actually is.
     function renderFolderPreview() {
       const node = currentChildren()[cursor];
       if (!node) {
         setHTML(previewEl, `<div class="empty">—</div>`);
         return;
       }
+      // Only ever populated for a node discovered via the recursive-scope
+      // search flatten (see ensureFlatCache()) — undefined/empty during
+      // normal, non-search browsing (nothing ambiguous about "where this
+      // is" then — it's a direct child of the folder already open) and
+      // for a match that already is a direct child of the current folder.
+      // Same source/format as each row's own inline marker (renderRow()).
+      const path = visibleNodes ? flatPathOf.get(node) : null;
+      const pathHtml =
+        path && path.length
+          ? `<div class="bm-preview-path">${escapeHtml(path.map((f) => f.title || "Bookmarks").join(" / "))}</div>`
+          : "";
       if (!node.children) {
-        setHTML(previewEl, `<div class="empty">${escapeHtml(node.url || "")}</div>`);
+        setHTML(previewEl, `${pathHtml}<div class="empty">${escapeHtml(node.url || "")}</div>`);
         return;
       }
       if (!node.children.length) {
-        setHTML(previewEl, `<div class="empty">Empty folder</div>`);
+        setHTML(previewEl, `${pathHtml}<div class="empty">Empty folder</div>`);
         return;
       }
       const shown = node.children.slice(0, FOLDER_PREVIEW_MAX_ITEMS);
@@ -1135,7 +1151,7 @@ window.VimscopePicker = (function () {
         )
         .join("");
       const moreHtml = remaining > 0 ? `<div class="empty preview-more">… and ${remaining} more</div>` : "";
-      setHTML(previewEl, rowsHtml + moreHtml);
+      setHTML(previewEl, pathHtml + rowsHtml + moreHtml);
     }
 
     function updateStatus() {

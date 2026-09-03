@@ -133,6 +133,22 @@
     .preview-row {
       opacity: 0.9;
     }
+    /* Which folder the cursor row actually lives in — only shown during an
+       active search, where a nested match isn't necessarily a child of
+       whatever folder is currently open (see renderFolderPreview()'s own
+       comment). Truncated single-line, with a thin bottom border
+       separating it from the url/children preview below, same idea as
+       .bm-detail's own border-top. */
+    .bm-preview-path {
+      font-size: 0.786em;
+      opacity: 0.7;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-bottom: 4px;
+      padding-bottom: 4px;
+      border-bottom: 1px solid #45475a;
+    }
     /* Small, fixed-height (one line each) strip below .bm-layout showing
        the cursor row's own title/url — truncated with an ellipsis rather
        than wrapped, so it never grows beyond two lines regardless of how
