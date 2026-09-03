@@ -28,32 +28,28 @@ window.VimscopePicker = (function () {
   // knobs). "Keep font size constant" (FONT_CONSTANT_KEY) turns the scaling
   // off entirely and pins the font at DEFAULT_FONT_SIZE instead — itself
   // still clamped to [min, max], so raising min (say) still has a visible
-  // effect even with scaling off.
+  // effect even with scaling off. "Use the old, fixed font size"
+  // (FONT_LEGACY_KEY) goes a step further and bypasses all of the above,
+  // including zoom correction — see computeFontSizeValue()'s own comment,
+  // alongside measureOffsetTop(), for the full behavior of all four knobs
+  // together and why zoom correction is needed here at all (it isn't for
+  // width/height — see overlay.js's .card).
   //
-  // A real limit of clamp()-based scaling, not a bug: the vw-preferred value
-  // is genuinely zoom-invariant (browser zoom shrinks/grows the CSS-pixel
-  // viewport in exactly the inverse of how it scales the render, so a pure
-  // vw value's on-screen size cancels out and holds constant) — but only
-  // *inside* [min, max]. Once either bound is actually hit, the value it
-  // clamps to is a plain fixed px number, which — like any fixed px — then
-  // scales normally (shrinks/grows) with further zooming, same as pre-fix
-  // behavior. The first shipped defaults (10/20px, 1.1vw) clamped against
-  // the max on essentially any normal-width maximized browser window even
-  // at 100% zoom — 1.1vw of a common ~1920px-wide window is already 21px —
-  // so the "scaling" was actually pinned at a fixed 20px from the start,
-  // and reported live as "gets way smaller zooming out" the moment further
-  // zoom-out shrank that pinned value like ordinary fixed text. Retuned to
-  // a wider default band (9–26px) and a shallower coefficient (0.75vw, vs.
-  // 1.1vw) so the unclamped, genuinely zoom-invariant middle zone now spans
-  // roughly a 1000px–3600px CSS viewport width — comfortably covering
-  // ordinary zoom levels (~65%–160%) on ordinary screens, leaving min/max
-  // as a real outer safety net for extreme cases rather than the everyday
-  // operating point.
+  // 9–26px / 0.75vw are themselves already a correction: the first-shipped
+  // defaults (10/20px, 1.1vw) clamped against the max on essentially any
+  // normal-width maximized browser window even at 100% zoom, so "scaling"
+  // was actually pinned at a fixed 20px for most people from the start.
+  // Widened so the unclamped middle zone spans roughly a 1000px–3600px CSS
+  // viewport width, comfortably covering ordinary zoom levels (~65%–160%)
+  // on ordinary screens — min/max are still a real, deliberately-narrower-
+  // than-infinite safety net, just one that shouldn't engage under normal
+  // use anymore.
   const FONT_MIN_KEY = "vimscopeFontMinSize";
   const DEFAULT_FONT_MIN = 9;
   const FONT_MAX_KEY = "vimscopeFontMaxSize";
   const DEFAULT_FONT_MAX = 26;
   const FONT_CONSTANT_KEY = "vimscopeFontSizeConstant";
+  const FONT_LEGACY_KEY = "vimscopeFontSizeLegacy";
   const DEFAULT_FONT_SIZE = 14;
   const FONT_PREFERRED_VW = 0.75;
   const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
@@ -279,13 +275,26 @@ window.VimscopePicker = (function () {
     return el.getBoundingClientRect().top - listEl.getBoundingClientRect().top + listEl.scrollTop;
   }
 
-  // Turns the three font-size options-page settings into the CSS value for
-  // --vimscope-font-size (see overlay.js's .card / popup.html's #root) —
-  // either a live clamp() that scales with the viewport, or a fixed size
-  // when "keep font size constant" is on. Shared by both pickers' setup so
-  // the min>max swap-guard and the constant-mode clamp only live in one
-  // place.
-  function computeFontSizeValue(result) {
+  // Turns the font-size options-page settings, plus the tab's current zoom
+  // factor, into the CSS value for --vimscope-font-size (see overlay.js's
+  // .card / popup.html's #root). Four possible shapes:
+  //  - "Use the old, fixed font size" (FONT_LEGACY_KEY) on: the literal
+  //    pre-2026-09 behavior — a flat DEFAULT_FONT_SIZE px, no clamp, no
+  //    zoom correction at all, so it scales with the page's own zoom
+  //    exactly like ordinary fixed-size text always has. Overrides
+  //    everything else below.
+  //  - Otherwise, "keep font size constant" (FONT_CONSTANT_KEY) on: pinned
+  //    at DEFAULT_FONT_SIZE clamped to [min, max], zoom-corrected.
+  //  - Otherwise (default): a live clamp() that scales with the viewport,
+  //    zoom-corrected.
+  // Zoom-corrected here means multiplied by 1/zoomFactor — see
+  // setUpFontSizing()'s own comment for why font specifically needs this
+  // (width/height don't). Shared by both pickers' setup so the min>max
+  // swap-guard and the constant-mode clamp only live in one place.
+  function computeFontSizeValue(result, zoomFactor) {
+    if (result[FONT_LEGACY_KEY]) {
+      return `${DEFAULT_FONT_SIZE}px`;
+    }
     let min = Number.isFinite(result[FONT_MIN_KEY]) && result[FONT_MIN_KEY] > 0 ? result[FONT_MIN_KEY] : DEFAULT_FONT_MIN;
     let max = Number.isFinite(result[FONT_MAX_KEY]) && result[FONT_MAX_KEY] > 0 ? result[FONT_MAX_KEY] : DEFAULT_FONT_MAX;
     if (min > max) {
@@ -293,44 +302,61 @@ window.VimscopePicker = (function () {
       min = max;
       max = swap;
     }
+    const z = Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
+    const correction = 1 / z;
     if (result[FONT_CONSTANT_KEY]) {
-      return `${Math.min(Math.max(DEFAULT_FONT_SIZE, min), max)}px`;
+      const px = Math.min(Math.max(DEFAULT_FONT_SIZE, min), max);
+      return `calc(${px}px * ${correction})`;
     }
-    return `clamp(${min}px, ${FONT_PREFERRED_VW}vw, ${max}px)`;
+    return `calc(clamp(${min}px, ${FONT_PREFERRED_VW}vw, ${max}px) * ${correction})`;
   }
 
-  // Corrects the picker's width/height/font-size for the tab's actual
-  // browser-zoom level — reported live (2026-09-02) that all three still
-  // visibly scaled in lockstep with the rest of the zoomed page, exactly
-  // like ordinary fixed-size content, rather than holding steady the way
-  // vw/vh/clamp() alone were expected to. Rather than keep relying on
-  // browser viewport-unit behavior under zoom that clearly isn't panning
-  // out as assumed here, this reads the tab's *actual* zoom factor via
-  // chrome.tabs.getZoom() (relayed through background.js — chrome.tabs
-  // isn't available directly to a content script) and applies its inverse
-  // as a plain multiplier, --vimscope-zoom-correction, that overlay.js's
-  // .card / popup.html's #root fold into their width/height/font-size via
-  // calc(<raw value> * var(--vimscope-zoom-correction, 1)). At the tab's
-  // current zoom factor z, a CSS length L renders at physical size L*z
-  // (that's what zooming *is*); multiplying L by 1/z beforehand cancels
-  // that back out to a constant physical size regardless of z, independent
-  // of whatever vw/vh/clamp() were or weren't already doing on their own.
-  // Registers a chrome.runtime.onMessage listener for live zoom changes
-  // while the picker stays open (the user zooming mid-session) — returns a
-  // cleanup function the caller must invoke from its own destroy().
-  function setUpZoomCorrection(container) {
+  // Reads the font-size settings AND the tab's actual zoom factor
+  // (chrome.tabs.getZoom(), relayed through background.js since a content
+  // script can't call chrome.tabs.* directly — see the
+  // "vimscope:get_zoom"/onZoomChange pair there), recomputing and applying
+  // --vimscope-font-size (computeFontSizeValue() above) whenever either one
+  // changes — including live, while the picker stays open, if the user
+  // zooms mid-session.
+  //
+  // The zoom correction is needed for font specifically, and reported live
+  // (2026-09-02) as needed *only* for font: width/height use plain,
+  // unclamped vw/vh and turned out to already be zoom-invariant on their
+  // own (a second live report showed them breaking once given the exact
+  // same correction, so it was removed there — see the width/height
+  // comment in overlay.js). Font's clamp() has fixed-px min/max bounds,
+  // which aren't viewport-relative, so once the clamp saturates against
+  // either one, the result inherits px's normal zoom-dependence — a
+  // failure mode a bare vw/vh value can't have, since it has nothing to
+  // saturate against. At zoom factor z a CSS length L always renders at
+  // physical size L*z; multiplying by 1/z first cancels that back out to a
+  // constant physical size regardless of z.
+  //
+  // Returns a cleanup function the caller must invoke from its own
+  // destroy().
+  function setUpFontSizing(container) {
     let stopped = false;
-    function apply(zoomFactor) {
-      const z = Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
-      container.style.setProperty("--vimscope-zoom-correction", String(1 / z));
+    let settings = {};
+    let zoomFactor = 1;
+    function reapply() {
+      container.style.setProperty("--vimscope-font-size", computeFontSizeValue(settings, zoomFactor));
     }
+    chrome.storage.local.get([FONT_MIN_KEY, FONT_MAX_KEY, FONT_CONSTANT_KEY, FONT_LEGACY_KEY]).then((result) => {
+      if (stopped) return;
+      settings = result;
+      reapply();
+    });
     chrome.runtime.sendMessage({ type: "vimscope:get_zoom" }, (response) => {
       if (stopped) return;
-      apply(response && response.zoomFactor);
+      const z = response && response.zoomFactor;
+      zoomFactor = Number.isFinite(z) && z > 0 ? z : 1;
+      reapply();
     });
     function onMessage(message) {
       if (message && message.type === "vimscope:zoom_changed") {
-        apply(message.zoomFactor);
+        const z = message.zoomFactor;
+        zoomFactor = Number.isFinite(z) && z > 0 ? z : 1;
+        reapply();
       }
     }
     chrome.runtime.onMessage.addListener(onMessage);
@@ -682,10 +708,7 @@ window.VimscopePicker = (function () {
           : DEFAULT_HEIGHT_PERCENT;
       container.style.setProperty("--vimscope-picker-height", `${pct}vh`);
     });
-    chrome.storage.local.get([FONT_MIN_KEY, FONT_MAX_KEY, FONT_CONSTANT_KEY]).then((result) => {
-      container.style.setProperty("--vimscope-font-size", computeFontSizeValue(result));
-    });
-    const cleanupZoomCorrection = setUpZoomCorrection(container);
+    const cleanupFontSizing = setUpFontSizing(container);
     chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
       scrolloff =
         Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
@@ -2801,7 +2824,7 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingBulkOpenConfirmTimer);
         clearTimeout(pendingBulkDeleteConfirmTimer);
         clearTimeout(idleFillTimer);
-        cleanupZoomCorrection();
+        cleanupFontSizing();
         container.removeEventListener("keydown", handleKey);
         cmdInputEl.removeEventListener("keydown", handleCommandInputKey);
       }
@@ -2968,10 +2991,7 @@ window.VimscopePicker = (function () {
           : DEFAULT_HEIGHT_PERCENT;
       container.style.setProperty("--vimscope-picker-height", `${pct}vh`);
     });
-    chrome.storage.local.get([FONT_MIN_KEY, FONT_MAX_KEY, FONT_CONSTANT_KEY]).then((result) => {
-      container.style.setProperty("--vimscope-font-size", computeFontSizeValue(result));
-    });
-    const cleanupZoomCorrection = setUpZoomCorrection(container);
+    const cleanupFontSizing = setUpFontSizing(container);
     chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
       scrolloff =
         Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
@@ -4759,7 +4779,7 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingBulkCloseConfirmTimer);
-        cleanupZoomCorrection();
+        cleanupFontSizing();
         container.removeEventListener("keydown", handleKey);
         searchInputEl.removeEventListener("keydown", handleSearchInputKey);
         searchInputEl.removeEventListener("input", onSearchInput);

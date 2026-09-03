@@ -47,7 +47,7 @@
              saturates against fixed-px min/max bounds, which are NOT
              viewport-relative and so aren't zoom-invariant on their own —
              a difference specific to using clamp() with px bounds, not a
-             general property of vw/vh. See setUpZoomCorrection()'s own
+             general property of vw/vh. See setUpFontSizing()'s own
              comment in picker.js for the full history. */
           width: var(--vimscope-picker-width, 50vw);
           min-width: 420px;
@@ -55,15 +55,15 @@
           height: var(--vimscope-picker-height, 55vh);
           min-height: 280px;
           max-height: 95vh;
-          /* Unlike width/height above, this one IS wrapped in the
-             zoom-correction multiplier (options page: "Min/max font size" +
-             "Keep font size constant") — its clamp() saturates against
-             fixed-px min/max bounds, which aren't viewport-relative and so
-             don't inherit vw's own zoom-invariance the way an unclamped
-             value does. Every other font-size in this file is expressed in
-             em relative to this one so they all scale (or stay put)
-             together. */
-          font-size: calc(var(--vimscope-font-size, 14px) * var(--vimscope-zoom-correction, 1));
+          /* Unlike width/height above, --vimscope-font-size already has
+             zoom correction (and everything else — min/max/constant/the
+             "old fixed font size" toggle) baked directly into the string
+             picker.js's computeFontSizeValue()/setUpFontSizing() compute
+             and set here, so this is just a plain var() with no extra
+             calc() needed on this end. Every other font-size in this file
+             is expressed in em relative to this one so they all scale (or
+             stay put) together. */
+          font-size: var(--vimscope-font-size, 14px);
           background: #1e1e2e;
           color: #cdd6f4;
           border-radius: 8px;
@@ -213,8 +213,14 @@
         }
         .bm-icon {
           flex: 0 0 auto;
-          width: 16px;
-          height: 16px;
+          /* em, not a fixed 16px — so the icon stays proportionate to
+             whatever font-size settings/zoom currently resolve to instead
+             of looking oddly big/small next to a font-size that's now
+             user-configurable (previously font-size was itself a fixed
+             14px, so a fixed-px icon never looked mismatched). 1.143em
+             matches the old 16px at that old 14px default exactly. */
+          width: 1.143em;
+          height: 1.143em;
           display: inline-flex;
           align-items: center;
           justify-content: center;
@@ -337,8 +343,9 @@
           color: #a6e3a1;
         }
         .favicon {
-          width: 16px;
-          height: 16px;
+          /* Same reasoning as .bm-icon above — em instead of a fixed 16px. */
+          width: 1.143em;
+          height: 1.143em;
           flex: 0 0 auto;
         }
         .audio-indicator {

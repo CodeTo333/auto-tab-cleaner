@@ -19,6 +19,7 @@ const DEFAULT_FONT_MIN = 9;
 const FONT_MAX_KEY = "vimscopeFontMaxSize";
 const DEFAULT_FONT_MAX = 26;
 const FONT_CONSTANT_KEY = "vimscopeFontSizeConstant";
+const FONT_LEGACY_KEY = "vimscopeFontSizeLegacy";
 const CURSOR_START_KEY = "vimscopeCursorStartOnActiveTab";
 // Vim-style scrolloff, shared by tabs mode and bookmarks mode's own main
 // list — see picker.js's computeScrolloffScrollTop() for the actual math.
@@ -83,6 +84,7 @@ const heightPercentInput = document.getElementById("picker-height-percent");
 const fontMinSizeInput = document.getElementById("font-min-size");
 const fontMaxSizeInput = document.getElementById("font-max-size");
 const fontSizeConstantCheckbox = document.getElementById("font-size-constant");
+const fontSizeLegacyCheckbox = document.getElementById("font-size-legacy");
 const cursorStartCheckbox = document.getElementById("cursor-start-active");
 const scrolloffInput = document.getElementById("scrolloff");
 const undoCapInput = document.getElementById("undo-cap");
@@ -109,6 +111,7 @@ chrome.storage.local
     FONT_MIN_KEY,
     FONT_MAX_KEY,
     FONT_CONSTANT_KEY,
+    FONT_LEGACY_KEY,
     CURSOR_START_KEY,
     SCROLLOFF_KEY,
     UNDO_CAP_KEY,
@@ -140,6 +143,7 @@ chrome.storage.local
       ? result[FONT_MAX_KEY]
       : DEFAULT_FONT_MAX;
     fontSizeConstantCheckbox.checked = !!result[FONT_CONSTANT_KEY];
+    fontSizeLegacyCheckbox.checked = !!result[FONT_LEGACY_KEY];
     cursorStartCheckbox.checked = CURSOR_START_KEY in result ? !!result[CURSOR_START_KEY] : true;
     scrolloffInput.value =
       Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
@@ -306,6 +310,10 @@ fontMaxSizeInput.addEventListener("change", () => {
 
 fontSizeConstantCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [FONT_CONSTANT_KEY]: fontSizeConstantCheckbox.checked });
+});
+
+fontSizeLegacyCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [FONT_LEGACY_KEY]: fontSizeLegacyCheckbox.checked });
 });
 
 cursorStartCheckbox.addEventListener("change", () => {
