@@ -237,12 +237,20 @@ async function handleMessage(message, sender) {
     // running, there's nothing to inject — just message it directly.
     case "vimscope:global_open": {
       if (!sender.tab) return { ok: false };
+      // mode "bookmark-page" (the bare-key alternative to the Ctrl+D
+      // hotkey — see global-hotkeys.js's own keyBookmarkPage) needs the
+      // same {title, url} bookmarkCurrentPage() below builds from a fresh
+      // chrome.tabs.query — sender.tab already has both fields for free
+      // here, no extra round-trip needed.
+      const bookmarkPage =
+        message.mode === "bookmark-page" ? { title: sender.tab.title || sender.tab.url, url: sender.tab.url } : undefined;
       try {
         await chrome.tabs.sendMessage(sender.tab.id, {
           type: "vimscope:toggle",
           mode: message.mode,
           windowId: sender.tab.windowId,
-          startInSearch: message.startInSearch
+          startInSearch: message.startInSearch,
+          bookmarkPage
         });
       } catch (err) {
         // Content script should always be reachable here; nothing further to do if not.

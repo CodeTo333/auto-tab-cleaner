@@ -109,10 +109,18 @@
     <input type="text" id="key-bookmarks" maxlength="1" autocomplete="off" spellcheck="false" />
   </label>
 
+  <label class="row">
+    <span>Bookmark current page (choose a folder):</span>
+    <input type="text" id="key-bookmark-page" maxlength="1" autocomplete="off" spellcheck="false" />
+  </label>
+
   <p class="hint">
     Single character only. Case-sensitive — e.g. <code>O</code> (with Shift) is a different
     binding from <code>o</code>. Avoid picking the same character for more than one of these;
-    whichever is checked first (tabs, then search, then bookmarks) wins if they collide.
+    whichever is checked first (tabs, then search, then bookmarks, then bookmark-current-page)
+    wins if they collide. The last one is a bare-key alternative to the <code>Ctrl+D</code>
+    hotkey (<code>brave://extensions/shortcuts</code>) — useful since <code>Ctrl+D</code> is
+    also Chrome's own built-in bookmark shortcut and may not be free to claim there.
   </p>
 
   <script src="keybindings.js"></script>

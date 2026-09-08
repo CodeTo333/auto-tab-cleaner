@@ -23,6 +23,15 @@
   const KEY_TABS = "vimscopeGlobalKeyTabs";
   const KEY_SEARCH = "vimscopeGlobalKeySearch";
   const KEY_BOOKMARKS = "vimscopeGlobalKeyBookmarks";
+  // Bare-key alternative to the Ctrl+D hotkey (background.js's
+  // bookmark-current-page command) — added since Ctrl+D is also Chrome's
+  // own built-in bookmark shortcut, which chrome.commands isn't guaranteed
+  // to be able to claim (reported live: it didn't, without first freeing
+  // it up in Chrome's own shortcut settings). A bare key sidesteps that
+  // entirely — it's this content script's own keydown listener, not a
+  // browser-level shortcut, so there's nothing for Chrome to be holding
+  // onto in the first place.
+  const KEY_BOOKMARK_PAGE = "vimscopeGlobalKeyBookmarkPage";
 
   // Configurable via keybindings.html (linked from options.html). Filled in
   // with sane defaults immediately so the listener works correctly even
@@ -31,11 +40,13 @@
   let keyTabs = "o";
   let keySearch = "/";
   let keyBookmarks = "b";
+  let keyBookmarkPage = "d";
 
-  chrome.storage.local.get([KEY_TABS, KEY_SEARCH, KEY_BOOKMARKS]).then((result) => {
+  chrome.storage.local.get([KEY_TABS, KEY_SEARCH, KEY_BOOKMARKS, KEY_BOOKMARK_PAGE]).then((result) => {
     if (result[KEY_TABS]) keyTabs = result[KEY_TABS];
     if (result[KEY_SEARCH]) keySearch = result[KEY_SEARCH];
     if (result[KEY_BOOKMARKS]) keyBookmarks = result[KEY_BOOKMARKS];
+    if (result[KEY_BOOKMARK_PAGE]) keyBookmarkPage = result[KEY_BOOKMARK_PAGE];
   });
 
   function isEditable(el) {
@@ -90,6 +101,10 @@
         event.preventDefault();
         event.stopPropagation();
         openVimscope("bookmarks", false);
+      } else if (event.key === keyBookmarkPage) {
+        event.preventDefault();
+        event.stopPropagation();
+        openVimscope("bookmark-page", false);
       }
     },
     true
