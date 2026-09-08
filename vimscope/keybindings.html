@@ -51,7 +51,7 @@
       flex: 0 0 260px;
     }
     input[type="text"] {
-      width: 3em;
+      width: 9em;
       text-align: center;
       font-family: inherit;
       font-size: inherit;
@@ -60,6 +60,7 @@
       border: 1px solid #45475a;
       border-radius: 4px;
       padding: 3px 6px;
+      cursor: pointer;
     }
     input[type="text"]:focus {
       outline: 2px solid #89b4fa;
@@ -82,45 +83,49 @@
   <h1>Vimscope Keybindings</h1>
 
   <p class="hint">
-    These are the bare, unmodified keys that open Vimscope directly on any page — no hotkey
-    needed (experimental content-script branch only). They only take effect on pages loaded
-    or refreshed after you change them; already-open tabs are still running the old value
-    until refreshed. This does <strong>not</strong> cover the modifier-based
-    <code>Ctrl+Shift+…</code> hotkeys, which are Chrome's own shortcuts and are rebound at
-    <code>brave://extensions/shortcuts</code> instead — nor the vim-style keys inside the
-    picker itself (<code>j</code>/<code>k</code>/<code>dd</code>/<code>yy</code>/etc.), which
-    aren't user-remappable at this point.
+    These open Vimscope directly on any page — no hotkey needed (experimental content-script
+    branch only). <strong>Click a field, then press the key or combo you want</strong> — a bare
+    key like <code>o</code>, or one held with <code>Ctrl</code>/<code>Alt</code>/
+    <code>Shift</code>/<code>Meta</code>, like <code>Ctrl+D</code>. Press <code>Escape</code>
+    while a field is focused to cancel without changing it. They only take effect on pages
+    loaded or refreshed after you change them; already-open tabs are still running the old
+    value until refreshed. A bare key here works independently of Chrome's own shortcut system
+    entirely — unlike the modifier-based <code>Ctrl+Shift+…</code>/<code>Ctrl+D</code> hotkeys
+    (Chrome's own shortcuts, rebound at <code>brave://extensions/shortcuts</code> instead), a
+    binding set here can't collide with anything Chrome itself is already holding onto, since
+    it's this content script's own listener rather than a browser-level shortcut — that's true
+    even if you set one of these to a modifier combo too. Doesn't cover the vim-style keys
+    inside the picker itself (<code>j</code>/<code>k</code>/<code>dd</code>/<code>yy</code>/
+    etc.), which aren't user-remappable at this point.
   </p>
 
   <hr />
 
   <label class="row">
     <span>Open tabs picker:</span>
-    <input type="text" id="key-tabs" maxlength="1" autocomplete="off" spellcheck="false" />
+    <input type="text" id="key-tabs" readonly autocomplete="off" spellcheck="false" />
   </label>
 
   <label class="row">
     <span>Open tabs picker, straight into fuzzy search:</span>
-    <input type="text" id="key-search" maxlength="1" autocomplete="off" spellcheck="false" />
+    <input type="text" id="key-search" readonly autocomplete="off" spellcheck="false" />
   </label>
 
   <label class="row">
     <span>Open bookmarks picker:</span>
-    <input type="text" id="key-bookmarks" maxlength="1" autocomplete="off" spellcheck="false" />
+    <input type="text" id="key-bookmarks" readonly autocomplete="off" spellcheck="false" />
   </label>
 
   <label class="row">
     <span>Bookmark current page (choose a folder):</span>
-    <input type="text" id="key-bookmark-page" maxlength="1" autocomplete="off" spellcheck="false" />
+    <input type="text" id="key-bookmark-page" readonly autocomplete="off" spellcheck="false" />
   </label>
 
   <p class="hint">
-    Single character only. Case-sensitive — e.g. <code>O</code> (with Shift) is a different
-    binding from <code>o</code>. Avoid picking the same character for more than one of these;
-    whichever is checked first (tabs, then search, then bookmarks, then bookmark-current-page)
-    wins if they collide. The last one is a bare-key alternative to the <code>Ctrl+D</code>
-    hotkey (<code>brave://extensions/shortcuts</code>) — useful since <code>Ctrl+D</code> is
-    also Chrome's own built-in bookmark shortcut and may not be free to claim there.
+    A bare key is case-sensitive — e.g. <code>O</code> (pressed with Shift) is a different
+    binding from <code>o</code>, recorded that way automatically. Avoid picking the same
+    binding for more than one of these; whichever is checked first (tabs, then search, then
+    bookmarks, then bookmark-current-page) wins if they collide.
   </p>
 
   <script src="keybindings.js"></script>

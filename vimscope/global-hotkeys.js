@@ -33,20 +33,76 @@
   // onto in the first place.
   const KEY_BOOKMARK_PAGE = "vimscopeGlobalKeyBookmarkPage";
 
+  // Parses a stored binding into {key, ctrl, alt, shift, meta, hasModifiers}
+  // — keybindings.html now records these directly off a real keydown (see
+  // its own comment) rather than free-typed text, so the format is always
+  // either a single bare character ("d", "/", "O") or "Mod+Mod+KEY"
+  // ("Ctrl+D", "Ctrl+Shift+D"), the same "+"-joined convention
+  // chrome.commands' own suggested_key strings already use elsewhere in
+  // this extension (manifest.json). A bare character with no "+" is kept
+  // on its own separate, simpler matching path in matchesBinding() below —
+  // deliberately still exact-case, zero-modifiers-held, matching every
+  // existing bare binding's behavior byte-for-byte, unaffected by any of
+  // this. A modifier-qualified spec was added specifically so a hotkey
+  // like Ctrl+D (background.js's own chrome.commands binding, which
+  // Chrome's own built-in "bookmark this page" shortcut can end up
+  // holding onto instead — reported live) has a reliable bare-key-style
+  // fallback that doesn't depend on the browser's own shortcut system at
+  // all, without losing the plain-single-character case's own established
+  // semantics.
+  function parseBinding(spec) {
+    if (!spec) return null;
+    const parts = spec
+      .split("+")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (!parts.length) return null;
+    const key = parts[parts.length - 1];
+    const mods = parts.slice(0, -1).map((p) => p.toLowerCase());
+    return {
+      key,
+      hasModifiers: mods.length > 0,
+      ctrl: mods.includes("ctrl") || mods.includes("control"),
+      alt: mods.includes("alt"),
+      shift: mods.includes("shift"),
+      meta: mods.includes("meta") || mods.includes("cmd") || mods.includes("command")
+    };
+  }
+
+  function matchesBinding(event, spec) {
+    if (!spec) return false;
+    if (!spec.hasModifiers) {
+      // Exactly the original bare-key check: case-sensitive, and no
+      // modifier of any kind held — "O" (Shift+o) was always a distinct
+      // binding from "o" this way, never needing an explicit "Shift+"
+      // prefix, and that stays true here.
+      return !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key === spec.key;
+    }
+    return (
+      event.ctrlKey === spec.ctrl &&
+      event.altKey === spec.alt &&
+      event.shiftKey === spec.shift &&
+      event.metaKey === spec.meta &&
+      event.key.toLowerCase() === spec.key.toLowerCase()
+    );
+  }
+
   // Configurable via keybindings.html (linked from options.html). Filled in
   // with sane defaults immediately so the listener works correctly even
   // before the storage read below resolves; overwritten if the user's
-  // customized them.
-  let keyTabs = "o";
-  let keySearch = "/";
-  let keyBookmarks = "b";
-  let keyBookmarkPage = "d";
+  // customized them. Kept as already-parsed specs (not raw strings) so
+  // matchesBinding() never has to re-parse on every single keydown — this
+  // fires on every keystroke, on every page, for as long as the tab's open.
+  let keyTabsSpec = parseBinding("o");
+  let keySearchSpec = parseBinding("/");
+  let keyBookmarksSpec = parseBinding("b");
+  let keyBookmarkPageSpec = parseBinding("d");
 
   chrome.storage.local.get([KEY_TABS, KEY_SEARCH, KEY_BOOKMARKS, KEY_BOOKMARK_PAGE]).then((result) => {
-    if (result[KEY_TABS]) keyTabs = result[KEY_TABS];
-    if (result[KEY_SEARCH]) keySearch = result[KEY_SEARCH];
-    if (result[KEY_BOOKMARKS]) keyBookmarks = result[KEY_BOOKMARKS];
-    if (result[KEY_BOOKMARK_PAGE]) keyBookmarkPage = result[KEY_BOOKMARK_PAGE];
+    if (result[KEY_TABS]) keyTabsSpec = parseBinding(result[KEY_TABS]);
+    if (result[KEY_SEARCH]) keySearchSpec = parseBinding(result[KEY_SEARCH]);
+    if (result[KEY_BOOKMARKS]) keyBookmarksSpec = parseBinding(result[KEY_BOOKMARKS]);
+    if (result[KEY_BOOKMARK_PAGE]) keyBookmarkPageSpec = parseBinding(result[KEY_BOOKMARK_PAGE]);
   });
 
   function isEditable(el) {
@@ -85,23 +141,27 @@
     "keydown",
     (event) => {
       if (event.defaultPrevented) return;
-      if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       if (isEditable(document.activeElement)) return;
       if (window.__vimscopeOverlay && window.__vimscopeOverlay.isOpen && window.__vimscopeOverlay.isOpen()) return;
 
-      if (event.key === keySearch) {
+      // No more blanket "any modifier held → bail" gate here — that used
+      // to be correct when every binding was necessarily a bare key, but
+      // now a binding can legitimately require a modifier itself (e.g.
+      // Ctrl+D), so whether modifiers matter is decided per-binding, inside
+      // matchesBinding(), not once for all four up front.
+      if (matchesBinding(event, keySearchSpec)) {
         event.preventDefault();
         event.stopPropagation();
         openVimscope("tabs", true);
-      } else if (event.key === keyTabs) {
+      } else if (matchesBinding(event, keyTabsSpec)) {
         event.preventDefault();
         event.stopPropagation();
         openVimscope("tabs", false);
-      } else if (event.key === keyBookmarks) {
+      } else if (matchesBinding(event, keyBookmarksSpec)) {
         event.preventDefault();
         event.stopPropagation();
         openVimscope("bookmarks", false);
-      } else if (event.key === keyBookmarkPage) {
+      } else if (matchesBinding(event, keyBookmarkPageSpec)) {
         event.preventDefault();
         event.stopPropagation();
         openVimscope("bookmark-page", false);
