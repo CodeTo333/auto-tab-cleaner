@@ -188,8 +188,25 @@ chrome.commands.onCommand.addListener((command) => {
     openPicker("bookmarks");
   } else if (command === "open-tab-scope-search") {
     openPicker("tabs", { startInSearch: true });
+  } else if (command === "bookmark-current-page") {
+    bookmarkCurrentPage();
   }
 });
+
+// Ctrl+D (added 2026-09-08, at request) — opens the picker in bookmarks
+// mode's own tree browser, "bookmark-page" flavor (see createBookmarksPicker's
+// bookmarkPage param): a not-yet-real bookmark for whatever tab is
+// currently active, which the user then picks a real folder for (Enter)
+// or discards entirely (Escape/q, nothing gets bookmarked). Note for
+// anyone rebinding this: Ctrl+D is Chrome's own built-in "bookmark this
+// page" shortcut, which chrome.commands may or may not let an extension's
+// suggested_key actually claim depending on the browser/version — if it
+// doesn't fire, rebind it manually at brave://extensions/shortcuts.
+async function bookmarkCurrentPage() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab || !tab.url) return;
+  await openPicker("bookmark-page", { bookmarkPage: { title: tab.title || tab.url, url: tab.url } });
+}
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   handleMessage(message, sender).then(sendResponse);
@@ -816,7 +833,7 @@ function delay(ms) {
 // also routes its own innerHTML writes through a Trusted Types policy,
 // which should prevent the underlying throw in the first place — this
 // retry is a cheap backstop regardless.)
-async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert) {
+async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert, bookmarkPage) {
   // Includes global-hotkeys.js here too (experimental branch) as a backstop:
   // the static content_scripts injection only runs on a real page load, so a
   // tab left open since before the extension was reloaded, or a site that
@@ -827,7 +844,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
   await chrome.scripting.executeScript({ target: { tabId }, files: ["picker.js", "overlay.js", "global-hotkeys.js"] });
-  const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert };
+  const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
   try {
     await chrome.tabs.sendMessage(tabId, message);
   } catch (err) {
@@ -842,7 +859,7 @@ async function openPicker(mode, opts = {}) {
 
   if (tab?.id) {
     try {
-      await toggleOverlay(tab.id, mode, windowId, opts.startInSearch, opts.startInInsert);
+      await toggleOverlay(tab.id, mode, windowId, opts.startInSearch, opts.startInInsert, opts.bookmarkPage);
       return;
     } catch (err) {
       // Restricted page (chrome://, Web Store, other extension pages, PDF viewer, etc.)
@@ -850,7 +867,7 @@ async function openPicker(mode, opts = {}) {
     }
   }
 
-  await openPopupWindow(mode, windowId, opts.startInSearch, opts.startInInsert);
+  await openPopupWindow(mode, windowId, opts.startInSearch, opts.startInInsert, opts.bookmarkPage);
 }
 
 // Used for the "keep picker open after activating a tab" setting, and
@@ -885,8 +902,13 @@ async function reopenPicker(mode, displayType, startInInsert) {
   }
 }
 
-async function openPopupWindow(mode, windowId, startInSearch, startInInsert) {
-  const search = (startInSearch ? "&startInSearch=1" : "") + (startInInsert ? "&startInInsert=1" : "");
+async function openPopupWindow(mode, windowId, startInSearch, startInInsert, bookmarkPage) {
+  const search =
+    (startInSearch ? "&startInSearch=1" : "") +
+    (startInInsert ? "&startInInsert=1" : "") +
+    (bookmarkPage
+      ? `&bookmarkTitle=${encodeURIComponent(bookmarkPage.title || "")}&bookmarkUrl=${encodeURIComponent(bookmarkPage.url)}`
+      : "");
   await chrome.windows.create({
     url: chrome.runtime.getURL(`popup.html?mode=${mode}&windowId=${windowId ?? ""}${search}`),
     type: "popup",

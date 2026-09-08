@@ -160,6 +160,8 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Added, at request**: bookmarks mode's `Escape`/`q` out of a `/`/`?` search now lands the cursor on the real bookmark or folder you were hovering, in its actual location — descending into whatever folder it's actually nested in, if any — instead of always dropping you back at the top of the folder you started searching from. And a new `o`/`O`, mirroring tabs mode's own: after that jump, `o` takes you back to exactly where the cursor was before you started searching, and `O` jumps forward to the post-search landing spot again — repeatable across however many search-and-escape jumps you've made.
 
+**Added, at request**: `Ctrl+D` — bookmarks the page you're currently on and opens bookmarks mode's tree browser so you can pick a folder for it. `l`/`h` navigate exactly as normal, and `/`/`?` search, `i` (new folder), and `dd`/`x`/`yy`/`p`/`P` all still work too — this is the same picker, just with `Enter` repurposed: press it on whichever folder you're hovering to place the bookmark there and close, or `Escape`/`q` to back out without bookmarking anything at all (nothing's actually created until you confirm a folder). New `.` toggles whether the folder listing also shows its non-folder bookmarks while you're browsing for a destination — off by default, so you're just looking at folder structure until you ask to see more.
+
 **To go back to the current design**: `git checkout main`, then reload the extension at `brave://extensions` (the permission prompt goes away once `content_scripts` is gone from the manifest again).
 
 ## Status
@@ -175,5 +177,5 @@ Options page (`options.html`) currently has: keep-picker-open-after-activate, pe
 1. `brave://extensions`
 2. Enable Developer mode
 3. "Load unpacked" → select this directory
-4. `Ctrl+Shift+K` opens the tab picker, `Ctrl+Shift+B` opens the bookmark picker, `Ctrl+Shift+F` opens the tab picker straight into fuzzy search (rebindable at `brave://extensions/shortcuts`) — pressing the same one again while it's open toggles it closed
+4. `Ctrl+Shift+K` opens the tab picker, `Ctrl+Shift+B` opens the bookmark picker, `Ctrl+Shift+F` opens the tab picker straight into fuzzy search, `Ctrl+D` bookmarks the current page and lets you pick a folder for it (rebindable at `brave://extensions/shortcuts`; `Ctrl+D` in particular may already be claimed by Chrome's own built-in bookmark shortcut and need rebinding by hand there) — pressing the same one again while it's open toggles it closed
 5. After editing `manifest.json`, `background.js`, or `overlay.js`, click the reload icon for Vimscope on `brave://extensions` and refresh the page you're testing on (a page loaded before the overlay code changed is still running the old injected script)

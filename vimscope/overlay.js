@@ -423,7 +423,7 @@
       return host.style.display !== "none";
     }
 
-    function open(mode, windowId, startInSearch, startInInsert) {
+    function open(mode, windowId, startInSearch, startInInsert, bookmarkPage) {
       currentMode = mode;
       picker?.destroy();
       picker = window.VimscopePicker.createPicker({
@@ -433,7 +433,8 @@
         onRequestClose: close,
         displayType: "overlay",
         startInSearch,
-        startInInsert
+        startInInsert,
+        bookmarkPage
       });
       host.style.display = "block";
       card.focus();
@@ -446,11 +447,11 @@
       currentMode = null;
     }
 
-    function toggle(mode, windowId, startInSearch, startInInsert) {
+    function toggle(mode, windowId, startInSearch, startInInsert, bookmarkPage) {
       if (isOpen() && currentMode === mode) {
         close();
       } else {
-        open(mode, windowId, startInSearch, startInInsert);
+        open(mode, windowId, startInSearch, startInInsert, bookmarkPage);
       }
     }
 
@@ -473,7 +474,13 @@
 
   chrome.runtime.onMessage.addListener((message) => {
     if (message && message.type === "vimscope:toggle") {
-      window.__vimscopeOverlay.toggle(message.mode, message.windowId, message.startInSearch, message.startInInsert);
+      window.__vimscopeOverlay.toggle(
+        message.mode,
+        message.windowId,
+        message.startInSearch,
+        message.startInInsert,
+        message.bookmarkPage
+      );
     }
   });
 })();

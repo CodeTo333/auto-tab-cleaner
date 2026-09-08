@@ -482,7 +482,7 @@ window.VimscopePicker = (function () {
   // undo/search apply yet) are different enough that interleaving them into
   // one handleKey would mostly be a pile of mode-checks. Staged editing
   // (:w/:wq/:q/:q!) is step 7 — this is deliberately view-only for now.
-  function createBookmarksPicker({ container, windowId, onRequestClose }) {
+  function createBookmarksPicker({ container, windowId, onRequestClose, bookmarkPage }) {
     // Folders at or below this size are rendered in full, exactly as
     // before — no windowing overhead at all for the common case. Above it,
     // render() only builds DOM for a WINDOW_MARGIN-sized window around the
@@ -590,6 +590,34 @@ window.VimscopePicker = (function () {
     let originalIndexOf = new Map(); // real bookmark id -> index within its original parent
     let originalIds = new Set();
     let pendingTempCounter = 0;
+
+    // Ctrl+D's "bookmark this page, pick a folder" flow (added 2026-09-08,
+    // at request) — bookmarkPage ({title, url} | undefined) is only set
+    // when the picker was opened that way, not for a normal Ctrl+Shift+B
+    // open. pendingPlacementNode is the staged bookmark itself — same
+    // __pendingCreate/__tempId shape createFolder()/cloneForYank() already
+    // use, so computeSaveOps() needs no changes at all to pick it up once
+    // it's actually inserted somewhere — but, deliberately, it starts out
+    // NOT inserted into any folder's children at all. It only exists in
+    // this one variable until Enter (confirmPlacement(), below) pushes it
+    // into whichever folder is hovered; if the picker closes before that
+    // (Escape/q, or the whole overlay dismissed), computeSaveOps() never
+    // even sees it, so nothing gets bookmarked at all — a plain, correct
+    // cancel, for free, with no special-casing needed anywhere else.
+    const pendingPlacementNode = bookmarkPage
+      ? {
+          title: bookmarkPage.title || bookmarkPage.url,
+          url: bookmarkPage.url,
+          __pendingCreate: true,
+          __tempId: "pending:" + ++pendingTempCounter
+        }
+      : null;
+    // "." toggle (below) — whether currentChildren() hides non-folder rows
+    // while picking a destination. Default on: the whole point of this
+    // mode is choosing a folder, so decluttering to just folders first is
+    // the more useful default; off has no meaning outside placement mode
+    // and is simply never toggled there (no key binds it).
+    let hidePlacementBookmarks = true;
 
     // { kind: "yank" | "cut", node, parent, index }. parent/index track
     // where a CUT node currently sits once it's been pasted at least once
@@ -859,32 +887,63 @@ window.VimscopePicker = (function () {
     // loading all respect it for free, with zero changes to any of
     // them — see applySearch()/isSearchNarrowing() for the mutation-safety
     // implications of that substitution.
+    //
+    // The "." folder-only filter (bookmarkPage/hidePlacementBookmarks —
+    // see their own declaration) is a second, independent substitution of
+    // the exact same kind, deliberately skipped whenever a search is
+    // active — searching is a deliberate act of looking for something
+    // specific, so it shows whatever actually matches (bookmark or
+    // folder) rather than also hiding non-folder results. Returns the
+    // real array reference unchanged whenever filtering wouldn't actually
+    // remove anything, same reasoning applySearch()'s own folder-scope-
+    // regex case already relies on for isSearchNarrowing().
     function currentChildren() {
       if (visibleNodes) return visibleNodes;
-      return currentFolder()?.children || [];
+      const children = currentFolder()?.children || [];
+      if (bookmarkPage && hidePlacementBookmarks) {
+        const foldersOnly = children.filter((n) => n.children);
+        if (foldersOnly.length !== children.length) return foldersOnly;
+      }
+      return children;
     }
 
     // True whenever currentChildren() is NOT the real, live children array
     // of currentFolder() — i.e. splicing it (as deleteRange()/cutTargets()
     // do) wouldn't actually mutate the real tree, or would mutate the
     // wrong thing. This is the case for any active fuzzy search (always a
-    // newly-computed, filtered/sorted array) and for regex search under
-    // "recursive" scope (a newly-flattened array) — but NOT for regex
-    // search under "folder" scope, where visibleNodes is set to the exact
-    // same array reference as currentFolder().children (see applySearch()),
-    // so editing stays fully, safely functional in that one specific
-    // combination. Read-only actions (yy, Enter/l to open/descend, n/N,
-    // j/k/gg/G/Ctrl-d/Ctrl-u) are all still fine regardless — this only
-    // gates the handful of functions that actually splice currentChildren().
+    // newly-computed, filtered/sorted array), for regex search under
+    // "recursive" scope (a newly-flattened array), and for the "." folder-
+    // only filter actually hiding something — but NOT for regex search
+    // under "folder" scope, where visibleNodes is set to the exact same
+    // array reference as currentFolder().children (see applySearch()), and
+    // NOT for the folder-only filter when there's nothing non-folder to
+    // hide in the first place (currentChildren() itself already returns
+    // the real reference in both of those cases) — so editing stays fully,
+    // safely functional there. Read-only actions (yy, Enter/l to
+    // open/descend, n/N, j/k/gg/G/Ctrl-d/Ctrl-u) are all still fine
+    // regardless — this only gates the handful of functions that actually
+    // splice currentChildren().
+    //
+    // Named for search specifically since that's what it originally only
+    // covered, but the actual check generalizes cleanly: comparing
+    // currentChildren()'s result directly, rather than visibleNodes on its
+    // own, picks up the folder-only filter for free with no separate check
+    // needed — every call site (blockedBySearch(), ascend()/h's own guard)
+    // wants the exact same "is it safe to splice this" answer regardless
+    // of which of the two substitutions is actually responsible.
     function isSearchNarrowing() {
-      return visibleNodes !== null && visibleNodes !== currentFolder().children;
+      return currentChildren() !== currentFolder().children;
     }
 
     // Shared guard for every mutation entry point below — returns true (and
     // explains why via the status line) if the action was blocked.
     function blockedBySearch() {
       if (!isSearchNarrowing()) return false;
-      setStatusOverride("Can't edit while a search is narrowing/covering the list — clear it first (Escape)");
+      setStatusOverride(
+        bookmarkPage && hidePlacementBookmarks && !visibleNodes
+          ? "Can't edit while non-folder items are hidden — press . to show them first"
+          : "Can't edit while a search is narrowing/covering the list — clear it first (Escape)"
+      );
       return true;
     }
 
@@ -1223,9 +1282,17 @@ window.VimscopePicker = (function () {
         const n = matchNodes ? matchNodes.size : children.length;
         filterLabel = ` — filter ${prefix}${committedQuery} (${n} match${n === 1 ? "" : "es"})`;
       }
+      // Ctrl+D placement mode (see its own declarations above) — replaces
+      // the usual "N items" framing with what's actually happening here:
+      // choosing a folder for a not-yet-real bookmark, not just browsing.
+      const placementLabel = bookmarkPage
+        ? ` — bookmarking "${pendingPlacementNode.title}": Enter on a folder to place it${
+            hidePlacementBookmarks ? ", . to show bookmarks too" : ", . to hide bookmarks"
+          }`
+        : "";
       statusEl.textContent = `Vimscope — bookmarks — ${pathLabel} — ${children.length} item${
         children.length === 1 ? "" : "s"
-      }${filterLabel}${selectionLabel}${bufferLabel}`;
+      }${placementLabel}${filterLabel}${selectionLabel}${bufferLabel}`;
     }
 
     // Shows a message in place of the normal path/count status line until
@@ -1820,6 +1887,30 @@ window.VimscopePicker = (function () {
       if (i < 0 || i >= bmNavHistory.length) return;
       bmNavIndex = i;
       jumpToBmNavPosition(bmNavHistory[i]);
+    }
+
+    // Ctrl+D placement mode's own Enter — replaces activateOrOpenAll()
+    // entirely while bookmarkPage is set (see the case "Enter" dispatch in
+    // handleKey). Targets whichever row is actually hovered (a folder),
+    // not currentFolder() itself — to place the bookmark in the folder
+    // currently being *looked into*, back out one level (h) first and
+    // confirm on it from its parent's own listing instead. Appends rather
+    // than inserting at any particular position — there's no cursor
+    // position *inside* the target folder to anchor to, since it was
+    // never entered. pushUndoSnapshot() is pushed for consistency with
+    // every other mutation in this file even though undoStack is
+    // in-memory-only and requestClose() immediately closes the picker
+    // right after (so nothing will actually pop it this session) — cheap,
+    // and correct if that ever changes.
+    function confirmPlacement() {
+      const node = currentChildren()[cursor];
+      if (!node || !node.children) {
+        setStatusOverride("Hover a folder, then press Enter to place the bookmark there");
+        return;
+      }
+      pushUndoSnapshot([node]);
+      node.children.push(pendingPlacementNode);
+      requestClose();
     }
 
     // Enter on a folder opens every bookmark inside it (recursively) as a
@@ -3023,7 +3114,24 @@ window.VimscopePicker = (function () {
           break;
         case "Enter":
           event.preventDefault();
-          activateOrOpenAll();
+          if (bookmarkPage) confirmPlacement();
+          else activateOrOpenAll();
+          break;
+        case ".":
+          // Only meaningful in Ctrl+D's placement mode — no key binds
+          // this in a normal Ctrl+Shift+B open, so there's nothing to
+          // guard against outside it.
+          if (bookmarkPage) {
+            event.preventDefault();
+            const prevNode = currentChildren()[cursor] ?? null;
+            hidePlacementBookmarks = !hidePlacementBookmarks;
+            // Stays on the same node if it's still visible (always true
+            // when this just revealed more rows); falls back to a clamped
+            // index if the row just hidden was a non-folder one.
+            const idx = prevNode ? currentChildren().indexOf(prevNode) : -1;
+            cursor = idx >= 0 ? idx : Math.min(cursor, Math.max(0, currentChildren().length - 1));
+            render();
+          }
           break;
         case "Escape":
         case "q":
@@ -3109,7 +3217,13 @@ window.VimscopePicker = (function () {
     function load() {
       Promise.all([
         new Promise((resolve) => chrome.runtime.sendMessage({ type: "vimscope:get_bookmarks" }, resolve)),
-        chrome.storage.local.get(START_FOLDER_KEY)
+        // Ctrl+D placement mode always starts at the true root ("all the
+        // folders you have," per the request) regardless of the
+        // configured normal starting folder — that setting is about where
+        // you usually *work*, not where a from-scratch "pick any folder"
+        // chooser should begin. Skips the storage read entirely rather
+        // than reading and then ignoring it.
+        bookmarkPage ? Promise.resolve({}) : chrome.storage.local.get(START_FOLDER_KEY)
       ]).then(([response, storageResult]) => {
         if (destroyed) return;
         const root = response?.tree?.[0];
@@ -3151,9 +3265,25 @@ window.VimscopePicker = (function () {
     };
   }
 
-  function createPicker({ container, mode, windowId, onRequestClose, displayType, startInSearch, startInInsert }) {
-    if (mode === "bookmarks") {
-      return createBookmarksPicker({ container, windowId, onRequestClose, displayType });
+  function createPicker({
+    container,
+    mode,
+    windowId,
+    onRequestClose,
+    displayType,
+    startInSearch,
+    startInInsert,
+    bookmarkPage
+  }) {
+    // "bookmark-page" (Ctrl+D — bookmark the current page, choose a
+    // folder) is really just createBookmarksPicker() with bookmarkPage
+    // set — a distinct mode string only so overlay.js's own open/toggle
+    // tracking (currentMode) treats it as different from a plain
+    // Ctrl+Shift+B "bookmarks" open, rather than toggling an already-open
+    // regular bookmarks picker closed instead of opening fresh in
+    // placement mode.
+    if (mode === "bookmarks" || mode === "bookmark-page") {
+      return createBookmarksPicker({ container, windowId, onRequestClose, displayType, bookmarkPage });
     }
 
     // The window this picker was actually launched from — captured once,

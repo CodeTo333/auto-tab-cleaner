@@ -17,6 +17,10 @@
     "open-tab-scope-search": {
       "suggested_key": { "default": "Ctrl+Shift+F" },
       "description": "Open tab picker straight into fuzzy search"
+    },
+    "bookmark-current-page": {
+      "suggested_key": { "default": "Ctrl+D" },
+      "description": "Bookmark the current page and choose a folder"
     }
   },
   "options_page": "options.html",
