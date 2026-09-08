@@ -137,12 +137,42 @@
   // text field and typing "/" or "o" normally is completely unaffected —
   // only the specific race where a page reacts to this same keystroke by
   // moving focus is what capture phase fixes.
-  document.addEventListener(
+  // window, not document: window sits strictly above document in the
+  // capture path (it's dispatched to first, unconditionally, for every
+  // event, before any document-level listener regardless of registration
+  // order), which is what makes the panel-open interception below actually
+  // reliable against another extension's own document-level keydown
+  // listener — Vimium's hjkl/gg handler, reported live, taking over the
+  // page instead of moving the cursor inside the panel. Two listeners on
+  // the SAME node fire in registration order, which isn't something either
+  // extension controls (both typically load at document_start); window,
+  // being strictly earlier in the path than document, sidesteps that race
+  // entirely rather than trying to win it.
+  window.addEventListener(
     "keydown",
     (event) => {
       if (event.defaultPrevented) return;
+
+      // Panel already open: claim this keystroke outright, before Vimium
+      // (or anything else listening on document or lower) ever sees it —
+      // see this listener's own top-level comment for why window is what
+      // makes that reliable. stopPropagation() here also means the panel's
+      // own container/cmdInputEl/searchInputEl keydown listeners, reached
+      // via normal bubbling in the exact same dispatch, never fire either;
+      // overlay.js's handleKeydown() reaches them directly instead, calling
+      // the very same handler functions bubbling would have — so their own
+      // selective preventDefault() (leaving Ctrl-C, typing into a real
+      // <input>, etc. alone) behaves identically either way, nothing here
+      // blanket-prevents the default action for keys the panel itself
+      // doesn't recognize.
+      if (window.__vimscopeOverlay && window.__vimscopeOverlay.isOpen && window.__vimscopeOverlay.isOpen()) {
+        event.stopPropagation();
+        if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+        if (window.__vimscopeOverlay.handleKeydown) window.__vimscopeOverlay.handleKeydown(event);
+        return;
+      }
+
       if (isEditable(document.activeElement)) return;
-      if (window.__vimscopeOverlay && window.__vimscopeOverlay.isOpen && window.__vimscopeOverlay.isOpen()) return;
 
       // No more blanket "any modifier held → bail" gate here — that used
       // to be correct when every binding was necessarily a bare key, but

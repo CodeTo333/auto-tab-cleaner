@@ -3316,6 +3316,19 @@ window.VimscopePicker = (function () {
       focus() {
         container.focus();
       },
+      // Called directly (not via native dispatch) by global-hotkeys.js's
+      // own window-capture listener when the panel's open, so this mode's
+      // keybindings win the race against another extension's own
+      // document-level listener (Vimium's hjkl/gg, reported live) —
+      // stopPropagation() up there means the event never reaches
+      // container's/cmdInputEl's own keydown listeners via normal
+      // bubbling, so this replicates exactly what that bubbling would have
+      // delivered: the cmd bar (`:`, `i`, `/`/`?`, the Ctrl+D rename
+      // prompt) when it's open, container's vim-modal handling otherwise.
+      handleGlobalKeydown(event) {
+        if (cmdBarEl.style.display !== "none") handleCommandInputKey(event);
+        else handleKey(event);
+      },
       destroy() {
         destroyed = true;
         clearTimeout(pendingGTimer);
@@ -5450,6 +5463,17 @@ window.VimscopePicker = (function () {
         // fresh new tab" behavior.
         if (insertMode || searchMode) searchInputEl.focus();
         else container.focus();
+      },
+      // Called directly (not via native dispatch) by global-hotkeys.js's
+      // own window-capture listener when the panel's open — see the
+      // bookmarks-mode picker's own handleGlobalKeydown() for the full
+      // reasoning (same mechanism, same reason). Mirrors focus()'s own
+      // insertMode/searchMode check just above, rather than inspecting
+      // DOM focus state, to decide which of this mode's two listeners
+      // would otherwise have received the event.
+      handleGlobalKeydown(event) {
+        if (insertMode || searchMode) handleSearchInputKey(event);
+        else handleKey(event);
       },
       destroy() {
         destroyed = true;

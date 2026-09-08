@@ -467,7 +467,19 @@
       picker?.focus();
     }
 
-    return { toggle, isOpen, focus };
+    // Called by global-hotkeys.js's own window-capture keydown listener
+    // whenever the panel's open, instead of relying on the event's native
+    // bubble path (which that listener has already stopPropagation()'d
+    // away, precisely so another extension's own document-level listener —
+    // Vimium's hjkl/gg handler, reported live — never gets a look at it
+    // first). Just forwards to whichever picker is actually open; a no-op
+    // if somehow called with none (shouldn't happen, since the caller only
+    // calls this after its own isOpen() check already passed).
+    function handleKeydown(event) {
+      picker?.handleGlobalKeydown(event);
+    }
+
+    return { toggle, isOpen, focus, handleKeydown };
   }
 
   window.__vimscopeOverlay = build();
