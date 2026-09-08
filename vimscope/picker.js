@@ -618,6 +618,12 @@ window.VimscopePicker = (function () {
     // the more useful default; off has no meaning outside placement mode
     // and is simply never toggled there (no key binds it).
     let hidePlacementBookmarks = true;
+    // Captured by confirmPlacement() (first Enter, on a hovered folder
+    // row) and consumed by insertPlacement() (second Enter, in the rename
+    // prompt) — the folder chosen in between the two presses, since the
+    // cmd bar's own Enter has no direct access to whichever row was
+    // hovered when the first one fired.
+    let pendingPlacementFolder = null;
 
     // { kind: "yank" | "cut", node, parent, index }. parent/index track
     // where a CUT node currently sits once it's been pasted at least once
@@ -885,7 +891,7 @@ window.VimscopePicker = (function () {
     // substituting a search's own node list here is enough to make
     // rendering, virtualization, cursor movement, and favicon
     // loading all respect it for free, with zero changes to any of
-    // them — see applySearch()/isSearchNarrowing() for the mutation-safety
+    // them — see applySearch()/isViewFiltered() for the mutation-safety
     // implications of that substitution.
     //
     // The "." folder-only filter (bookmarkPage/hidePlacementBookmarks —
@@ -896,7 +902,7 @@ window.VimscopePicker = (function () {
     // folder) rather than also hiding non-folder results. Returns the
     // real array reference unchanged whenever filtering wouldn't actually
     // remove anything, same reasoning applySearch()'s own folder-scope-
-    // regex case already relies on for isSearchNarrowing().
+    // regex case already relies on for isViewFiltered().
     function currentChildren() {
       if (visibleNodes) return visibleNodes;
       const children = currentFolder()?.children || [];
@@ -907,38 +913,43 @@ window.VimscopePicker = (function () {
       return children;
     }
 
-    // True whenever currentChildren() is NOT the real, live children array
-    // of currentFolder() — i.e. splicing it (as deleteRange()/cutTargets()
-    // do) wouldn't actually mutate the real tree, or would mutate the
-    // wrong thing. This is the case for any active fuzzy search (always a
-    // newly-computed, filtered/sorted array), for regex search under
-    // "recursive" scope (a newly-flattened array), and for the "." folder-
-    // only filter actually hiding something — but NOT for regex search
-    // under "folder" scope, where visibleNodes is set to the exact same
-    // array reference as currentFolder().children (see applySearch()), and
-    // NOT for the folder-only filter when there's nothing non-folder to
-    // hide in the first place (currentChildren() itself already returns
-    // the real reference in both of those cases) — so editing stays fully,
-    // safely functional there. Read-only actions (yy, Enter/l to
-    // open/descend, n/N, j/k/gg/G/Ctrl-d/Ctrl-u) are all still fine
-    // regardless — this only gates the handful of functions that actually
-    // splice currentChildren().
-    //
-    // Named for search specifically since that's what it originally only
-    // covered, but the actual check generalizes cleanly: comparing
-    // currentChildren()'s result directly, rather than visibleNodes on its
-    // own, picks up the folder-only filter for free with no separate check
-    // needed — every call site (blockedBySearch(), ascend()/h's own guard)
-    // wants the exact same "is it safe to splice this" answer regardless
-    // of which of the two substitutions is actually responsible.
+    // True whenever an *active search* is narrowing/covering the list —
+    // deliberately NOT true just because the "." folder-only filter is
+    // hiding some rows (see isViewFiltered() below for the version that
+    // also covers that). ascend()/h and o/O use this narrower check
+    // specifically: "go up a level" (or step through bmNavHistory) is
+    // perfectly coherent while bookmarks are merely hidden — you're still
+    // looking at one well-defined real folder, same as always — it's only
+    // an actual search (a flattened, possibly cross-folder result set)
+    // that leaves "go up from *here*" without one obvious meaning. This
+    // was itself a real bug, reported live: generalizing this function to
+    // also cover the folder-only filter (for blockedBySearch()'s sake,
+    // below) accidentally blocked plain h/o/O the moment a folder simply
+    // *contained* any bookmarks at all — true of nearly every real folder,
+    // so h stopped working almost everywhere in Ctrl+D's placement mode
+    // specifically, its default-hidden filter being exactly what triggered
+    // it.
     function isSearchNarrowing() {
+      return visibleNodes !== null && visibleNodes !== currentFolder().children;
+    }
+
+    // True whenever currentChildren() is NOT the real, live children array
+    // of currentFolder() for *any* reason — search narrowing (see
+    // isSearchNarrowing() above) OR the "." folder-only filter actually
+    // hiding something — i.e. splicing it (as deleteRange()/cutTargets()/
+    // pasteBuffer()/enterNewFolderMode() do) wouldn't actually mutate the
+    // real tree, or would mutate the wrong thing. Broader than
+    // isSearchNarrowing() on purpose: this is only ever used to gate
+    // actual edits, where both causes are equally unsafe, never
+    // navigation, where only a real search is.
+    function isViewFiltered() {
       return currentChildren() !== currentFolder().children;
     }
 
     // Shared guard for every mutation entry point below — returns true (and
     // explains why via the status line) if the action was blocked.
     function blockedBySearch() {
-      if (!isSearchNarrowing()) return false;
+      if (!isViewFiltered()) return false;
       setStatusOverride(
         bookmarkPage && hidePlacementBookmarks && !visibleNodes
           ? "Can't edit while non-folder items are hidden — press . to show them first"
@@ -1894,22 +1905,63 @@ window.VimscopePicker = (function () {
     // handleKey). Targets whichever row is actually hovered (a folder),
     // not currentFolder() itself — to place the bookmark in the folder
     // currently being *looked into*, back out one level (h) first and
-    // confirm on it from its parent's own listing instead. Appends rather
-    // than inserting at any particular position — there's no cursor
-    // position *inside* the target folder to anchor to, since it was
-    // never entered. pushUndoSnapshot() is pushed for consistency with
-    // every other mutation in this file even though undoStack is
-    // in-memory-only and requestClose() immediately closes the picker
-    // right after (so nothing will actually pop it this session) — cheap,
-    // and correct if that ever changes.
+    // confirm on it from its parent's own listing instead. Doesn't insert
+    // anything yet by itself — see enterRenamePlacementMode()/
+    // insertPlacement() below for why a second Enter is needed. node is
+    // taken directly off currentChildren(), whether or not that's
+    // currently a filtered ("." or search) view — it's the same real
+    // folder object either way, and pushing onto its own .children is
+    // safe regardless of what's currently narrowing/filtering the list it
+    // was found in, so this needs no blockedBySearch()-style guard at all.
     function confirmPlacement() {
       const node = currentChildren()[cursor];
       if (!node || !node.children) {
         setStatusOverride("Hover a folder, then press Enter to place the bookmark there");
         return;
       }
-      pushUndoSnapshot([node]);
-      node.children.push(pendingPlacementNode);
+      pendingPlacementFolder = node;
+      enterRenamePlacementMode();
+    }
+
+    // Second half of Enter's two-step confirm, at request: rather than
+    // placing the bookmark under its default title (the page's own
+    // <title>) immediately, prompts for a name first — reusing the same
+    // cmd-bar UI/plumbing ":" commands and "i"'s new-folder prompt already
+    // share. Pre-filled with, and pre-selected to, the default title, so
+    // pressing Enter again immediately (without typing anything) keeps it
+    // exactly as-is — "hit enter again to bookmark it with its default
+    // name," per the request — while typing anything first replaces it,
+    // selected-text-overwrite style.
+    function enterRenamePlacementMode() {
+      visualModeActive = false;
+      cmdMode = "renamePlacement";
+      cmdPrefixEl.textContent = "Bookmark title:";
+      cmdInputEl.value = pendingPlacementNode.title;
+      cmdBarEl.style.display = "flex";
+      cmdInputEl.focus();
+      cmdInputEl.select();
+      // Folder name goes in the status line instead of the cmd-bar prefix
+      // — .search-prefix is flex: 0 0 auto (never shrinks), so a long
+      // folder name there would crowd out the input field itself at
+      // narrower picker widths; the status line already has room and its
+      // own overflow handling.
+      setStatusOverride(`Placing into "${pendingPlacementFolder.title || "Bookmarks"}" — Enter to confirm, Escape to go back`);
+    }
+
+    // The actual commit, called from handleCommandInputKey once the rename
+    // prompt's own Enter fires. typedTitle is already .trim()'d by the
+    // caller; empty means the field was cleared out entirely (not just
+    // left at its pre-filled default) — falls back to keeping whatever
+    // title pendingPlacementNode already had rather than staging a
+    // titleless bookmark. pushUndoSnapshot() is pushed for consistency
+    // with every other mutation in this file even though undoStack is
+    // in-memory-only and requestClose() immediately closes the picker
+    // right after (so nothing will actually pop it this session) — cheap,
+    // and correct if that ever changes.
+    function insertPlacement(typedTitle) {
+      if (typedTitle) pendingPlacementNode.title = typedTitle;
+      pushUndoSnapshot([pendingPlacementFolder]);
+      pendingPlacementFolder.children.push(pendingPlacementNode);
       requestClose();
     }
 
@@ -2791,12 +2843,26 @@ window.VimscopePicker = (function () {
         const mode = cmdMode;
         exitCommandMode();
         if (mode === "newFolder") createFolder(value);
+        else if (mode === "renamePlacement") insertPlacement(value);
         else runCommand(value);
       } else if (event.key === "Escape") {
         event.preventDefault();
         if (cmdMode === "search") {
           cancelSearchMode();
           return;
+        }
+        // Backing out of the rename prompt without confirming anything —
+        // clear its own status-line message explicitly (setStatusOverride()
+        // in enterRenamePlacementMode()), and refresh the status line right
+        // away (clearStatusOverride() alone only clears the flag, not what's
+        // currently painted), rather than leaving it visibly stuck showing
+        // "Placing into ..." until the next keystroke happens to trigger a
+        // render. Other cmd-bar modes don't get this — an error message
+        // from a bad ":" command, for instance, is meant to stay legible
+        // for a moment after the bar closes.
+        if (cmdMode === "renamePlacement") {
+          clearStatusOverride();
+          updateStatus();
         }
         exitCommandMode();
       }
