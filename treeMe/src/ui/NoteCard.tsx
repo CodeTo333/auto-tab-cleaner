@@ -1,0 +1,76 @@
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
+import { memo } from 'react'
+import type { Availability, Note } from '../core'
+import { Markdown } from './Markdown'
+
+export const CARD_W = 240
+export const CARD_H = 112
+
+export type NoteNodeData = {
+  note: Note
+  availability: Availability
+  tagNames: string[]
+  selected: boolean
+  onToggleDone(): void
+  onTodoChange(todo: string): void
+}
+export type NoteNode = Node<NoteNodeData, 'note'>
+
+const BORDER: Record<Availability, string> = {
+  available: 'border-sky-600',
+  blocked: 'border-zinc-700',
+  done: 'border-emerald-800',
+}
+
+export const NoteCard = memo(function NoteCard({ data }: NodeProps<NoteNode>) {
+  const { note, availability, tagNames, selected } = data
+  const done = availability === 'done'
+
+  return (
+    <div
+      style={{ width: CARD_W, height: CARD_H }}
+      className={`flex flex-col overflow-hidden rounded-md border bg-zinc-900 px-2.5 py-2 text-left shadow ${BORDER[availability]} ${
+        selected ? 'ring-2 ring-sky-400' : ''
+      } ${availability === 'blocked' ? 'opacity-70' : ''}`}
+    >
+      <Handle type="target" position={Position.Left} className="!h-2 !w-2 !border-0 !bg-zinc-500" />
+      <div className="flex items-start gap-1.5">
+        <input
+          type="checkbox"
+          className="nodrag mt-0.5 shrink-0"
+          checked={done}
+          onChange={data.onToggleDone}
+          onClick={(e) => e.stopPropagation()}
+        />
+        <div className={`line-clamp-2 flex-1 text-sm font-medium leading-snug ${done ? 'text-zinc-500 line-through' : ''}`}>
+          {note.title ? <Markdown inline source={note.title} /> : <em className="text-zinc-500">untitled</em>}
+        </div>
+        {note.completion === 'exception' && (
+          <span className="shrink-0 rounded bg-fuchsia-900 px-1 text-[10px]" title="Completed as an exception">
+            exc
+          </span>
+        )}
+        {note.dependencyGroups.length > 1 && (
+          <span className="shrink-0 rounded bg-indigo-900 px-1 text-[10px]" title="OR dependency variants">
+            {note.dependencyGroups.length}×
+          </span>
+        )}
+      </div>
+      {note.todo && (
+        <div className="card-fade mt-1 min-h-0 flex-1 overflow-hidden text-xs text-zinc-400">
+          <Markdown source={note.todo} onChange={data.onTodoChange} />
+        </div>
+      )}
+      {tagNames.length > 0 && (
+        <div className="mt-auto flex gap-1 overflow-hidden pt-1 text-[10px]">
+          {tagNames.map((t) => (
+            <span key={t} className="shrink-0 rounded bg-sky-950 px-1 text-sky-300">
+              #{t}
+            </span>
+          ))}
+        </div>
+      )}
+      <Handle type="source" position={Position.Right} className="!h-2 !w-2 !border-0 !bg-zinc-500" />
+    </div>
+  )
+})

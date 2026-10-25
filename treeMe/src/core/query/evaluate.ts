@@ -12,8 +12,12 @@ export interface QueryContext {
 
 export type Matcher = (id: NoteId) => boolean
 
-function noteText(note: Note): string {
-  return `${note.title}\n${note.todo}\n${note.body}`.toLowerCase()
+const tagNameOf = (ctx: QueryContext, t: TagId) => normalizeTagName(ctx.tags.byId.get(t)?.name ?? t)
+
+/** What a bare word searches: title, todo, body, and the names of the note's effective tags. */
+function searchableText(note: Note, ctx: QueryContext): string {
+  const tags = [...(ctx.effectiveTags.get(note.id) ?? [])].map((t) => tagNameOf(ctx, t))
+  return `${note.title}\n${note.todo}\n${note.body}\n${tags.join(' ')}`.toLowerCase()
 }
 
 export function compileQuery(query: string | QueryNode, ctx: QueryContext): Matcher {
@@ -23,7 +27,7 @@ export function compileQuery(query: string | QueryNode, ctx: QueryContext): Matc
   const textOf = (id: NoteId) => {
     let t = textCache.get(id)
     if (t === undefined) {
-      t = noteText(ctx.graph.notes.get(id)!)
+      t = searchableText(ctx.graph.notes.get(id)!, ctx)
       textCache.set(id, t)
     }
     return t
@@ -94,11 +98,15 @@ export function searchNotes(query: string, ctx: QueryContext): NoteId[] {
   const ast = parseQuery(query)
   const words = collectText(ast)
   const score = (id: NoteId) => {
-    const title = ctx.graph.notes.get(id)!.title.toLowerCase()
+    const note = ctx.graph.notes.get(id)!
+    const title = note.title.toLowerCase()
+    const ownTags = note.tags.map((t) => tagNameOf(ctx, t))
     let s = 0
     for (const w of words) {
       if (title.startsWith(w)) s += 3
       else if (title.includes(w)) s += 2
+      // Notes carrying the tag themselves rank above ones that only inherit it.
+      if (ownTags.some((t) => t.includes(w))) s += 1
     }
     return s
   }

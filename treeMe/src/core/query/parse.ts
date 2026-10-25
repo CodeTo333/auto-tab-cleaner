@@ -1,7 +1,7 @@
 /**
  * Query syntax:
  *   #tag              tag (matches the tag or any tag nested under it)
- *   word, "a phrase"  text search over title/todo/body
+ *   word, "a phrase"  text search over title/todo/body and tag names
  *   is:open|done|blocked|available|exception
  *   a b, a && b, a and b   AND
  *   a || b, a or b         OR

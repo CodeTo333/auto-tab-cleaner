@@ -194,6 +194,13 @@ describe('query', () => {
     expect(q('#cooking is:available')).toEqual(['cook-knife'])
   })
 
+  it('bare words also match tag names, own tags ranked first', () => {
+    const r = searchNotes('money', seed())
+    expect(r).toEqual(expect.arrayContaining(['save-1500', 'two-jobs', 'get-job']))
+    expect(r.slice(0, 2).sort()).toEqual(['save-1500', 'two-jobs'])
+    expect(q('photosh')).toContain('ps-luts')
+  })
+
   it('quick search finds the savings note by tag + word', () => {
     expect(searchNotes('#tattoo save', seed())[0]).toBe('save-1500')
   })

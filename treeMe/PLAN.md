@@ -75,7 +75,8 @@ Context { id, name, query, viewType, direction, cursor, focusRoot?, stack: NoteI
 ## 4. Queries and filtered views
 
 - Syntax:
-  - Tags: `#tag`. Words/`"phrases"` do a text search.
+  - Tags: `#tag`. Words/`"phrases"` search title/todo/body and tag names
+    (so `money` also finds `#money` notes).
   - AND: space, `&&` or `and`.
   - OR: `||` or `or`.
   - NOT: `not`, `!` or a leading `-`.
@@ -111,6 +112,11 @@ Context { id, name, query, viewType, direction, cursor, focusRoot?, stack: NoteI
   property of the data:
   - **Flow**: roots = no dependencies, children = afters.
   - **Goal/project**: roots = no afters, children = dependencies.
+- **Isolate tree**: show only the tree containing a chosen note (as drawn
+  under the current filter, counting completed notes so hiding a done root
+  doesn't split it). Header chip shows it; ✕ clears it.
+- **Viewport follows the selection**: flipping direction, changing the filter
+  or isolating keeps the selected note centered if it's still shown.
 - **Focus + reverse**: set any note as the view root (its dependency subtree),
   then flip direction so the leaves become starting points. View state only.
 
@@ -118,13 +124,20 @@ Context { id, name, query, viewType, direction, cursor, focusRoot?, stack: NoteI
 
 `NavState { cursor, trail, siblingScope }`, computed over the layout output.
 
+Movement follows the columns on screen. `h`/`l` always land in the neighbouring
+column: the note you came from / child you last left, else a linked note in that
+column, else the nearest note there (same tree first). A link that skips a column
+(Cooking → Knife skills, which Omelette pushes two columns out) is never followed
+directly. `j`/`k` walk the whole column across trees; `J`/`K` stay among notes that
+share the cursor's parent.
+
 | Key | Action |
 |---|---|
-| `l` | Topmost child; siblings = children of the note you came from |
-| `h` | Back via trail, else topmost parent |
-| `j` / `k` | Move down/up within siblings |
-| `J` / `K` | Move down/up through the whole layer |
-| `gg` / `G` | Top/bottom sibling |
+| `l` | One column right (remembered child, else topmost child there, else nearest note) |
+| `h` | One column left (trail, else a parent there, else nearest note) |
+| `j` / `k` | Down/up the whole column, across trees |
+| `J` / `K` | Down/up among notes with the same parent |
+| `gg` / `G` | Top/bottom of the column |
 | `Enter` | Edit |
 | `x` | Toggle done |
 | `.` | Show/hide completed |
@@ -132,6 +145,23 @@ Context { id, name, query, viewType, direction, cursor, focusRoot?, stack: NoteI
 | `v` | Cycle variant |
 | `f` | Focus as root |
 | `r` | Reverse direction |
+| `+` / `-` | Zoom in / out around the cursor (counts work) |
+
+- Implemented in `core/nav.ts` over the layout (pure, tested); keys live in one
+  table in `ui/keymap.ts` that drives both handling and the `?` help screen.
+- `Esc` leaves any text field (in CodeMirror: from vim normal mode) and hands
+  the keyboard back to navigation.
+- Navigation follows the computed layout, not dragged positions.
+
+### Undo / redo
+Every note change (complete, reopen, create, delete, link, unlink, edit,
+tags) records before/after snapshots of the notes it touched. Typing bursts on
+one note coalesce into one step. `u` / `Ctrl+R` in nav mode, `↶ ↷` in the
+header (tooltips name the step), and a toast after completing says "u to undo".
+
+### Dragging cards
+Cards can be dragged; positions are stored as offsets from the computed spot,
+per direction, in localStorage. "⟲ Reset layout" (or `=`) clears them.
 
 ## 7. Views
 
@@ -175,9 +205,9 @@ treeMe/
 
 | # | Deliverable |
 |---|---|
-| 0 | Scaffold, core model, graph index, SCC, inheritance, status/exceptions, cycles, tag hierarchy, query engine, seed data, tests, inspector page (query box + note list + complete/exception) |
-| 1 | Tree view: layout, edges, markdown cards, create/edit, add/remove deps with loop warning, quick-search palette with `#` tag autocomplete |
-| 2 | Vim navigation |
+| 0 ✅ | Scaffold, core model, graph index, SCC, inheritance, status/exceptions, cycles, tag hierarchy, query engine, seed data, tests, inspector page (query box + note list + complete/exception) |
+| 1 ✅ | Tree view: layout, edges, markdown cards, create/edit, add/remove deps with loop warning, quick-search palette with `#` tag autocomplete. Pulled forward: header filter bar, flow/goal toggle, drag handle-to-handle to link notes |
+| 2 ✅ | Vim navigation by column (`h/l` one column, `j/k` whole column across trees, `J/K` siblings, `gg/G/{/}/zz`, counts, trail + child memory), note keys (`Enter/i/x/o/O/n/a/A`), `?` help from the keymap table, draggable cards (offsets per direction, `=` / button resets), undo/redo of every note change (`u`, `Ctrl+R`, header buttons, toast after completing) |
 | 3 | Query bar in views (same tag autocomplete), blank/search view, tag browser |
 | 4 | Goal direction, focus as root, reverse |
 | 5 | Wikilinks/backlinks, graph view (deps/backlinks toggle) |
