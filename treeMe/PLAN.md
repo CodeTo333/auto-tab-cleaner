@@ -1,0 +1,186 @@
+# treeMe — plan
+
+A dependency-based todo app. Notes are sticky notes (title / todo / body, all
+markdown) linked by **dependencies**. Trees are views over that graph, navigable
+with vim motions. Web first, desktop (Tauri overlay) later.
+
+---
+
+## 1. Stack
+
+| Concern | Choice |
+|---|---|
+| App | Vite + React + TypeScript + Tailwind |
+| State | Zustand (vim keymap can read/write outside React) |
+| Storage | IndexedDB via Dexie behind a `Repository` interface (swap for SQLite / md files under Tauri) |
+| Markdown render | react-markdown + remark-gfm (task-list checkboxes) |
+| Markdown edit | CodeMirror 6 + @replit/codemirror-vim |
+| Tree view | React Flow for pan/zoom/edges; **layout computed by us** |
+| Graph view | react-force-graph-2d |
+| Tests | Vitest on `src/core` |
+| Desktop (later) | Tauri: global hotkey + transparent always-on-top window |
+
+**Rule:** all logic lives in `src/core/` as pure TypeScript (graph index, tag
+inheritance, status, cycles, query engine, layout, vim navigation). React only
+renders what core computes.
+
+## 2. Data model
+
+Only dependencies are stored; **afters are always derived** (reverse index).
+
+```ts
+Note {
+  id, title, todo, body          // markdown
+  tags: TagId[]                  // own tags only; inherited tags are derived
+  status: 'open' | 'done'
+  completion?: 'normal' | 'exception'
+  completedAt?, createdAt, updatedAt
+  dependencyGroups: DependencyGroup[]   // usually 0 or 1
+}
+DependencyGroup { id, label?, deps: { noteId, viaGroup? }[] }  // note unlocks when ANY group is all done
+Tag { id, name, parentIds: TagId[] }   // tag hierarchy (DAG): #skills > #photoshop
+Context { id, name, query, viewType, direction, cursor, focusRoot?, stack: NoteId[], lastVisited }
+```
+
+- **OR dependencies** = multiple `dependencyGroups`.
+- **`viaGroup`**: "Pick up two jobs" depends on "Find apartments in NYC" only
+  when the apartment was reached through the `no-offer` group.
+
+## 3. Core rules
+
+- **Status**: a note is *available* when it has no groups or some group's deps
+  are all done; otherwise *blocked*. Done notes (normal or exception) count as
+  done for their dependents.
+- **Completing a blocked note** prompts:
+  - **Complete as exception**: done now, upstream left open. Example: you were
+    gifted $2k, so "Save $1,500" is done even though "Get a job" isn't. Shown
+    with an exception badge.
+  - **Complete upstream too**: marks every open upstream note done (follows each
+    note's satisfied group, else its first group).
+- **Tag inheritance flows toward dependencies**: a note's effective tags are its
+  own tags ∪ the effective tags of every note that depends on it (transitively),
+  without duplicates. So tag the most downstream note (the one nothing depends
+  on, e.g. "Photoshop editing" or "Adopt a dog") and everything it depends on
+  inherits that tag. This rule doesn't care which direction you view the notes
+  in. No per-link exceptions: to
+  exclude an upstream tree, query it out (`#dogs && not #animals`).
+- **Tag hierarchy**: `#skills` matches notes tagged with `#skills` or any
+  descendant tag.
+- **Loops: warn and allow.** Adding a dependency that closes a loop shows the
+  loop path and asks to confirm. All algorithms are loop-safe: strongly
+  connected components (SCCs) are computed for inheritance and layout. Notes in
+  a loop share inherited tags, and layout breaks back-edges and draws them
+  highlighted.
+
+## 4. Queries and filtered views
+
+- Syntax:
+  - Tags: `#tag`. Words/`"phrases"` do a text search.
+  - AND: space, `&&` or `and`.
+  - OR: `||` or `or`.
+  - NOT: `not`, `!` or a leading `-`.
+  - Parentheses group terms.
+  - Status filters: `is:open`, `is:done`, `is:blocked`, `is:available`, `is:exception`.
+- Evaluated against effective tags + tag hierarchy.
+- A filtered view shows only the matching notes and the links between them.
+  Roots are the matching notes with no matching dependency. Hidden
+  intermediates get a dashed "indirect" edge.
+- Completed notes are hidden by default; **`.`** toggles them in every view. When
+  hidden, the afters of a done root become roots, so the left edge is what you
+  can do next.
+- **Tag autocomplete** in every query/search input: typing `#` lists all tags
+  (with their hierarchy path, e.g. `skills › photoshop`). Typing more filters
+  them (prefix matches first, then substring), so `#photosh` → `#photoshop`.
+  `Tab`/`Enter` fills the tag in; `Ctrl+N`/`Ctrl+P` or the arrow keys move
+  through the list. The matching logic lives in core (`tagSuggestions(input,
+  caret)` → `{ range, tags }`) so the desktop overlay reuses it.
+- **Quick search / command palette** (`Ctrl+K`, or `/` in nav mode): fuzzy
+  search by title/text/tags and act on the result: jump to it, complete it
+  (with the exception prompt), edit it. Example: `#tattoo save` finds "Save up
+  $1,500".
+
+## 5. Layout
+
+- Layer = 0 for roots, else 1 + the deepest visible dependency (longest path,
+  computed on the SCC-condensed graph).
+- Order within a layer: barycenter heuristic to reduce crossings. The order is
+  deterministic so `j`/`k` are stable.
+- A note with several parents is drawn once.
+- **Direction toggle**: there is only one kind of tree. "Flow" and
+  "goal/project" are two ways of viewing the same connected notes, never a
+  property of the data:
+  - **Flow**: roots = no dependencies, children = afters.
+  - **Goal/project**: roots = no afters, children = dependencies.
+- **Focus + reverse**: set any note as the view root (its dependency subtree),
+  then flip direction so the leaves become starting points. View state only.
+
+## 6. Vim navigation
+
+`NavState { cursor, trail, siblingScope }`, computed over the layout output.
+
+| Key | Action |
+|---|---|
+| `l` | Topmost child; siblings = children of the note you came from |
+| `h` | Back via trail, else topmost parent |
+| `j` / `k` | Move down/up within siblings |
+| `J` / `K` | Move down/up through the whole layer |
+| `gg` / `G` | Top/bottom sibling |
+| `Enter` | Edit |
+| `x` | Toggle done |
+| `.` | Show/hide completed |
+| `/` | Search |
+| `v` | Cycle variant |
+| `f` | Focus as root |
+| `r` | Reverse direction |
+
+## 7. Views
+
+1. Blank/search: empty until a query.
+2. Tree: all trees with filters, direction, focus/reverse.
+3. Graph: force-directed; edges = dependencies or backlinks (toggle).
+4. Tag browser (hierarchy).
+5. Context side panel (any view).
+
+## 8. Backlinks
+
+`[[Note title]]` in any markdown field, with autocomplete. A link index provides
+a "Linked from" panel. Renames rewrite the links that point to the note.
+
+## 9. Context stacks
+
+A Context = saved query/view + "registers" (cursor, focus, direction,
+last-visited) + an ordered list of ordinary notes.
+
+- Side panel: the stack joined into one markdown document. Checkboxes can be
+  ticked there; reorder by drag or vim keys.
+- Opening a context restores the exact view.
+
+## 10. Variants (OR dependencies)
+
+`1/2` badge on the note; `v` cycles the active group (view state, stored per
+context). Layout uses only the active group. Notes reached only through an
+inactive `viaGroup` are dimmed.
+
+## 11. Folder layout
+
+```
+treeMe/
+  src/core/    types graph scc inherit tags status cycles query/ (layout nav later) + *.test.ts
+  src/data/    repository dexieRepo seed
+  src/store/   zustand store
+  src/ui/      components
+```
+
+## 12. Phases
+
+| # | Deliverable |
+|---|---|
+| 0 | Scaffold, core model, graph index, SCC, inheritance, status/exceptions, cycles, tag hierarchy, query engine, seed data, tests, inspector page (query box + note list + complete/exception) |
+| 1 | Tree view: layout, edges, markdown cards, create/edit, add/remove deps with loop warning, quick-search palette with `#` tag autocomplete |
+| 2 | Vim navigation |
+| 3 | Query bar in views (same tag autocomplete), blank/search view, tag browser |
+| 4 | Goal direction, focus as root, reverse |
+| 5 | Wikilinks/backlinks, graph view (deps/backlinks toggle) |
+| 6 | OR-dependency variants (cycling, `viaGroup`) |
+| 7 | Context stacks + side panel |
+| 8 | Desktop: Tauri, global-hotkey transparent overlay, file/SQLite storage |
