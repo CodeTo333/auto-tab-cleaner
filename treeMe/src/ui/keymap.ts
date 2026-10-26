@@ -71,6 +71,7 @@ export const BINDINGS: Binding[] = [
   { keys: 'Enter', desc: 'Edit the note (focus its title)', group: 'Notes', tabs: NOTES, run: withCursor((s) => s.openPanel(true)) },
   { keys: 'i', desc: 'Edit the note', group: 'Notes', tabs: NOTES, run: withCursor((s) => s.openPanel(true)) },
   { keys: 'x', desc: 'Toggle done', group: 'Notes', tabs: NOTES, run: withCursor((s, id) => s.toggleDone(id)) },
+  { keys: 'X', desc: 'Delete the note (asks first)', group: 'Notes', tabs: NOTES, run: withCursor((s, id) => s.requestDelete(id)) },
   {
     keys: 'o',
     desc: 'New note to the right (child in this direction)',
@@ -122,6 +123,9 @@ export const BINDINGS: Binding[] = [
   { keys: '=', desc: 'Reset layout (undo card dragging)', group: 'View', tabs: TREE, run: (s) => s.resetLayout() },
   { keys: 'gt', desc: 'Next tab (tree → search → tags)', group: 'View', run: (s) => s.setTab(TAB_ORDER[(TAB_ORDER.indexOf(s.tab) + 1) % 3]) },
   { keys: 'gT', desc: 'Previous tab', group: 'View', run: (s) => s.setTab(TAB_ORDER[(TAB_ORDER.indexOf(s.tab) + 2) % 3]) },
+  { keys: 'g1', desc: 'Tree tab', group: 'View', run: (s) => s.setTab('tree') },
+  { keys: 'g2', desc: 'Search tab', group: 'View', run: (s) => s.setTab('search') },
+  { keys: 'g3', desc: 'Tags tab', group: 'View', run: (s) => s.setTab('tags') },
   { keys: '?', desc: 'This help', group: 'View', run: (s) => s.toggleHelp() },
   { keys: ',', desc: 'Settings: change any key', group: 'View', run: (s) => s.toggleSettings() },
   { keys: 'Escape', desc: 'Close the editor panel / help', group: 'View', run: (s) => (s.helpOpen ? s.toggleHelp() : s.closePanel()) },

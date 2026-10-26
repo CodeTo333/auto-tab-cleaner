@@ -192,9 +192,8 @@ export function NoteEditor({ id }: { id: NoteId }) {
 
       <button
         className="mt-auto self-start rounded px-2 py-1 text-xs text-red-400 hover:bg-red-950"
-        onClick={() => {
-          if (confirm(`Delete “${note.title || 'untitled'}”? Links to it are removed.`)) void s.deleteNote(id)
-        }}
+        title="Delete the note ( Shift+X )"
+        onClick={() => s.requestDelete(id)}
       >
         Delete note
       </button>

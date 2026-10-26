@@ -157,6 +157,8 @@ share the cursor's parent.
 | `]` / `[` | Next/previous leaf (note with no children) in the cursor's tree, top to bottom, wrapping |
 | `Enter` | Edit |
 | `x` | Toggle done |
+| `X` | Delete the note (confirm dialog; `u` undoes) |
+| `g1` / `g2` / `g3` | Tree / Search / Tags tab (`gt`/`gT` cycle) |
 | `.` | Show/hide completed |
 | `/` | Search |
 | `v` | Cycle variant |

@@ -124,6 +124,8 @@ export interface State extends Derived {
   keyOverrides: Record<string, string>
   pendingComplete: NoteId | null
   pendingCycle: PendingCycle | null
+  /** Note waiting on the delete confirmation (Shift+X). */
+  pendingDelete: NoteId | null
   history: History
   toast: { text: string; n: number } | null
 
@@ -181,6 +183,10 @@ export interface State extends Derived {
   newLinkedNote(anchor: NoteId, as: 'dependency' | 'after'): Promise<NoteId>
   updateNote(id: NoteId, patch: Partial<Note>): Promise<void>
   deleteNote(id: NoteId): Promise<void>
+  /** Asks before deleting; confirmDelete deletes and moves the cursor to a neighbour. */
+  requestDelete(id: NoteId): void
+  confirmDelete(): Promise<void>
+  cancelDelete(): void
   /** Adds the dependency, or asks first if it would close a loop. */
   requestDependency(noteId: NoteId, depId: NoteId): void
   confirmCycle(): Promise<void>
@@ -331,6 +337,7 @@ export const useStore = create<State>((set, get) => {
     keyOverrides: readLocal(KEYS_KEY, {}, (raw) => JSON.parse(raw) as Record<string, string>),
     pendingComplete: null,
     pendingCycle: null,
+    pendingDelete: null,
     history: emptyHistory(),
     toast: null,
 
@@ -498,6 +505,24 @@ export const useStore = create<State>((set, get) => {
       const { graph } = get()
       await commitNotes(detachNote(graph, id, Date.now()), [id], `Delete ${titleOf(graph.notes.get(id))}`)
       get().showToast(`Deleted ${titleOf(graph.notes.get(id))} · u to undo`)
+    },
+
+    requestDelete: (id) => set({ pendingDelete: id }),
+    cancelDelete: () => set({ pendingDelete: null }),
+    async confirmDelete() {
+      const s = get()
+      const id = s.pendingDelete
+      set({ pendingDelete: null })
+      if (!id) return
+      // Keep the cursor nearby: the next note down the column, else up, else a linked note.
+      const { layout } = getView(s)
+      const p = layout.pos.get(id)
+      const col = p ? layout.layers[p.layer] : []
+      const i = col.indexOf(id)
+      const near = col[i + 1] ?? col[i - 1] ?? layout.parents.get(id)?.[0] ?? layout.children.get(id)?.[0] ?? null
+      const wasSelected = s.selectedId === id
+      await get().deleteNote(id)
+      if (wasSelected && near && get().graph.notes.has(near)) set({ selectedId: near, trail: [] })
     },
 
     requestDependency(noteId, depId) {

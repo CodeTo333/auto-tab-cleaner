@@ -101,3 +101,39 @@ export function CycleDialog() {
     </Modal>
   )
 }
+
+/** Shift+X: confirm before deleting a note for good (undo still brings it back). */
+export function DeleteDialog() {
+  const { pendingDelete: id, graph, confirmDelete, cancelDelete } = useStore()
+  if (!id) return null
+  const note = graph.notes.get(id)
+  if (!note) return null
+  const deps = graph.deps.get(id)?.size ?? 0
+  const afters = graph.dependents.get(id)?.size ?? 0
+
+  return (
+    <Modal onClose={cancelDelete}>
+      <div className="font-medium text-red-300">Delete “{note.title || 'untitled'}”?</div>
+      <div className="text-sm text-zinc-400">
+        The note, its todo and body are removed
+        {deps + afters > 0 && (
+          <>
+            , along with its links ({deps} {deps === 1 ? 'dependency' : 'dependencies'}, {afters} {afters === 1 ? 'note' : 'notes'} depending on it)
+          </>
+        )}
+        . The linked notes themselves stay. <kbd>u</kbd> undoes it.
+      </div>
+      <div className="flex justify-end gap-2">
+        <button autoFocus className="rounded px-3 py-1.5 text-zinc-300 hover:bg-zinc-800" onClick={cancelDelete}>
+          Cancel
+        </button>
+        <button className="rounded bg-red-800 px-3 py-1.5 hover:bg-red-700" onClick={() => void confirmDelete()}>
+          Delete
+        </button>
+      </div>
+      <div className="text-xs text-zinc-500">
+        <kbd>j</kbd>/<kbd>k</kbd> to move · <kbd>Enter</kbd> to choose · <kbd>Esc</kbd> to cancel
+      </div>
+    </Modal>
+  )
+}

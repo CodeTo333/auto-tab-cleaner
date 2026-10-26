@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useStore, type Tab } from './store/store'
 import { getView } from './store/view'
-import { BlockedDialog, CycleDialog } from './ui/Dialogs'
+import { BlockedDialog, CycleDialog, DeleteDialog } from './ui/Dialogs'
 import { HelpOverlay } from './ui/HelpOverlay'
 import { activeBindings, createKeyHandler, keysFor, prettyKeys, token } from './ui/keymap'
 import { NoteEditor } from './ui/NoteEditor'
@@ -38,7 +38,7 @@ export default function App() {
         return
       }
       // Typing in a field, or a dialog is open: leave the keys alone.
-      if (isEditable(e.target) || st.palette || st.pendingComplete || st.pendingCycle || st.helpOpen || st.guideOpen || st.settingsOpen) return
+      if (isEditable(e.target) || st.palette || st.pendingComplete || st.pendingCycle || st.pendingDelete || st.helpOpen || st.guideOpen || st.settingsOpen) return
       if (e.altKey) return
       if (handleKey(e)) e.preventDefault()
     }
@@ -66,11 +66,11 @@ export default function App() {
       <header className="flex items-center gap-3 border-b border-zinc-800 px-4 py-2 text-sm">
         <h1 className="font-semibold">treeMe</h1>
         <nav className="flex gap-1">
-          {TABS.map((t) => (
+          {TABS.map((t, i) => (
             <button
               key={t}
               className={`rounded px-2 py-1 capitalize ${s.tab === t ? 'bg-zinc-800' : 'text-zinc-400 hover:bg-zinc-900'}`}
-              title="gt / gT switch tabs"
+              title={`${key(`g${i + 1}`)} · ${key('gt')} / ${key('gT')} cycle tabs`}
               onClick={() => s.setTab(t)}
             >
               {t}
@@ -203,6 +203,7 @@ export default function App() {
       {s.settingsOpen && <SettingsOverlay />}
       <BlockedDialog />
       <CycleDialog />
+      <DeleteDialog />
       <Toast />
     </div>
   )
