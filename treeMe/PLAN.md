@@ -294,6 +294,40 @@ at 0. The loop as a whole is done when every note in it reaches 0, and only then
 do the notes after the loop become available. Undo restores the count. The loop
 edge label shows progress (e.g. "loop · 2 left").
 
+## 11d. AI assistant (future)
+
+An assistant inside the app that edits the graph for you, through the same
+actions the keys use (so everything it does is undoable with `u` and shows in
+the toast):
+
+- **Add notes by asking:** "add notes for packing for the trip, after Book
+  flights", and it creates the notes, links their dependencies, and tags them.
+- **Fill in contents:** draft a note's body (steps, checklists, links to look
+  up) from its title and the notes around it; on the cursor's note or a
+  selection of marked notes.
+- **Plan a goal as a tree:** describe something you want to do and it builds a
+  whole tree (goal, sub-goals, first actions) with dependencies in the right
+  order, shown as a preview you can accept, edit, or throw away before it's
+  added.
+- **Other help:** split a big note into smaller steps, suggest missing
+  dependencies or tags, summarise a tree, answer questions about your notes
+  ("what can I do today for #nyc?").
+- Opened from a key (and the palette); it sees the cursor's note and tree as
+  context. Needs an API key setting, and a clear preview of changes before any
+  big edit.
+
+## 11e. Send to phone (future)
+
+Send a note or list to your phone as a text message, e.g. a grocery list before
+going to the store:
+
+- A "Send to phone" button on the editor (and a key), sending the note's title
+  and its checklist / body, or every note in a tree or marked set as a list.
+- Delivered by SMS through a service like Twilio, or Google Voice; the phone
+  number and service credentials live in Settings.
+- Text only, formatted for a phone (one item per line, done items left out).
+  Later, maybe: tick items off by replying.
+
 ## 12. Phases
 
 | # | Deliverable |
@@ -311,3 +345,5 @@ edge label shows progress (e.g. "loop · 2 left").
 | 6b | Counted loops: repeat counts on notes in a loop, completing decrements (§11c) |
 | 7 | Context stacks + side panel |
 | 8 | Desktop: Tauri, global-hotkey transparent overlay, file/SQLite storage |
+| 9 | AI assistant: add notes by asking, fill in contents, plan a goal as a tree (§11d) |
+| 10 | Send to phone: text a note or list (e.g. groceries) by SMS / Google Voice (§11e) |
