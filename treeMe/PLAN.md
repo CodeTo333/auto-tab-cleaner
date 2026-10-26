@@ -255,17 +255,27 @@ treeMe/
   in `core/layout.ts`): every other card, dragged cards and the `zs` ring stay
   exactly where they were. Links through it become dashed indirect links, `h`/`l`
   step across the hole, and the cursor moves to a neighbour (same tree first).
-  The gap closes the next time the view changes (`.`, filter/search, tab,
-  direction, isolate, marked-only).
+  The gap closes the next time the view changes (filter/search, tab,
+  direction, isolate, marked-only); `.` `.` brings it back with everything else.
 - **`.` keeps things put:** showing or hiding completed notes leaves dragged
   cards at the same spot on screen, and with `zs` leaves each ringed tree where
   it was, unless the notes appearing (or the trees growing) would now overlap
   them; only those move (dragged cards follow their tree, ringed trees are
-  re-ringed around everything that stayed). Other view changes ring afresh.
+  re-ringed around everything that stayed). `.` also remembers how everything
+  sat the last time completed notes were shown / hidden and puts it back there
+  first, so `.` `.` returns the exact same screen (a card dragged in between
+  stays where it was dropped). Other view changes forget this and ring afresh.
 - **Visual navigation setting** (Settings, `v`): makes the `zs` navigation rule
   the default everywhere: inside a tree keys work as usual; stepping off a
   tree's edge goes to the nearest card that way on screen, drags included.
   Stored in localStorage (`treeme.visualNav`).
+- **Screen navigation setting** (Settings, `V`): h/j/k/l always go to the
+  nearest card that way on screen, inside a tree too (score = distance along +
+  2 × distance off to the side, drags and `zs` included), instead of following
+  columns and links. `gg` / `G` go to the top / bottom of the column of cards
+  lined up with the cursor on screen, across every tree. Other motions work
+  as usual. Takes over from visual
+  navigation while on. Stored in localStorage (`treeme.screenNav`).
 - **Fit view:** `F` fits every visible card on screen; `zf` fits only the tree
   under the cursor (or under the mouse if there's no cursor).
 - **Help (`?`) and the search syntax guide** scroll with `j`/`k`, `Ctrl+D`/`Ctrl+U`,

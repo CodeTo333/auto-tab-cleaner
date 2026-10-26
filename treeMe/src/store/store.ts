@@ -110,6 +110,8 @@ export interface State extends Derived {
   surroundId: NoteId | null
   /** Where each note sat (zs) before `.` last changed what's shown, so the ring only moves trees that would overlap. */
   surroundPrev: Map<NoteId, { x: number; y: number }> | null
+  /** How things sat the last time completed notes were shown / hidden, so `.` `.` puts them back. */
+  dotMemory: { shown?: Places; hidden?: Places }
   /** Bumped to ask the tree view to pan to a note. */
   centerRequest: { id: NoteId; n: number } | null
   /** Bumped to ask the tree view to reset its viewport. */
@@ -137,6 +139,8 @@ export interface State extends Derived {
   keyOverrides: Record<string, string>
   /** Navigate between trees by what's on screen everywhere, not only with zs. Kept in this browser. */
   visualNav: boolean
+  /** h/j/k/l always go to the nearest card that way on screen, inside trees too. Kept in this browser. */
+  screenNav: boolean
   pendingComplete: NoteId | null
   pendingCycle: PendingCycle | null
   /** Note waiting on the delete confirmation (Shift+X). */
@@ -200,6 +204,7 @@ export interface State extends Derived {
   setKey(id: string, keys: string | null): void
   resetKeys(): void
   setVisualNav(on: boolean): void
+  setScreenNav(on: boolean): void
   showToast(text: string): void
 
   /** Completes `id`, asking first (exception / cascade) if it's blocked. */
@@ -247,8 +252,30 @@ const seedSnapshot = (): Snapshot => ({ notes: seedNotes, tags: seedTags, contex
 const VIM_KEY = 'treeme.vimEditing'
 const MARKS_KEY = 'treeme.marks'
 const OFFSETS_KEY = 'treeme.offsets'
+
+type Pos = { x: number; y: number }
+/**
+ * Where notes sat: `tree` is each note's zs spot (before dragging), `card` each
+ * dragged card's spot on screen, `linger` the just-completed notes whose spots were kept.
+ */
+interface Places {
+  tree: Map<NoteId, Pos>
+  card: Map<NoteId, Pos>
+  linger: Set<NoteId>
+}
+const dotKey = (shown: boolean) => (shown ? 'shown' : 'hidden')
+const forget = (mem: State['dotMemory'], id: NoteId): State['dotMemory'] => {
+  const drop = (p?: Places) => {
+    if (!p?.card.has(id)) return p
+    const card = new Map(p.card)
+    card.delete(id)
+    return { ...p, card }
+  }
+  return { shown: drop(mem.shown), hidden: drop(mem.hidden) }
+}
 const KEYS_KEY = 'treeme.keys'
 const VISUAL_NAV_KEY = 'treeme.visualNav'
+const SCREEN_NAV_KEY = 'treeme.screenNav'
 const readLocal = <T,>(key: string, fallback: T, parse: (raw: string) => T): T => {
   try {
     const raw = localStorage.getItem(key)
@@ -372,6 +399,7 @@ export const useStore = create<State>((set, get) => {
     isolateId: null,
     surroundId: null,
     surroundPrev: null,
+    dotMemory: {},
     centerRequest: null,
     viewportReset: 0,
     zoomRequest: null,
@@ -387,6 +415,7 @@ export const useStore = create<State>((set, get) => {
     guideOpen: false,
     settingsOpen: false,
     visualNav: readLocal(VISUAL_NAV_KEY, false, (raw) => raw === 'true'),
+    screenNav: readLocal(SCREEN_NAV_KEY, false, (raw) => raw === 'true'),
     keyOverrides: readLocal(KEYS_KEY, {}, (raw) => JSON.parse(raw) as Record<string, string>),
     pendingComplete: null,
     pendingCycle: null,
@@ -409,7 +438,7 @@ export const useStore = create<State>((set, get) => {
       const snapshot = seedSnapshot()
       await repo.replaceAll(snapshot)
       applySnapshot(snapshot)
-      set({ selectedId: null, panelOpen: false, isolateId: null, surroundId: null, ...emptyNav(), navMemory: {}, offsets: emptyOffsets() })
+      set({ selectedId: null, panelOpen: false, isolateId: null, surroundId: null, dotMemory: {}, ...emptyNav(), navMemory: {}, offsets: emptyOffsets() })
       get().persistOffsets()
     },
 
@@ -427,35 +456,51 @@ export const useStore = create<State>((set, get) => {
     setSearchQuery: (searchQuery) => set({ searchQuery }),
     toggleShowCompleted() {
       // Cards that were dragged, and the trees ringed by zs, stay where they are
-      // unless the notes appearing or disappearing would now overlap them.
+      // unless the notes appearing or disappearing would now overlap them. Where
+      // things sat the last time this state was on wins, so `.` `.` puts every
+      // card back.
       const s = get()
       const where = (st: State) => {
-        const { layout } = getView(st)
+        // Spots come from the full layout: lingering notes are in it, at the same spots.
+        const { layout, full } = getView(st)
         const sur = getSurround(st)
-        return { layout, at: (id: NoteId) => (sur ? surroundPos(layout, sur, id) : canvasPos(layout, id)) }
+        return { layout, full, at: (id: NoteId) => (sur ? surroundPos(full, sur, id) : canvasPos(full, id)) }
       }
       const before = where(s)
-      const surroundPrev = s.surroundId ? new Map([...getView(s).full.pos.keys()].map((id) => [id, before.at(id)])) : null
-      const next: State = { ...s, showCompleted: !s.showCompleted, lingering: { ids: new Set(), view: '' }, surroundPrev }
+      const old = s.offsets[s.direction]
+      const abs = (p: Pos, o: Pos | undefined) => (o ? { x: p.x + o.x, y: p.y + o.y } : p)
+      const now: Places = {
+        tree: s.surroundId ? new Map([...before.full.pos.keys()].map((id) => [id, before.at(id)])) : new Map(),
+        card: new Map(Object.keys(old).filter((id) => before.layout.pos.has(id)).map((id) => [id, abs(before.at(id), old[id])])),
+        linger: s.lingering.view === viewKey(s) ? s.lingering.ids : new Set(),
+      }
+      const mem = s.dotMemory[dotKey(!s.showCompleted)]
+      const surroundPrev = s.surroundId ? new Map([...now.tree, ...(mem?.tree ?? [])]) : null
+      // Gaps left by notes completed earlier come back too, so the cards around them don't move.
+      const view = viewKey({ ...s, showCompleted: !s.showCompleted })
+      const lingering = mem?.linger.size ? { ids: mem.linger, view } : { ids: new Set<NoteId>(), view: '' }
+      const next: State = { ...s, showCompleted: !s.showCompleted, lingering, surroundPrev }
       const after = where(next)
 
-      const old = s.offsets[s.direction]
       const offsets = { ...old }
-      const card = (id: NoteId) => {
-        const p = after.at(id)
-        const o = offsets[id]
-        return o ? { x: p.x + o.x, y: p.y + o.y } : p
-      }
-      const overlaps = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.abs(a.x - b.x) < CARD_W && Math.abs(a.y - b.y) < CARD_H
+      const card = (id: NoteId) => abs(after.at(id), offsets[id])
+      const overlaps = (a: Pos, b: Pos) => Math.abs(a.x - b.x) < CARD_W && Math.abs(a.y - b.y) < CARD_H
       for (const id of Object.keys(old)) {
-        if (!before.layout.pos.has(id) || !after.layout.pos.has(id)) continue
-        const b = before.at(id)
-        const was = { x: b.x + old[id].x, y: b.y + old[id].y }
-        if ([...after.layout.pos.keys()].some((o) => o !== id && overlaps(was, card(o)))) continue
+        if (!after.layout.pos.has(id)) continue
+        const spot = [mem?.card.get(id), now.card.get(id)].find(
+          (p) => p && ![...after.layout.pos.keys()].some((o) => o !== id && overlaps(p, card(o))),
+        )
+        if (!spot) continue
         const a = after.at(id)
-        offsets[id] = { x: was.x - a.x, y: was.y - a.y }
+        offsets[id] = { x: spot.x - a.x, y: spot.y - a.y }
       }
-      set({ showCompleted: next.showCompleted, lingering: next.lingering, surroundPrev, offsets: { ...s.offsets, [s.direction]: offsets } })
+      set({
+        showCompleted: next.showCompleted,
+        lingering: next.lingering,
+        surroundPrev,
+        dotMemory: { ...s.dotMemory, [dotKey(s.showCompleted)]: now },
+        offsets: { ...s.offsets, [s.direction]: offsets },
+      })
       get().persistOffsets()
     },
     setDirection: (direction) => set({ direction, trail: [], navMemory: {} }),
@@ -472,16 +517,16 @@ export const useStore = create<State>((set, get) => {
       const sur = getSurround(s)
       const from = { cursor: s.selectedId, trail: s.trail, memory: s.navMemory }
       // With zs on (or visual navigation picked), steps between trees follow
-      // where the cards really are, drags included.
+      // where the cards really are, drags included; with screen navigation, every step does.
       let next
-      if (sur || s.visualNav) {
+      if (sur || s.visualNav || s.screenNav) {
         const offsets = s.offsets[s.direction]
         const posOf = (id: NoteId) => {
           const p = sur ? surroundPos(layout, sur, id) : canvasPos(layout, id)
           const o = offsets[id]
           return o ? { x: p.x + o.x, y: p.y + o.y } : p
         }
-        next = navigateVisual(layout, from, motion, count, { posOf, order: sur ? sur.order : layout.trees })
+        next = navigateVisual(layout, from, motion, count, { posOf, order: sur ? sur.order : layout.trees, everywhere: s.screenNav })
       } else next = navigate(layout, from, motion, count)
       set({ selectedId: next.cursor, trail: next.trail, navMemory: next.memory })
     },
@@ -489,13 +534,13 @@ export const useStore = create<State>((set, get) => {
       set((s) => (s.selectedId ? { panelOpen: true, editFocus: focusTitle ? s.editFocus + 1 : s.editFocus } : {})),
     closePanel: () => set({ panelOpen: false }),
     setIsolate: (isolateId) => set({ isolateId }),
-    setSurround: (surroundId) => set({ surroundId, surroundPrev: null }),
+    setSurround: (surroundId) => set({ surroundId, surroundPrev: null, dotMemory: {} }),
     toggleSurround() {
       const s = get()
       if (!s.selectedId) return s.nav('down')
       const { trees } = getView(s).layout
       const tree = trees.find((t) => t.includes(s.selectedId!))
-      set({ surroundId: s.surroundId && tree?.includes(s.surroundId) ? null : s.selectedId, surroundPrev: null })
+      set({ surroundId: s.surroundId && tree?.includes(s.surroundId) ? null : s.selectedId, surroundPrev: null, dotMemory: {} })
     },
     jumpTo: (id) =>
       set((s) => ({
@@ -554,10 +599,14 @@ export const useStore = create<State>((set, get) => {
       set((s) => (s.selectedId ? { centerRequest: { id: s.selectedId, n: (s.centerRequest?.n ?? 0) + 1 } } : {})),
 
     setOffset: (id, offset) =>
-      set((s) => ({ offsets: { ...s.offsets, [s.direction]: { ...s.offsets[s.direction], [id]: offset } } })),
+      set((s) => ({
+        offsets: { ...s.offsets, [s.direction]: { ...s.offsets[s.direction], [id]: offset } },
+        // A card dragged by hand stays where it was put, not where `.` remembers it.
+        dotMemory: forget(s.dotMemory, id),
+      })),
     persistOffsets: () => writeLocal(OFFSETS_KEY, JSON.stringify(get().offsets)),
     resetLayout() {
-      set((s) => ({ offsets: { ...s.offsets, [s.direction]: {} }, viewportReset: s.viewportReset + 1 }))
+      set((s) => ({ offsets: { ...s.offsets, [s.direction]: {} }, dotMemory: {}, viewportReset: s.viewportReset + 1 }))
       get().persistOffsets()
     },
 
@@ -579,6 +628,10 @@ export const useStore = create<State>((set, get) => {
     setVisualNav: (visualNav) => {
       writeLocal(VISUAL_NAV_KEY, String(visualNav))
       set({ visualNav })
+    },
+    setScreenNav: (screenNav) => {
+      writeLocal(SCREEN_NAV_KEY, String(screenNav))
+      set({ screenNav })
     },
     resetKeys: () => {
       writeLocal(KEYS_KEY, '{}')
@@ -778,6 +831,6 @@ useStore.subscribe((s) => {
   const view = viewKey({ ...s, showCompleted: false })
   if (view !== lastView) {
     lastView = view
-    if (s.surroundPrev) useStore.setState({ surroundPrev: null })
+    if (s.surroundPrev || s.dotMemory.shown || s.dotMemory.hidden) useStore.setState({ surroundPrev: null, dotMemory: {} })
   }
 })

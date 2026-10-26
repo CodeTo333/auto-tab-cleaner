@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { seedNotes } from '../data/seed'
-import { buildGraph, computeLayout, emptyNav, navigate, navigateVisual, surroundLayout, surroundPos, withoutGhosts, type Motion, type NavState, type NoteId } from './index'
+import { buildGraph, CARD_H, CARD_W, computeLayout, emptyNav, navigate, navigateVisual, surroundLayout, surroundPos, withoutGhosts, type Motion, type NavState, type NoteId } from './index'
 
 const graph = buildGraph(seedNotes)
 const open = new Set(seedNotes.filter((n) => n.status === 'open').map((n) => n.id))
@@ -152,6 +152,36 @@ describe('vim navigation', () => {
         expect(center).not.toContain(left)
         expect(pos(left).x).toBeLessThan(pos('get-job').x)
       }
+    })
+
+    it('with everywhere, h/j/k/l go to the nearest card that way on screen, in any tree', () => {
+      const screen = { posOf: pos, order: sur.order, everywhere: true }
+      const ids = [...flow.pos.keys()]
+      for (const id of ids)
+        for (const m of ['down', 'up', 'left', 'right'] as Motion[]) {
+          const next = navigateVisual(flow, at(id), m, undefined, screen).cursor!
+          if (next === id) continue
+          const [d, side] = m === 'down' ? ['y', 'x'] : m === 'up' ? ['y', 'x'] : ['x', 'y']
+          const sign = m === 'down' || m === 'right' ? 1 : -1
+          const along = (o: NoteId) => sign * (pos(o)[d as 'x' | 'y'] - pos(id)[d as 'x' | 'y'])
+          const score = (o: NoteId) => along(o) + 2 * Math.abs(pos(o)[side as 'x' | 'y'] - pos(id)[side as 'x' | 'y'])
+          expect(along(next)).toBeGreaterThan(0)
+          // Nothing that way scores better.
+          const min = m === 'down' || m === 'up' ? CARD_H / 2 : CARD_W / 2
+          for (const o of ids) if (o !== id && along(o) >= min) expect(score(o)).toBeGreaterThanOrEqual(score(next))
+        }
+    })
+
+    it('with everywhere, gg / G go to the top / bottom of the on-screen column, across trees', () => {
+      const screen = { posOf: pos, order: sur.order, everywhere: true }
+      for (const id of flow.pos.keys()) {
+        const col = [...flow.pos.keys()].filter((o) => Math.abs(pos(o).x - pos(id).x) < CARD_W / 2)
+        const ys = col.map((o) => pos(o).y)
+        expect(pos(navigateVisual(flow, at(id), 'first', undefined, screen).cursor!).y).toBe(Math.min(...ys))
+        expect(pos(navigateVisual(flow, at(id), 'last', undefined, screen).cursor!).y).toBe(Math.max(...ys))
+      }
+      // The column spans more than the cursor's own tree somewhere.
+      expect([...flow.pos.keys()].some((id) => treeOf(navigateVisual(flow, at(id), 'last', undefined, screen).cursor!) !== treeOf(id))).toBe(true)
     })
 
     it('} / { walk the trees from the middle outward', () => {

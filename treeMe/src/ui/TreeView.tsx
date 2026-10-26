@@ -175,6 +175,8 @@ function Tree() {
   const onNodesChange = (changes: NodeChange<NoteNode>[]) => {
     for (const c of changes) {
       if (c.type !== 'position' || !c.position || !layout.pos.has(c.id)) continue
+      // Auto-panning at the screen edge sometimes reports NaN; keep the last good spot.
+      if (!Number.isFinite(c.position.x) || !Number.isFinite(c.position.y)) continue
       const b = basePos(c.id)
       s.setOffset(c.id, { x: c.position.x - b.x, y: c.position.y - b.y })
     }

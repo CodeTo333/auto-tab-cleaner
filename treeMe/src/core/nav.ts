@@ -241,11 +241,12 @@ function treeOnly(layout: Layout, tree: NoteId[]): Layout {
 type Dir = 'down' | 'up' | 'left' | 'right'
 
 /**
- * The closest card in another tree in direction `dir` on screen, favouring
- * cards that line up with the cursor over ones off to the side.
+ * The closest card in direction `dir` on screen, outside `skip` (and never
+ * `from` itself), favouring cards that line up with the cursor over ones off
+ * to the side.
  */
-function onScreen(layout: Layout, posOf: (id: NoteId) => Point, from: NoteId, tree: NoteId[], dir: Dir): NoteId | undefined {
-  const inTree = new Set(tree)
+function onScreen(layout: Layout, posOf: (id: NoteId) => Point, from: NoteId, skip: NoteId[], dir: Dir): NoteId | undefined {
+  const inTree = new Set([...skip, from])
   const p = posOf(from)
   let best: NoteId | undefined
   let bestScore = Infinity
@@ -268,13 +269,16 @@ export interface VisualNav {
   posOf: (id: NoteId) => Point
   /** Trees in the order `}` / `{` walk. */
   order: NoteId[][]
+  /** h/j/k/l go to the nearest card that way on screen even inside a tree, and gg / G to the top / bottom of the on-screen column. */
+  everywhere?: boolean
 }
 
 /**
  * Navigation by what's on screen (always with zs, or everywhere when the user
  * picks it): inside a tree every motion works as usual but stays in the tree;
  * stepping off a tree's edge with h/j/k/l goes to the nearest card that way on
- * screen, and } / { walk `order`.
+ * screen, and } / { walk `order`. With `everywhere`, h/j/k/l always go to the
+ * nearest card that way on screen, inside a tree too.
  */
 export function navigateVisual(layout: Layout, state: NavState, motion: Motion, count: number | undefined, screen: VisualNav): NavState {
   if (!state.cursor || !layout.pos.has(state.cursor)) return navigate(layout, state, motion, count)
@@ -288,12 +292,28 @@ export function navigateVisual(layout: Layout, state: NavState, motion: Motion, 
     return target ? { ...state, cursor: topRoot(layout, target), trail: [] } : state
   }
 
+  // gg / G: the top / bottom of the column of cards lined up with the cursor on screen, across every tree.
+  if (screen.everywhere && (motion === 'first' || motion === 'last')) {
+    const p = screen.posOf(state.cursor)
+    const col = [...layout.pos.keys()]
+      .filter((id) => Math.abs(screen.posOf(id).x - p.x) < CARD_W / 2)
+      .sort((a, b) => screen.posOf(a).y - screen.posOf(b).y)
+    const cursor = count ? col[clamp(count - 1, col.length)] : motion === 'first' ? col[0] : col[col.length - 1]
+    return { ...state, cursor, trail: [] }
+  }
+
   const sub = (id: NoteId) => treeOnly(layout, layout.trees[treeIndex(id)])
   if (motion !== 'down' && motion !== 'up' && motion !== 'left' && motion !== 'right') return navigate(sub(state.cursor), state, motion, count)
 
   let st = state
   for (let i = 0; i < n; i++) {
     const cursor = st.cursor!
+    if (screen.everywhere) {
+      const next = onScreen(layout, screen.posOf, cursor, [], motion)
+      if (!next) break
+      st = { ...st, cursor: next, trail: [] }
+      continue
+    }
     const own = sub(cursor)
     const layer = layerOf(layout, cursor)
     const col = own.layers[layer]
