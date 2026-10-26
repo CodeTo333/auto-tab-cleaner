@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { seedNotes } from '../data/seed'
-import { buildGraph, computeLayout, emptyNav, navigate, type Motion, type NavState, type NoteId } from './index'
+import { buildGraph, computeLayout, emptyNav, navigate, navigateVisual, surroundLayout, surroundPos, withoutGhosts, type Motion, type NavState, type NoteId } from './index'
 
 const graph = buildGraph(seedNotes)
 const open = new Set(seedNotes.filter((n) => n.status === 'open').map((n) => n.id))
@@ -123,5 +123,58 @@ describe('vim navigation', () => {
 
   it('a filtered-out cursor resets to the first root', () => {
     expect(navigate(flow, at('ps-layers-panel'), 'down').cursor).toBe(flow.layers[0][0])
+  })
+
+  describe('with zs on', () => {
+    const sur = surroundLayout(flow, 'get-job')!
+    const treeOf = (id: NoteId) => flow.trees.findIndex((t) => t.includes(id))
+    const center = flow.trees[treeOf('get-job')]
+    const go = (from: NoteId, m: Motion) => navigateVisual(flow, at(from), m, undefined, { posOf: (id) => surroundPos(flow, sur, id), order: sur.order }).cursor!
+    const pos = (id: NoteId) => surroundPos(flow, sur, id)
+
+    it('moves inside the tree exactly as usual', () => {
+      // get-job → right stays on the same tree's next column.
+      expect(go('get-job', 'right')).toBe(navigate(flow, at('get-job'), 'right').cursor)
+      for (const id of center) for (const m of ['nextLeaf', 'treeEnd', 'siblingDown'] as Motion[]) expect(center).toContain(go(id, m))
+    })
+
+    it('stepping off a tree goes to the nearest card that way on screen', () => {
+      for (const id of center) {
+        const col = center.filter((c) => flow.pos.get(c)!.layer === flow.pos.get(id)!.layer).sort((a, b) => flow.pos.get(a)!.y - flow.pos.get(b)!.y)
+        if (col[col.length - 1] !== id) continue
+        const next = go(id, 'down')
+        if (next === id) continue
+        expect(center).not.toContain(next)
+        expect(pos(next).y).toBeGreaterThan(pos(id).y)
+      }
+      const left = go('get-job', 'left')
+      if (left !== 'get-job') {
+        expect(center).not.toContain(left)
+        expect(pos(left).x).toBeLessThan(pos('get-job').x)
+      }
+    })
+
+    it('} / { walk the trees from the middle outward', () => {
+      expect(flow.trees[treeOf(go('get-job', 'nextTree'))]).toBe(sur.order[1])
+      expect(flow.trees[treeOf(go(go('get-job', 'nextTree'), 'prevTree'))]).toBe(sur.order[0])
+    })
+  })
+
+  describe('with a just-completed note taken out', () => {
+    // save-1500 sits between get-job and the tattoo notes.
+    const ghosts = new Set(['save-1500'])
+    const g = withoutGhosts(flow, ghosts)
+
+    it('keeps every other note exactly where it was', () => {
+      for (const [id, p] of g.pos) expect([p.layer, p.y]).toEqual([flow.pos.get(id)!.layer, flow.pos.get(id)!.y])
+      expect(g.pos.has('save-1500')).toBe(false)
+    })
+
+    it('links around the hole and lets l cross it', () => {
+      const after = flow.children.get('save-1500')!
+      expect(g.children.get('get-job')).toEqual(expect.arrayContaining(after))
+      expect(g.edges.some((e) => e.from === 'get-job' && after.includes(e.to) && e.kind === 'indirect')).toBe(true)
+      expect(after).toContain(navigate(g, at('get-job'), 'right').cursor)
+    })
   })
 })

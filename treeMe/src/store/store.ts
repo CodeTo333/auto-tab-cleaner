@@ -38,11 +38,18 @@ import {
   type Tag,
   type TagIndex,
   type TagId,
+  searchNotes,
+  navigateVisual,
+  CARD_H,
+  CARD_W,
+  canvasPos,
+  type Layout,
+  surroundPos,
 } from '../core'
 import { createDexieRepository } from '../data/dexieRepo'
 import type { Repository, Snapshot } from '../data/repository'
 import { seedContexts, seedNotes, seedTags } from '../data/seed'
-import { getTagRows, getView } from './view'
+import { getSurround, getTagRows, getView, viewKey } from './view'
 
 const repo: Repository = createDexieRepository()
 
@@ -83,6 +90,8 @@ export interface State extends Derived {
   searchQuery: string
   /** Bumped to ask the search view to focus its input. */
   searchFocus: number
+  /** Bumped to focus the Tree tab's filter box. */
+  filterFocus: number
   /** Row key (tag path) of the tag browser's cursor. */
   tagCursor: string | null
   tagAction: { kind: TagAction; n: number } | null
@@ -97,6 +106,10 @@ export interface State extends Derived {
   editFocus: number
   /** Tree view shows only the tree containing this note. */
   isolateId: NoteId | null
+  /** zs: the tree containing this note sits in the middle, the other trees ring it. */
+  surroundId: NoteId | null
+  /** Where each note sat (zs) before `.` last changed what's shown, so the ring only moves trees that would overlap. */
+  surroundPrev: Map<NoteId, { x: number; y: number }> | null
   /** Bumped to ask the tree view to pan to a note. */
   centerRequest: { id: NoteId; n: number } | null
   /** Bumped to ask the tree view to reset its viewport. */
@@ -122,10 +135,20 @@ export interface State extends Derived {
   settingsOpen: boolean
   /** Rebound keys: binding id → key sequence ('' = unbound). Kept in this browser. */
   keyOverrides: Record<string, string>
+  /** Navigate between trees by what's on screen everywhere, not only with zs. Kept in this browser. */
+  visualNav: boolean
   pendingComplete: NoteId | null
   pendingCycle: PendingCycle | null
   /** Note waiting on the delete confirmation (Shift+X). */
   pendingDelete: NoteId | null
+  /**
+   * Notes completed while completed notes are hidden stay on screen (as done)
+   * until the view itself changes, so finishing one doesn't reshuffle the cards.
+   * `view` is the viewKey they were completed under.
+   */
+  lingering: { ids: Set<NoteId>; view: string }
+  /** The last search used (palette pick or filter + Enter), which n / N step through. */
+  lastSearch: string
   history: History
   toast: { text: string; n: number } | null
 
@@ -133,6 +156,7 @@ export interface State extends Derived {
   resetToSeed(): Promise<void>
   setTab(tab: Tab): void
   focusSearch(): void
+  focusFilter(): void
   setTagCursor(key: string | null): void
   requestTagAction(kind: TagAction): void
   /** Show the notes `#tag` matches, in the tree or the search view. */
@@ -147,8 +171,14 @@ export interface State extends Derived {
   nav(motion: Motion, count?: number): void
   openPanel(focusTitle?: boolean): void
   closePanel(): void
+  /** zs: surround the cursor's tree with the others; again on the same tree turns it off. */
+  toggleSurround(): void
+  setSurround(id: NoteId | null): void
   setIsolate(id: NoteId | null): void
   jumpTo(id: NoteId): void
+  setLastSearch(query: string): void
+  /** n / N: the next / previous match of the last search (in the Search tab, its query). */
+  searchNext(dir: 1 | -1, count?: number): void
   centerCursor(): void
   zoom(steps: number): void
   fitView(tree?: boolean): void
@@ -169,6 +199,7 @@ export interface State extends Derived {
   /** Rebind a key; null puts back the default. */
   setKey(id: string, keys: string | null): void
   resetKeys(): void
+  setVisualNav(on: boolean): void
   showToast(text: string): void
 
   /** Completes `id`, asking first (exception / cascade) if it's blocked. */
@@ -217,6 +248,7 @@ const VIM_KEY = 'treeme.vimEditing'
 const MARKS_KEY = 'treeme.marks'
 const OFFSETS_KEY = 'treeme.offsets'
 const KEYS_KEY = 'treeme.keys'
+const VISUAL_NAV_KEY = 'treeme.visualNav'
 const readLocal = <T,>(key: string, fallback: T, parse: (raw: string) => T): T => {
   try {
     const raw = localStorage.getItem(key)
@@ -233,6 +265,22 @@ const writeLocal = (key: string, value: string) => {
   }
 }
 const emptyOffsets = (): Offsets => ({ flow: {}, goal: {} })
+
+/**
+ * Where the cursor goes when its note disappears: the next note down its
+ * column in the same tree (else up), else what comes after it, else before it,
+ * else the next note down the whole column.
+ */
+const neighbourOf = (layout: Layout, id: NoteId): NoteId | null => {
+  const p = layout.pos.get(id)
+  if (!p) return null
+  const tree = new Set(layout.trees.find((t) => t.includes(id)))
+  const col = layout.layers[p.layer]
+  const i = col.indexOf(id)
+  const own = col.filter((n) => tree.has(n))
+  const j = own.indexOf(id)
+  return own[j + 1] ?? own[j - 1] ?? layout.children.get(id)?.[0] ?? layout.parents.get(id)?.[0] ?? col[i + 1] ?? col[i - 1] ?? null
+}
 
 const titleOf = (n: Note | undefined) => `“${n?.title || 'untitled'}”`
 
@@ -273,6 +321,7 @@ export const useStore = create<State>((set, get) => {
       ...derive(notes, tags),
       ...(gone(prev.selectedId) ? { selectedId: null, panelOpen: false } : {}),
       ...(gone(prev.isolateId) ? { isolateId: null } : {}),
+      ...(gone(prev.surroundId) ? { surroundId: null } : {}),
     })
     await repo.putNotes(changed)
     for (const id of deleted) await repo.deleteNote(id)
@@ -310,6 +359,7 @@ export const useStore = create<State>((set, get) => {
     query: '',
     searchQuery: '',
     searchFocus: 0,
+    filterFocus: 0,
     tagCursor: null,
     tagAction: null,
     showCompleted: false,
@@ -320,6 +370,8 @@ export const useStore = create<State>((set, get) => {
     panelOpen: false,
     editFocus: 0,
     isolateId: null,
+    surroundId: null,
+    surroundPrev: null,
     centerRequest: null,
     viewportReset: 0,
     zoomRequest: null,
@@ -334,10 +386,13 @@ export const useStore = create<State>((set, get) => {
     helpOpen: false,
     guideOpen: false,
     settingsOpen: false,
+    visualNav: readLocal(VISUAL_NAV_KEY, false, (raw) => raw === 'true'),
     keyOverrides: readLocal(KEYS_KEY, {}, (raw) => JSON.parse(raw) as Record<string, string>),
     pendingComplete: null,
     pendingCycle: null,
     pendingDelete: null,
+    lingering: { ids: new Set(), view: '' },
+    lastSearch: '',
     history: emptyHistory(),
     toast: null,
 
@@ -354,12 +409,13 @@ export const useStore = create<State>((set, get) => {
       const snapshot = seedSnapshot()
       await repo.replaceAll(snapshot)
       applySnapshot(snapshot)
-      set({ selectedId: null, panelOpen: false, isolateId: null, ...emptyNav(), navMemory: {}, offsets: emptyOffsets() })
+      set({ selectedId: null, panelOpen: false, isolateId: null, surroundId: null, ...emptyNav(), navMemory: {}, offsets: emptyOffsets() })
       get().persistOffsets()
     },
 
     setTab: (tab) => set({ tab }),
     focusSearch: () => set((s) => ({ tab: 'search', searchFocus: s.searchFocus + 1 })),
+    focusFilter: () => set((s) => ({ tab: 'tree', filterFocus: s.filterFocus + 1 })),
     setTagCursor: (tagCursor) => set({ tagCursor }),
     requestTagAction: (kind) => set((s) => ({ tagAction: { kind, n: (s.tagAction?.n ?? 0) + 1 } })),
     showTag: (id, where) => {
@@ -369,7 +425,39 @@ export const useStore = create<State>((set, get) => {
     },
     setQuery: (query) => set({ query }),
     setSearchQuery: (searchQuery) => set({ searchQuery }),
-    toggleShowCompleted: () => set((s) => ({ showCompleted: !s.showCompleted })),
+    toggleShowCompleted() {
+      // Cards that were dragged, and the trees ringed by zs, stay where they are
+      // unless the notes appearing or disappearing would now overlap them.
+      const s = get()
+      const where = (st: State) => {
+        const { layout } = getView(st)
+        const sur = getSurround(st)
+        return { layout, at: (id: NoteId) => (sur ? surroundPos(layout, sur, id) : canvasPos(layout, id)) }
+      }
+      const before = where(s)
+      const surroundPrev = s.surroundId ? new Map([...getView(s).full.pos.keys()].map((id) => [id, before.at(id)])) : null
+      const next: State = { ...s, showCompleted: !s.showCompleted, lingering: { ids: new Set(), view: '' }, surroundPrev }
+      const after = where(next)
+
+      const old = s.offsets[s.direction]
+      const offsets = { ...old }
+      const card = (id: NoteId) => {
+        const p = after.at(id)
+        const o = offsets[id]
+        return o ? { x: p.x + o.x, y: p.y + o.y } : p
+      }
+      const overlaps = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.abs(a.x - b.x) < CARD_W && Math.abs(a.y - b.y) < CARD_H
+      for (const id of Object.keys(old)) {
+        if (!before.layout.pos.has(id) || !after.layout.pos.has(id)) continue
+        const b = before.at(id)
+        const was = { x: b.x + old[id].x, y: b.y + old[id].y }
+        if ([...after.layout.pos.keys()].some((o) => o !== id && overlaps(was, card(o)))) continue
+        const a = after.at(id)
+        offsets[id] = { x: was.x - a.x, y: was.y - a.y }
+      }
+      set({ showCompleted: next.showCompleted, lingering: next.lingering, surroundPrev, offsets: { ...s.offsets, [s.direction]: offsets } })
+      get().persistOffsets()
+    },
     setDirection: (direction) => set({ direction, trail: [], navMemory: {} }),
     select: (id) => set({ selectedId: id, trail: [], panelOpen: id !== null }),
 
@@ -380,13 +468,35 @@ export const useStore = create<State>((set, get) => {
         set({ tagCursor: listMove(keys, s.tagCursor, motion, count) })
         return
       }
-      const next = navigate(getView(s).layout, { cursor: s.selectedId, trail: s.trail, memory: s.navMemory }, motion, count)
+      const { layout } = getView(s)
+      const sur = getSurround(s)
+      const from = { cursor: s.selectedId, trail: s.trail, memory: s.navMemory }
+      // With zs on (or visual navigation picked), steps between trees follow
+      // where the cards really are, drags included.
+      let next
+      if (sur || s.visualNav) {
+        const offsets = s.offsets[s.direction]
+        const posOf = (id: NoteId) => {
+          const p = sur ? surroundPos(layout, sur, id) : canvasPos(layout, id)
+          const o = offsets[id]
+          return o ? { x: p.x + o.x, y: p.y + o.y } : p
+        }
+        next = navigateVisual(layout, from, motion, count, { posOf, order: sur ? sur.order : layout.trees })
+      } else next = navigate(layout, from, motion, count)
       set({ selectedId: next.cursor, trail: next.trail, navMemory: next.memory })
     },
     openPanel: (focusTitle) =>
       set((s) => (s.selectedId ? { panelOpen: true, editFocus: focusTitle ? s.editFocus + 1 : s.editFocus } : {})),
     closePanel: () => set({ panelOpen: false }),
     setIsolate: (isolateId) => set({ isolateId }),
+    setSurround: (surroundId) => set({ surroundId, surroundPrev: null }),
+    toggleSurround() {
+      const s = get()
+      if (!s.selectedId) return s.nav('down')
+      const { trees } = getView(s).layout
+      const tree = trees.find((t) => t.includes(s.selectedId!))
+      set({ surroundId: s.surroundId && tree?.includes(s.surroundId) ? null : s.selectedId, surroundPrev: null })
+    },
     jumpTo: (id) =>
       set((s) => ({
         selectedId: id,
@@ -396,6 +506,26 @@ export const useStore = create<State>((set, get) => {
         // Make sure the note is actually on screen.
         showCompleted: s.showCompleted || s.graph.notes.get(id)?.status === 'done',
       })),
+    setLastSearch: (lastSearch) => set({ lastSearch: lastSearch.trim() }),
+    searchNext(dir, count = 1) {
+      const s = get()
+      const query = s.tab === 'search' ? s.searchQuery.trim() : s.lastSearch
+      if (!query) return s.showToast('Filter with / or search with Ctrl+K first; then n / N step through the matches')
+      const ids = searchNotes(query, selectQueryContext(s))
+      if (!ids.length) return s.showToast(`No notes match ${query}`)
+      const at = s.selectedId ? ids.indexOf(s.selectedId) : -1
+      const i =
+        at < 0 ? (dir > 0 ? count - 1 : ids.length - count) : at + dir * count
+      const k = ((i % ids.length) + ids.length) % ids.length
+      const id = ids[k]
+      set((s) => ({
+        selectedId: id,
+        trail: [],
+        centerRequest: { id, n: (s.centerRequest?.n ?? 0) + 1 },
+        showCompleted: s.showCompleted || s.graph.notes.get(id)?.status === 'done',
+      }))
+      s.showToast(`${query} · ${k + 1} of ${ids.length}`)
+    },
     fitView: (tree = false) => set((s) => ({ fitRequest: { n: (s.fitRequest?.n ?? 0) + 1, tree } })),
     toggleMark(id) {
       const marks = { ...get().marks }
@@ -446,6 +576,10 @@ export const useStore = create<State>((set, get) => {
       writeLocal(KEYS_KEY, JSON.stringify(keyOverrides))
       set({ keyOverrides })
     },
+    setVisualNav: (visualNav) => {
+      writeLocal(VISUAL_NAV_KEY, String(visualNav))
+      set({ visualNav })
+    },
     resetKeys: () => {
       writeLocal(KEYS_KEY, '{}')
       set({ keyOverrides: {} })
@@ -464,7 +598,24 @@ export const useStore = create<State>((set, get) => {
       const extra = changed.length > 1 ? ` (+${changed.length - 1} upstream)` : ''
       const how = mode === 'exception' ? ' as exception' : ''
       const label = `Complete ${titleOf(note)}${how}${extra}`
+      // Finished notes disappear, but their spots are kept until the view
+      // changes so the other cards don't move. The cursor steps to a neighbour.
+      const s = get()
+      let near: NoteId | null = null
+      if (!s.showCompleted) {
+        const view = viewKey(s)
+        const ids = new Set(s.lingering.view === view ? s.lingering.ids : [])
+        for (const n of changed) if (n.status === 'done') ids.add(n.id)
+        set({ lingering: { ids, view } })
+        if (s.selectedId && ids.has(s.selectedId)) {
+          const { layout } = getView(s)
+          // Step over notes completed in the same go.
+          near = neighbourOf(layout, s.selectedId)
+          if (near && ids.has(near)) near = [...layout.pos.keys()].find((n) => !ids.has(n)) ?? null
+        }
+      }
       await commitNotes(changed, [], label)
+      if (near && get().selectedId === s.selectedId) set({ selectedId: near, trail: [] })
       get().showToast(`${label} · u to undo`)
     },
     cancelComplete: () => set({ pendingComplete: null }),
@@ -514,12 +665,7 @@ export const useStore = create<State>((set, get) => {
       const id = s.pendingDelete
       set({ pendingDelete: null })
       if (!id) return
-      // Keep the cursor nearby: the next note down the column, else up, else a linked note.
-      const { layout } = getView(s)
-      const p = layout.pos.get(id)
-      const col = p ? layout.layers[p.layer] : []
-      const i = col.indexOf(id)
-      const near = col[i + 1] ?? col[i - 1] ?? layout.parents.get(id)?.[0] ?? layout.children.get(id)?.[0] ?? null
+      const near = neighbourOf(getView(s).layout, id)
       const wasSelected = s.selectedId === id
       await get().deleteNote(id)
       if (wasSelected && near && get().graph.notes.has(near)) set({ selectedId: near, trail: [] })
@@ -622,4 +768,16 @@ export const selectQueryContext = (s: State): QueryContext => ({
   graph: s.graph,
   tags: s.tagIndex,
   effectiveTags: s.effectiveTags,
+})
+
+// Lingering ends for good once the view changes (even if it changes back).
+// Any other view change than `.` also lets zs ring the trees afresh.
+let lastView = ''
+useStore.subscribe((s) => {
+  if (s.lingering.ids.size && s.lingering.view !== viewKey(s)) useStore.setState({ lingering: { ids: new Set(), view: '' } })
+  const view = viewKey({ ...s, showCompleted: false })
+  if (view !== lastView) {
+    lastView = view
+    if (s.surroundPrev) useStore.setState({ surroundPrev: null })
+  }
 })

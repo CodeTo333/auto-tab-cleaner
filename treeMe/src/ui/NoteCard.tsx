@@ -1,10 +1,9 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { memo } from 'react'
-import type { Availability, Note } from '../core'
+import { CARD_H, CARD_W, type Availability, type Note } from '../core'
 import { Markdown } from './Markdown'
 
-export const CARD_W = 240
-export const CARD_H = 112
+export { CARD_H, CARD_W }
 
 export type NoteNodeData = {
   note: Note

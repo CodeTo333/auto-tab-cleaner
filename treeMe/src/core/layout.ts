@@ -250,3 +250,53 @@ export function treeContaining(graph: Graph, visible: Set<NoteId>, anchor: NoteI
   const tree = computeLayout(graph, visible, 'flow').trees.find((t) => t.includes(anchor))
   return tree ? new Set(tree) : null
 }
+
+/**
+ * The layout with `ghosts` taken out but everything else left exactly where it
+ * was: just-completed notes vanish without the cards around them moving.
+ * Links through a ghost become indirect links around it, and parents/children
+ * skip over ghosts so navigation still reaches past the hole.
+ */
+export function withoutGhosts(layout: Layout, ghosts: Set<NoteId>): Layout {
+  if (![...ghosts].some((id) => layout.pos.has(id))) return layout
+  const real = (id: NoteId) => !ghosts.has(id)
+  /** Neighbours of `id` with ghosts replaced by their own neighbours, recursively. */
+  const through = (map: Map<NoteId, NoteId[]>, id: NoteId) => {
+    const out: NoteId[] = []
+    const seen = new Set<NoteId>()
+    const walk = (n: NoteId) => {
+      for (const m of map.get(n) ?? []) {
+        if (seen.has(m)) continue
+        seen.add(m)
+        if (real(m)) out.push(m)
+        else walk(m)
+      }
+    }
+    walk(id)
+    return out
+  }
+
+  const layers = layout.layers.map((col) => (col ?? []).filter(real))
+  const pos: Layout['pos'] = new Map()
+  layers.forEach((col, layer) => col.forEach((id, index) => pos.set(id, { ...layout.pos.get(id)!, layer, index })))
+  const byY = (a: NoteId, b: NoteId) => pos.get(a)!.y - pos.get(b)!.y
+  const children: Layout['children'] = new Map()
+  const parents: Layout['parents'] = new Map()
+  for (const id of pos.keys()) {
+    children.set(id, through(layout.children, id).sort(byY))
+    parents.set(id, through(layout.parents, id).sort(byY))
+  }
+
+  const edges: LayoutEdge[] = layout.edges.filter((e) => real(e.from) && real(e.to))
+  const have = new Set(edges.map((e) => `${e.from}->${e.to}`))
+  for (const e of layout.edges) {
+    if (e.kind === 'back' || !real(e.from) || real(e.to)) continue
+    for (const to of through(layout.children, e.to)) {
+      const key = `${e.from}->${to}`
+      if (!have.has(key)) edges.push({ from: e.from, to, kind: 'indirect' }), have.add(key)
+    }
+  }
+
+  const trees = layout.trees.map((t) => t.filter(real)).filter((t) => t.length)
+  return { ...layout, layers, pos, edges, children, parents, trees }
+}

@@ -1,3 +1,6 @@
+import { CARD_H, CARD_W } from './arrange'
+
+type Point = { x: number; y: number }
 import type { Layout } from './layout'
 import type { NoteId } from './types'
 
@@ -64,6 +67,24 @@ export function siblingsOf(layout: Layout, cursor: NoteId, trail: NoteId[]): Not
   return parent ? layout.children.get(parent)! : layout.layers[0] ?? []
 }
 
+/** The next column with notes in it, going `dir` from `layer` (-1 if none). Columns emptied by hidden notes are skipped. */
+function nextColumn(layout: Layout, layer: number, dir: 1 | -1): number {
+  for (let l = layer + dir; l >= 0 && l < layout.layers.length; l += dir) if (layout.layers[l]?.length) return l
+  return -1
+}
+
+/**
+ * If the cursor's tree has nothing in `layer` (a just-completed note left a
+ * hole) but the cursor links past it, the column of the nearest linked note.
+ */
+function acrossHole(layout: Layout, cursor: NoteId, layer: number, links: Map<NoteId, NoteId[]>, pick: (...n: number[]) => number) {
+  const linked = links.get(cursor)!
+  if (layer < 0 || !linked.length) return layer
+  const tree = treeOf(layout, cursor)
+  if (layout.layers[layer].some((id) => treeOf(layout, id) === tree)) return layer
+  return pick(...linked.map((id) => layerOf(layout, id)))
+}
+
 const clamp = (i: number, n: number) => Math.max(0, Math.min(n - 1, i))
 
 export function navigate(layout: Layout, state: NavState, motion: Motion, count?: number): NavState {
@@ -85,7 +106,7 @@ export function navigate(layout: Layout, state: NavState, motion: Motion, count?
   switch (motion) {
     case 'left':
       step(() => {
-        const layer = layerOf(layout, cursor) - 1
+        const layer = acrossHole(layout, cursor, nextColumn(layout, layerOf(layout, cursor), -1), layout.parents, Math.max)
         if (layer < 0) return false
         const fromTrail = trail[trail.length - 1]
         const parents = layout.parents.get(cursor)!.filter((p) => layerOf(layout, p) === layer)
@@ -101,7 +122,8 @@ export function navigate(layout: Layout, state: NavState, motion: Motion, count?
 
     case 'right':
       step(() => {
-        const layer = layerOf(layout, cursor) + 1
+        const layer = acrossHole(layout, cursor, nextColumn(layout, layerOf(layout, cursor), 1), layout.children, Math.min)
+        if (layer < 0) return false
         const children = layout.children.get(cursor)!.filter((c) => layerOf(layout, c) === layer)
         const remembered = memory[cursor]
         const next = remembered && children.includes(remembered) ? remembered : children[0] ?? nearestIn(layout, layer, cursor)
@@ -208,4 +230,84 @@ export function listMove<T>(items: T[], cursor: T | null, motion: Motion, count?
     default:
       return cursor
   }
+}
+
+/** The layout cut down to one tree, so motions can't leave it. */
+function treeOnly(layout: Layout, tree: NoteId[]): Layout {
+  const inTree = new Set(tree)
+  return { ...layout, layers: layout.layers.map((col) => col.filter((id) => inTree.has(id))), trees: [tree] }
+}
+
+type Dir = 'down' | 'up' | 'left' | 'right'
+
+/**
+ * The closest card in another tree in direction `dir` on screen, favouring
+ * cards that line up with the cursor over ones off to the side.
+ */
+function onScreen(layout: Layout, posOf: (id: NoteId) => Point, from: NoteId, tree: NoteId[], dir: Dir): NoteId | undefined {
+  const inTree = new Set(tree)
+  const p = posOf(from)
+  let best: NoteId | undefined
+  let bestScore = Infinity
+  for (const id of layout.pos.keys()) {
+    if (inTree.has(id)) continue
+    const q = posOf(id)
+    const dx = q.x - p.x
+    const dy = q.y - p.y
+    const [along, side, min] =
+      dir === 'down' ? [dy, dx, CARD_H / 2] : dir === 'up' ? [-dy, dx, CARD_H / 2] : dir === 'right' ? [dx, dy, CARD_W / 2] : [-dx, dy, CARD_W / 2]
+    if (along < min) continue
+    const score = along + 2 * Math.abs(side)
+    if (score < bestScore) [best, bestScore] = [id, score]
+  }
+  return best
+}
+
+export interface VisualNav {
+  /** Where each card really is on screen (top-left), drags included. */
+  posOf: (id: NoteId) => Point
+  /** Trees in the order `}` / `{` walk. */
+  order: NoteId[][]
+}
+
+/**
+ * Navigation by what's on screen (always with zs, or everywhere when the user
+ * picks it): inside a tree every motion works as usual but stays in the tree;
+ * stepping off a tree's edge with h/j/k/l goes to the nearest card that way on
+ * screen, and } / { walk `order`.
+ */
+export function navigateVisual(layout: Layout, state: NavState, motion: Motion, count: number | undefined, screen: VisualNav): NavState {
+  if (!state.cursor || !layout.pos.has(state.cursor)) return navigate(layout, state, motion, count)
+  const n = Math.max(1, count ?? 1)
+  const treeIndex = (id: NoteId) => treeOf(layout, id)
+
+  if (motion === 'nextTree' || motion === 'prevTree') {
+    const order = screen.order.map((t) => t.filter((id) => layout.pos.has(id))).filter((t) => t.length)
+    const at = order.findIndex((t) => t.includes(state.cursor!))
+    const target = order[clamp(at + (motion === 'nextTree' ? n : -n), order.length)]
+    return target ? { ...state, cursor: topRoot(layout, target), trail: [] } : state
+  }
+
+  const sub = (id: NoteId) => treeOnly(layout, layout.trees[treeIndex(id)])
+  if (motion !== 'down' && motion !== 'up' && motion !== 'left' && motion !== 'right') return navigate(sub(state.cursor), state, motion, count)
+
+  let st = state
+  for (let i = 0; i < n; i++) {
+    const cursor = st.cursor!
+    const own = sub(cursor)
+    const layer = layerOf(layout, cursor)
+    const col = own.layers[layer]
+    const inside =
+      motion === 'down' ? col.indexOf(cursor) < col.length - 1
+      : motion === 'up' ? col.indexOf(cursor) > 0
+      : nextColumn(own, layer, motion === 'right' ? 1 : -1) >= 0
+    if (inside) {
+      st = navigate(own, st, motion)
+      continue
+    }
+    const next = onScreen(layout, screen.posOf, cursor, own.trees[0], motion)
+    if (!next) break
+    st = { ...st, cursor: next, trail: [] }
+  }
+  return st
 }

@@ -160,7 +160,9 @@ share the cursor's parent.
 | `X` | Delete the note (confirm dialog; `u` undoes) |
 | `g1` / `g2` / `g3` | Tree / Search / Tags tab (`gt`/`gT` cycle) |
 | `.` | Show/hide completed |
-| `/` | Search |
+| `/` | Tree tab: focus the filter box (Enter returns to the notes). Search tab: its box. Tags tab: tag search. `Ctrl+K` is the note search |
+| `n` / `N` | Next / previous match of the last search: a `Ctrl+K` pick or a filter confirmed with Enter (Search tab: its query), wrapping, with an "x of y" toast |
+| `gn` | New unlinked note (was `n`) |
 | `v` | Cycle variant |
 | `f` | Focus as root |
 | `r` | Flip direction: Flow (starting points left) ⇄ Goal (end goals left) |
@@ -238,6 +240,32 @@ treeMe/
   border and ★. `M` (or the header chip) shows only marked notes, with the links
   between them bridged like any filter; `cm` clears marks. Marks live in this
   browser (localStorage), like card offsets.
+- **Surround (`zs`):** the cursor's tree stays put and every other visible tree
+  is moved around it in rings (right, bottom, left, top strips, biggest trees
+  innermost; `core/arrange.ts`), then everything is fitted on screen. `zs` on the
+  same tree (or ✕ on the header chip) goes back to the stack; on another tree it
+  re-centers there. View state only. Navigation while it's on
+  (`navigateSurround` in `core/nav.ts`): inside a tree every key works exactly as
+  usual but stays in that tree; `h`/`j`/`k`/`l` off a tree's edge go to the nearest
+  card in that direction on screen (lined-up cards preferred); `}`/`{` walk the
+  trees from the middle outward. Those on-screen steps use where cards really
+  are, dragged cards included.
+- **Completing doesn't reshuffle:** with completed notes hidden, a note you
+  complete disappears at once, but the layout keeps its spot (`withoutGhosts`
+  in `core/layout.ts`): every other card, dragged cards and the `zs` ring stay
+  exactly where they were. Links through it become dashed indirect links, `h`/`l`
+  step across the hole, and the cursor moves to a neighbour (same tree first).
+  The gap closes the next time the view changes (`.`, filter/search, tab,
+  direction, isolate, marked-only).
+- **`.` keeps things put:** showing or hiding completed notes leaves dragged
+  cards at the same spot on screen, and with `zs` leaves each ringed tree where
+  it was, unless the notes appearing (or the trees growing) would now overlap
+  them; only those move (dragged cards follow their tree, ringed trees are
+  re-ringed around everything that stayed). Other view changes ring afresh.
+- **Visual navigation setting** (Settings, `v`): makes the `zs` navigation rule
+  the default everywhere: inside a tree keys work as usual; stepping off a
+  tree's edge goes to the nearest card that way on screen, drags included.
+  Stored in localStorage (`treeme.visualNav`).
 - **Fit view:** `F` fits every visible card on screen; `zf` fits only the tree
   under the cursor (or under the mouse if there's no cursor).
 - **Help (`?`) and the search syntax guide** scroll with `j`/`k`, `Ctrl+D`/`Ctrl+U`,

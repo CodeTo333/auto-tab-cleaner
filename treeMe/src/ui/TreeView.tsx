@@ -11,13 +11,11 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useEffect, useMemo, useRef } from 'react'
-import { availability, type NoteId } from '../core'
+import { availability, canvasPos, type NoteId } from '../core'
 import { useStore } from '../store/store'
-import { activeQuery, getView } from '../store/view'
+import { activeQuery, getSurround, getView } from '../store/view'
 import { CARD_H, CARD_W, NoteCard, type NoteNode } from './NoteCard'
 
-const GAP_X = 90
-const GAP_Y = 22
 const HOME = { x: 32, y: 24, zoom: 0.9 }
 const MIN_ZOOM = 0.15
 const MAX_ZOOM = 2
@@ -40,10 +38,15 @@ function Tree() {
   const pane = useRef<HTMLDivElement>(null)
   const hovered = useRef<string | null>(null)
 
-  /** Computed spot, used for dragging offsets. */
+  // zs: whole trees move so the surrounded one sits in the middle and the rest ring it.
+  const sur = useStore(getSurround)
+  const shift = sur?.shift
+
+  /** Computed spot (plus the zs shift), used for dragging offsets. */
   const basePos = (id: NoteId) => {
-    const p = layout.pos.get(id)!
-    return { x: p.layer * (CARD_W + GAP_X), y: p.y * (CARD_H + GAP_Y) }
+    const p = canvasPos(layout, id)
+    const d = shift?.get(id)
+    return d ? { x: p.x + d.x, y: p.y + d.y } : p
   }
   /** Where the card actually is: computed spot plus any drag offset. */
   const posOf = (id: NoteId) => {
@@ -72,7 +75,7 @@ function Tree() {
           },
         }
       }),
-    [layout, offsets, s.graph, s.tagIndex, s.selectedId, s.marks],
+    [layout, shift, offsets, s.graph, s.tagIndex, s.selectedId, s.marks],
   )
 
   const edges: Edge[] = useMemo(
@@ -124,6 +127,13 @@ function Tree() {
     const tree = id && layout.trees.find((t) => t.includes(id))
     if (tree) void flow.fitView({ ...opts, nodes: tree.map((n) => ({ id: n })) })
   }, [s.fitRequest])
+
+  // zs: once the trees have moved, fit them all around the middle one.
+  useEffect(() => {
+    if (!s.surroundId) return
+    const t = setTimeout(() => void flow.fitView({ padding: 0.06, duration: 400, minZoom: MIN_ZOOM, maxZoom: 1 }), 30)
+    return () => clearTimeout(t)
+  }, [s.surroundId])
 
   // Zoom with - / +, keeping the cursor still if it's on screen, else the pane's center.
   useEffect(() => {

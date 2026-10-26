@@ -31,6 +31,7 @@ export function Palette() {
   const choose = (id: NoteId, toggle = false) => {
     s.closePalette()
     if (mode.kind === 'jump') {
+      s.setLastSearch(query)
       if (toggle) s.toggleDone(id)
       else s.jumpTo(id)
     } else if (mode.as === 'dependency') {
@@ -101,7 +102,7 @@ export function Palette() {
         </ul>
         {mode.kind === 'jump' && (
           <div className="mt-2 text-xs text-zinc-500">
-            <kbd>Ctrl+J</kbd>/<kbd>Ctrl+K</kbd> move · <kbd>Enter</kbd> go to · <kbd>Ctrl+Enter</kbd> toggle done · <kbd>Esc</kbd> close
+            <kbd>Ctrl+J</kbd>/<kbd>Ctrl+K</kbd> move · <kbd>Enter</kbd> go to · <kbd>Ctrl+Enter</kbd> toggle done · <kbd>Esc</kbd> close · then <kbd>n</kbd>/<kbd>N</kbd> step through the matches
           </div>
         )}
       </div>

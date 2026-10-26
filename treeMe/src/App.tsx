@@ -52,6 +52,20 @@ export default function App() {
     if (s.tab === 'search' && (s.searchFocus || !s.searchQuery.trim())) searchInput.current?.focus()
   }, [s.tab, s.searchFocus, s.loaded])
 
+  // `/` in the Tree tab focuses the filter box.
+  const filterInput = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (s.filterFocus) filterInput.current?.focus()
+  }, [s.filterFocus])
+
+  /** Enter in a search box: hand the keyboard to the notes, landing on a shown one. */
+  const leaveBox = (input: HTMLInputElement | null, query: string) => {
+    input?.blur()
+    const st = useStore.getState()
+    if (query.trim()) st.setLastSearch(query)
+    if (!st.selectedId || !getView(st).visible.has(st.selectedId)) st.nav('down')
+  }
+
   if (!s.loaded) return <div className="p-6 text-zinc-500">Loading…</div>
 
   const { past, future } = s.history
@@ -79,10 +93,17 @@ export default function App() {
         </nav>
         {s.tab === 'tree' ? (
           <QueryInput
+            key="filter"
+            ref={filterInput}
             className="max-w-xl flex-1"
             value={s.query}
             onChange={s.setQuery}
-            placeholder="Filter: #dating #photoshop · #dogs && not #animals · #tattoo or #nyc · is:available"
+            placeholder="Filter ( / ): #dating #photoshop · #dogs && not #animals · #tattoo or #nyc · is:available"
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              leaveBox(filterInput.current, s.query)
+            }}
           />
         ) : s.tab === 'search' ? (
           <QueryInput
@@ -96,9 +117,7 @@ export default function App() {
               // Enter hands the keyboard to the results.
               if (e.key !== 'Enter') return
               e.preventDefault()
-              searchInput.current?.blur()
-              const st = useStore.getState()
-              if (!st.selectedId || !getView(st).visible.has(st.selectedId)) st.nav('down')
+              leaveBox(searchInput.current, s.searchQuery)
             }}
           />
         ) : (
@@ -126,6 +145,16 @@ export default function App() {
             </button>
           </span>
         )}
+        {s.tab !== 'tags' && s.surroundId && s.graph.notes.has(s.surroundId) && (
+          <span className="flex items-center gap-1 rounded bg-violet-950 px-2 py-1 text-violet-200 ring-1 ring-violet-800">
+            <button className="hover:underline" title="Go to the middle tree" onClick={() => s.jumpTo(s.surroundId!)}>
+              ◎ Around “{s.graph.notes.get(s.surroundId)!.title || 'untitled'}”
+            </button>
+            <button className="text-violet-400 hover:text-white" title={`Back to the stack ( ${key('zs', ['tree', 'search'])} )`} onClick={() => s.setSurround(null)}>
+              ✕
+            </button>
+          </span>
+        )}
         {s.tab !== 'tags' && markCount > 0 && (
           <span className="flex items-center gap-2 rounded bg-amber-950/60 px-2 py-1 text-amber-200 ring-1 ring-amber-800">
             <span>★ {markCount} marked</span>
@@ -137,7 +166,7 @@ export default function App() {
             </button>
           </span>
         )}
-        <button className="rounded bg-sky-800 px-2 py-1 hover:bg-sky-700" title="New note ( n )" onClick={() => void s.newNote()}>
+        <button className="rounded bg-sky-800 px-2 py-1 hover:bg-sky-700" title={`New note ( ${key('gn')} )`} onClick={() => void s.newNote()}>
           + Note
         </button>
         <div className="flex">

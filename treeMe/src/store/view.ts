@@ -1,15 +1,21 @@
-import { compileQuery, computeLayout, filterTagRows, tagRows, treeContaining, type Layout, type NoteId, type TagRow } from '../core'
+import { compileQuery, computeLayout, filterTagRows, surroundLayout, tagRows, withoutGhosts, treeContaining, type Layout, type NoteId, type Surround, type TagRow } from '../core'
 import type { State } from './store'
 
 export interface View {
   visible: Set<NoteId>
   layout: Layout
+  /** The layout as it was before lingering notes were taken out (same spots for everyone else). */
+  full: Layout
 }
 
 /** The query the current tab filters by. */
 export const activeQuery = (s: State) => (s.tab === 'search' ? s.searchQuery : s.query)
 
 let cache: { inputs: unknown[]; view: View } | null = null
+
+/** Everything about what's shown except the notes themselves; changing any of it ends lingering. */
+export const viewKey = (s: State) =>
+  JSON.stringify([s.tab, activeQuery(s), s.showCompleted, s.isolateId, s.direction, s.markedOnly])
 
 /**
  * The visible notes and their layout, shared by the tree view and the vim
@@ -18,7 +24,8 @@ let cache: { inputs: unknown[]; view: View } | null = null
 export function getView(s: State): View {
   const query = activeQuery(s)
   const marksOn = s.markedOnly ? s.marks : null
-  const inputs = [s.graph, s.tagIndex, s.effectiveTags, query, s.tab === 'search', s.showCompleted, s.isolateId, s.direction, marksOn]
+  const linger = s.lingering.view === viewKey(s) ? s.lingering.ids : null
+  const inputs = [s.graph, s.tagIndex, s.effectiveTags, query, s.tab === 'search', s.showCompleted, s.isolateId, s.direction, marksOn, linger]
   if (cache && cache.inputs.every((v, i) => v === inputs[i])) return cache.view
 
   const match = compileQuery(query, { graph: s.graph, tags: s.tagIndex, effectiveTags: s.effectiveTags })
@@ -30,10 +37,19 @@ export function getView(s: State): View {
     if (tree) ids = ids.filter((id) => tree.has(id))
   }
   if (marksOn) ids = ids.filter((id) => marksOn[id])
-  if (!s.showCompleted) ids = ids.filter((id) => s.graph.notes.get(id)!.status !== 'done')
+  // Notes completed just now are hidden, but the layout keeps their spots so nothing moves.
+  const ghosts = new Set<NoteId>()
+  if (!s.showCompleted) {
+    ids = ids.filter((id) => {
+      if (s.graph.notes.get(id)!.status !== 'done') return true
+      if (linger?.has(id)) ghosts.add(id)
+      return false
+    })
+  }
 
   const visible = new Set(ids)
-  const view = { visible, layout: computeLayout(s.graph, visible, s.direction) }
+  const full = computeLayout(s.graph, new Set([...ids, ...ghosts]), s.direction)
+  const view = { visible, layout: withoutGhosts(full, ghosts), full }
   cache = { inputs, view }
   return view
 }
@@ -50,3 +66,9 @@ const memo = <T,>(inputsOf: (s: State) => unknown[], compute: (s: State) => T) =
 
 /** The tag browser's rows. */
 export const getTagRows = memo((s) => [s.tagIndex, s.tagFilter], (s): TagRow[] => filterTagRows(tagRows(s.tagIndex), s.tagFilter))
+
+/** zs: where the trees move to ring the surrounded one, or null when it's off. */
+export const getSurround = memo(
+  (s) => [getView(s).full, s.surroundId, s.surroundPrev],
+  (s): Surround | null => (s.surroundId ? surroundLayout(getView(s).full, s.surroundId, s.surroundPrev ?? undefined) : null),
+)

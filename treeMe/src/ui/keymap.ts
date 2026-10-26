@@ -66,6 +66,8 @@ export const BINDINGS: Binding[] = [
   { keys: '{', desc: 'Previous tree', group: 'Move', tabs: TREE, run: motion('prevTree') },
   { keys: ']', desc: 'Next leaf (end note) in this tree, wrapping', group: 'Move', tabs: TREE, run: motion('nextLeaf') },
   { keys: '[', desc: 'Previous leaf in this tree, wrapping', group: 'Move', tabs: TREE, run: motion('prevLeaf') },
+  { keys: 'n', desc: 'Next match of the last search (filter or Ctrl+K), wrapping', group: 'Move', tabs: TREE, run: (s, count) => s.searchNext(1, count) },
+  { keys: 'N', desc: 'Previous match of the last search', group: 'Move', tabs: TREE, run: (s, count) => s.searchNext(-1, count) },
   { keys: 'zz', desc: 'Center on the cursor', group: 'Move', tabs: TREE, run: (s) => s.centerCursor() },
 
   { keys: 'Enter', desc: 'Edit the note (focus its title)', group: 'Notes', tabs: NOTES, run: withCursor((s) => s.openPanel(true)) },
@@ -89,7 +91,7 @@ export const BINDINGS: Binding[] = [
   { keys: 'm', desc: 'Mark / unmark the note (Shift+click works too)', group: 'Notes', tabs: TREE, run: withCursor((s, id) => s.toggleMark(id)) },
   { keys: 'M', desc: 'Show only marked notes / show all', group: 'Notes', tabs: TREE, run: (s) => s.toggleMarkedOnly() },
   { keys: 'cm', desc: 'Clear all marks', group: 'Notes', tabs: TREE, run: (s) => s.clearMarks() },
-  { keys: 'n', desc: 'New unlinked note', group: 'Notes', run: (s) => void s.newNote() },
+  { keys: 'gn', desc: 'New unlinked note', group: 'Notes', run: (s) => void s.newNote() },
   {
     keys: 'a',
     desc: 'Link an existing note as a child (pick)',
@@ -105,7 +107,7 @@ export const BINDINGS: Binding[] = [
     run: withCursor((s, id) => s.openPalette({ kind: 'link', noteId: id, as: s.direction === 'flow' ? 'dependency' : 'after' })),
   },
 
-  { keys: '/', desc: 'Search notes', group: 'View', run: (s) => s.openPalette({ kind: 'jump' }) },
+  { keys: '/', desc: 'Filter the tree (Enter: back to the notes; n / N step through the matches)', group: 'View', tabs: ['tree'], run: (s) => s.focusFilter() },
   { keys: '<C-k>', desc: 'Search notes, even while typing (Ctrl+J/K move in the list)', group: 'View', global: true, run: (s) => s.openPalette({ kind: 'jump' }) },
   { keys: '.', desc: 'Show / hide completed', group: 'View', run: (s) => s.toggleShowCompleted() },
   { keys: 'r', desc: 'Flip direction (flow ⇄ goal)', group: 'View', tabs: TREE, run: (s) => s.setDirection(s.direction === 'flow' ? 'goal' : 'flow') },
@@ -119,6 +121,7 @@ export const BINDINGS: Binding[] = [
   { keys: '+', desc: 'Zoom in ([count]+: more)', group: 'View', tabs: TREE, run: (s, count) => s.zoom(count ?? 1) },
   { keys: '-', desc: 'Zoom out ([count]-: more)', group: 'View', tabs: TREE, run: (s, count) => s.zoom(-(count ?? 1)) },
   { keys: 'F', desc: 'Fit everything on screen', group: 'View', tabs: TREE, run: (s) => s.fitView() },
+  { keys: 'zs', desc: 'Ring the other trees around the cursor’s tree / back to the stack', group: 'View', tabs: TREE, run: (s) => s.toggleSurround() },
   { keys: 'zf', desc: 'Fit the cursor’s tree on screen', group: 'View', tabs: TREE, run: (s) => s.fitView(true) },
   { keys: '=', desc: 'Reset layout (undo card dragging)', group: 'View', tabs: TREE, run: (s) => s.resetLayout() },
   { keys: 'gt', desc: 'Next tab (tree → search → tags)', group: 'View', run: (s) => s.setTab(TAB_ORDER[(TAB_ORDER.indexOf(s.tab) + 1) % 3]) },
