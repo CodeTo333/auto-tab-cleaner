@@ -1,4 +1,4 @@
-import { compileQuery, computeLayout, filterTagRows, surroundLayout, tagRows, withoutGhosts, treeContaining, type Layout, type NoteId, type Surround, type TagRow } from '../core'
+import { compileQuery, computeLayout, dependencySubtree, filterTagRows, surroundLayout, tagRows, withoutGhosts, treeContaining, type Layout, type NoteId, type Surround, type TagRow } from '../core'
 import type { State } from './store'
 
 export interface View {
@@ -15,7 +15,7 @@ let cache: { inputs: unknown[]; view: View } | null = null
 
 /** Everything about what's shown except the notes themselves; changing any of it ends lingering. */
 export const viewKey = (s: State) =>
-  JSON.stringify([s.tab, activeQuery(s), s.showCompleted, s.isolateId, s.direction, s.markedOnly])
+  JSON.stringify([s.tab, activeQuery(s), s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.direction, s.markedOnly])
 
 /**
  * The visible notes and their layout, shared by the tree view and the vim
@@ -25,12 +25,20 @@ export function getView(s: State): View {
   const query = activeQuery(s)
   const marksOn = s.markedOnly ? s.marks : null
   const linger = s.lingering.view === viewKey(s) ? s.lingering.ids : null
-  const inputs = [s.graph, s.tagIndex, s.effectiveTags, query, s.tab === 'search', s.showCompleted, s.isolateId, s.direction, marksOn, linger]
+  const inputs = [s.graph, s.tagIndex, s.effectiveTags, query, s.tab === 'search', s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.focusOthers ? s.marks : null, s.direction, marksOn, linger]
   if (cache && cache.inputs.every((v, i) => v === inputs[i])) return cache.view
 
   const match = compileQuery(query, { graph: s.graph, tags: s.tagIndex, effectiveTags: s.effectiveTags })
   // The search tab shows nothing until there's something to search for.
   let ids = s.tab === 'search' && !query.trim() ? [] : [...s.graph.notes.keys()].filter(match)
+  // Focus as root: the note and everything it depends on. With gf, only the
+  // focused note's own tree is trimmed (marked notes in it stay too); other
+  // trees and loose notes stay.
+  if (s.focusId && s.graph.notes.has(s.focusId)) {
+    const sub = dependencySubtree(s.graph, s.focusId)
+    const own = s.focusOthers ? treeContaining(s.graph, new Set(ids), s.focusId) : null
+    ids = ids.filter((id) => sub.has(id) || (own !== null && (!own.has(id) || !!s.marks[id])))
+  }
   // Isolate before hiding completed notes, so a hidden done root doesn't split the tree.
   if (s.isolateId) {
     const tree = treeContaining(s.graph, new Set(ids), s.isolateId)

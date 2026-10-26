@@ -145,6 +145,20 @@ export default function App() {
             </button>
           </span>
         )}
+        {s.tab !== 'tags' && s.focusId && s.graph.notes.has(s.focusId) && (
+          <span className="flex items-center gap-1 rounded bg-emerald-950 px-2 py-1 text-emerald-200 ring-1 ring-emerald-800">
+            <button
+              className="hover:underline"
+              title={`Go to the focused note · ${key('r', ['tree', 'search'])} flips which end is left`}
+              onClick={() => s.jumpTo(s.focusId!)}
+            >
+              ⌖ Focus “{s.graph.notes.get(s.focusId)!.title || 'untitled'}”{s.focusOthers ? ' · other trees shown' : ''}
+            </button>
+            <button className="text-emerald-400 hover:text-white" title={`Show all ( ${key(s.focusOthers ? 'gf' : 'f', ['tree', 'search'])} on it )`} onClick={() => s.setFocus(null)}>
+              ✕
+            </button>
+          </span>
+        )}
         {s.tab !== 'tags' && s.surroundId && s.graph.notes.has(s.surroundId) && (
           <span className="flex items-center gap-1 rounded bg-violet-950 px-2 py-1 text-violet-200 ring-1 ring-violet-800">
             <button className="hover:underline" title="Go to the middle tree" onClick={() => s.jumpTo(s.surroundId!)}>

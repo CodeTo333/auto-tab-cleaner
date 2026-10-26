@@ -5,6 +5,7 @@ import {
   buildGraph,
   buildTagIndex,
   completeNote,
+  dependencySubtree,
   computeEffectiveTags,
   filterNotes,
   findCycles,
@@ -53,6 +54,18 @@ describe('graph', () => {
     expect(goalRoots(graph)).toContain('photoshop')
     expect(flowRoots(graph)).toContain('groceries')
     expect(goalRoots(graph)).toContain('groceries')
+  })
+
+  it('focus as root: a note plus everything it depends on, transitively', () => {
+    const { graph } = seed()
+    const sub = dependencySubtree(graph, 'photoshop')
+    expect(sub).toContain('photoshop')
+    // Closed under dependencies, and nothing that merely depends on something inside.
+    for (const id of sub) for (const d of graph.deps.get(id)!) expect(sub).toContain(d)
+    const fromRoot = (id: string): boolean => id === 'photoshop' || [...graph.dependents.get(id)!].some((a) => sub.has(a) && fromRoot(a))
+    for (const id of sub) expect(fromRoot(id)).toBe(true)
+    expect(sub.size).toBeGreaterThan(1)
+    expect(dependencySubtree(graph, 'groceries')).toEqual(new Set(['groceries']))
   })
 })
 

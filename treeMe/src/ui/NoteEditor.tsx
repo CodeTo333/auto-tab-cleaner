@@ -64,6 +64,13 @@ export function NoteEditor({ id }: { id: NoteId }) {
             {s.isolateId === id ? 'Show all' : 'Isolate tree'}
           </button>
           <button
+            className={`rounded px-2 py-0.5 hover:bg-zinc-800 ${s.focusId === id ? 'text-emerald-300' : ''}`}
+            title="Show only this note and what it depends on ( f )"
+            onClick={() => s.setFocus(s.focusId === id ? null : id)}
+          >
+            {s.focusId === id ? 'Unfocus' : 'Focus'}
+          </button>
+          <button
             className={`rounded px-2 py-0.5 hover:bg-zinc-800 ${s.marks[id] ? 'text-amber-300' : ''}`}
             title="Mark ( m ) · M shows only marked notes"
             onClick={() => s.toggleMark(id)}

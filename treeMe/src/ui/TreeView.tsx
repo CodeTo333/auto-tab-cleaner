@@ -101,12 +101,12 @@ function Tree() {
     return true
   }
 
-  // When the filter, direction, or isolation changes, stay on the selected
+  // When the filter, direction, isolation or focus changes, stay on the selected
   // note if it's still shown; otherwise start back at the top-left.
   useEffect(() => {
     if (s.selectedId && centerOn(s.selectedId, 0.5)) return
     flow.setViewport({ ...HOME, zoom: Math.max(flow.getZoom(), 0.5) })
-  }, [activeQuery(s), s.tab, s.direction, s.isolateId])
+  }, [activeQuery(s), s.tab, s.direction, s.isolateId, s.focusId])
 
   // Pan to a note on request (search palette, new note, zz).
   useEffect(() => {

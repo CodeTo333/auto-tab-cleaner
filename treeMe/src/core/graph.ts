@@ -52,6 +52,13 @@ export function goalRoots(graph: Graph): NoteId[] {
   return [...graph.notes.keys()].filter((id) => graph.dependents.get(id)!.size === 0)
 }
 
+/** Focus as root: `root` and everything it depends on, all the way down. */
+export function dependencySubtree(graph: Graph, root: NoteId): Set<NoteId> {
+  const out = reachable(graph.deps, root)
+  if (graph.notes.has(root)) out.add(root)
+  return out
+}
+
 /** Every note reachable from `start` by following `edges`, excluding `start` unless it lies on a loop. */
 export function reachable(
   edges: Map<NoteId, Set<NoteId>>,

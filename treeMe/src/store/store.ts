@@ -106,6 +106,10 @@ export interface State extends Derived {
   editFocus: number
   /** Tree view shows only the tree containing this note. */
   isolateId: NoteId | null
+  /** Focus as root: shows only this note and everything it depends on. */
+  focusId: NoteId | null
+  /** gf: the focus only trims the focused note's own tree; other trees stay shown. */
+  focusOthers: boolean
   /** zs: the tree containing this note sits in the middle, the other trees ring it. */
   surroundId: NoteId | null
   /** Where each note sat (zs) before `.` last changed what's shown, so the ring only moves trees that would overlap. */
@@ -179,6 +183,7 @@ export interface State extends Derived {
   toggleSurround(): void
   setSurround(id: NoteId | null): void
   setIsolate(id: NoteId | null): void
+  setFocus(id: NoteId | null, keepOthers?: boolean): void
   jumpTo(id: NoteId): void
   setLastSearch(query: string): void
   /** n / N: the next / previous match of the last search (in the Search tab, its query). */
@@ -348,6 +353,7 @@ export const useStore = create<State>((set, get) => {
       ...derive(notes, tags),
       ...(gone(prev.selectedId) ? { selectedId: null, panelOpen: false } : {}),
       ...(gone(prev.isolateId) ? { isolateId: null } : {}),
+      ...(gone(prev.focusId) ? { focusId: null } : {}),
       ...(gone(prev.surroundId) ? { surroundId: null } : {}),
     })
     await repo.putNotes(changed)
@@ -397,6 +403,8 @@ export const useStore = create<State>((set, get) => {
     panelOpen: false,
     editFocus: 0,
     isolateId: null,
+    focusId: null,
+    focusOthers: false,
     surroundId: null,
     surroundPrev: null,
     dotMemory: {},
@@ -438,7 +446,7 @@ export const useStore = create<State>((set, get) => {
       const snapshot = seedSnapshot()
       await repo.replaceAll(snapshot)
       applySnapshot(snapshot)
-      set({ selectedId: null, panelOpen: false, isolateId: null, surroundId: null, dotMemory: {}, ...emptyNav(), navMemory: {}, offsets: emptyOffsets() })
+      set({ selectedId: null, panelOpen: false, isolateId: null, focusId: null, surroundId: null, dotMemory: {}, ...emptyNav(), navMemory: {}, offsets: emptyOffsets() })
       get().persistOffsets()
     },
 
@@ -450,7 +458,7 @@ export const useStore = create<State>((set, get) => {
     showTag: (id, where) => {
       const name = get().tagIndex.byId.get(id)?.name
       if (!name) return
-      set(where === 'search' ? { tab: where, searchQuery: `#${name}` } : { tab: where, query: `#${name}`, isolateId: null })
+      set(where === 'search' ? { tab: where, searchQuery: `#${name}` } : { tab: where, query: `#${name}`, isolateId: null, focusId: null })
     },
     setQuery: (query) => set({ query }),
     setSearchQuery: (searchQuery) => set({ searchQuery }),
@@ -534,6 +542,7 @@ export const useStore = create<State>((set, get) => {
       set((s) => (s.selectedId ? { panelOpen: true, editFocus: focusTitle ? s.editFocus + 1 : s.editFocus } : {})),
     closePanel: () => set({ panelOpen: false }),
     setIsolate: (isolateId) => set({ isolateId }),
+    setFocus: (focusId, keepOthers = false) => set({ focusId, focusOthers: keepOthers }),
     setSurround: (surroundId) => set({ surroundId, surroundPrev: null, dotMemory: {} }),
     toggleSurround() {
       const s = get()

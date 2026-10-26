@@ -117,8 +117,17 @@ Context { id, name, query, viewType, direction, cursor, focusRoot?, stack: NoteI
   doesn't split it). Header chip shows it; ✕ clears it.
 - **Viewport follows the selection**: flipping direction, changing the filter
   or isolating keeps the selected note centered if it's still shown.
-- **Focus + reverse**: set any note as the view root (its dependency subtree),
-  then flip direction so the leaves become starting points. View state only.
+- **Focus + reverse** (`f`, or Focus in the editor): show only a note and
+  everything it depends on, transitively (`dependencySubtree` in
+  `core/graph.ts`), so it's the root of its own tree; `r` flips which end is
+  on the left (Goal: the focused note left; Flow: its starting points left).
+  The filter, isolate, marked-only and `.` still apply inside it. `f` on
+  another note re-focuses there; `f` on the focused note (or the green header
+  chip's ✕) shows everything again. View state only.
+- **Focus in its tree only** (`gf`): the same, but only the focused note's own
+  tree is trimmed, and marked notes in it stay too; every other tree and loose note stays shown (chip says
+  "other trees shown"). `f` / `gf` switch between the two; `gf` on the focused
+  note shows all.
 
 ## 5b. Edge routing around cards (future)
 
@@ -164,7 +173,8 @@ share the cursor's parent.
 | `n` / `N` | Next / previous match of the last search: a `Ctrl+K` pick or a filter confirmed with Enter (Search tab: its query), wrapping, with an "x of y" toast |
 | `gn` | New unlinked note (was `n`) |
 | `v` | Cycle variant |
-| `f` | Focus as root |
+| `f` | Focus as root: only the cursor's note and what it depends on; `f` on the focused note shows all |
+| `gf` | Focus as root in the cursor's tree only; other trees, loose notes and marked notes stay |
 | `r` | Flip direction: Flow (starting points left) ⇄ Goal (end goals left) |
 | `+` / `-` | Zoom in / out around the cursor (counts work) |
 
@@ -338,7 +348,7 @@ going to the store:
 | 3 ✅ | Tabs Tree / Search / Tags (`gt`/`gT`). Search: the same tree view with its own query, empty until you type; all tree keys work, `Enter` in the box puts the cursor on the results, `/` returns to the box, `t` opens the note in the full Tree tab. Tag browser: hierarchy with open/all counts, the tag's notes, rename (`c`), nest/un-nest (`m`, multiple parents), new (`n`), delete (`dd`, children move up), all undoable. Editor only grabs the keyboard on `Enter`/`i`/new note, never when the cursor moves |
 | 3b ✅ | Marks + marked-only view, fit view (`F`), searchable/scrollable help and syntax guide, Ctrl+J/K in lists, tag search |
 | 3c ✅ | `zf` fits the cursor's tree, `H`/`L` tree's first/last column, Settings overlay to rebind every key |
-| 4 | Goal direction, focus as root, reverse |
+| 4 ✅ | Focus as root (`f`, and `gf` for the cursor's tree only); goal direction and reverse (`r`) were already in from Phase 1 |
 | 5 | Wikilinks/backlinks, graph view (deps/backlinks toggle) |
 | 6 | OR-dependency variants (cycling, `viaGroup`) |
 | 4b | Edge routing: long edges go around cards, never through them (§5b) |
