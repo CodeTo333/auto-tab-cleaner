@@ -13,7 +13,7 @@ import '@xyflow/react/dist/style.css'
 import { useEffect, useMemo, useRef } from 'react'
 import { availability, type NoteId } from '../core'
 import { useStore } from '../store/store'
-import { getView } from '../store/view'
+import { activeQuery, getView } from '../store/view'
 import { CARD_H, CARD_W, NoteCard, type NoteNode } from './NoteCard'
 
 const GAP_X = 90
@@ -65,12 +65,13 @@ function Tree() {
             availability: availability(s.graph, id),
             tagNames: note.tags.map((t) => s.tagIndex.byId.get(t)?.name ?? t),
             selected: id === s.selectedId,
+            marked: !!s.marks[id],
             onToggleDone: () => s.toggleDone(id),
             onTodoChange: (todo: string) => void s.updateNote(id, { todo }),
           },
         }
       }),
-    [layout, offsets, s.graph, s.tagIndex, s.selectedId],
+    [layout, offsets, s.graph, s.tagIndex, s.selectedId, s.marks],
   )
 
   const edges: Edge[] = useMemo(
@@ -101,7 +102,7 @@ function Tree() {
   useEffect(() => {
     if (s.selectedId && centerOn(s.selectedId, 0.5)) return
     flow.setViewport({ ...HOME, zoom: Math.max(flow.getZoom(), 0.5) })
-  }, [s.query, s.direction, s.isolateId])
+  }, [activeQuery(s), s.tab, s.direction, s.isolateId])
 
   // Pan to a note on request (search palette, new note, zz).
   useEffect(() => {
@@ -111,6 +112,11 @@ function Tree() {
   useEffect(() => {
     if (s.viewportReset) flow.setViewport(HOME, { duration: 300 })
   }, [s.viewportReset])
+
+  // F: fit every visible card.
+  useEffect(() => {
+    if (s.fitRequest) void flow.fitView({ padding: 0.08, duration: 300, minZoom: MIN_ZOOM, maxZoom: 1 })
+  }, [s.fitRequest])
 
   // Zoom with - / +, keeping the cursor still if it's on screen, else the pane's center.
   useEffect(() => {
@@ -165,6 +171,8 @@ function Tree() {
   }
 
   if (visible.size === 0) {
+    // An empty search tab shows its own hint instead.
+    if (s.tab === 'search' && !activeQuery(s).trim()) return null
     return <div className="grid h-full place-items-center text-zinc-500">No notes match.</div>
   }
 
@@ -178,7 +186,7 @@ function Tree() {
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         onNodeDragStop={s.persistOffsets}
-        onNodeClick={(_, n) => s.select(n.id)}
+        onNodeClick={(e, n) => (e.shiftKey ? s.toggleMark(n.id) : s.select(n.id))}
         onPaneClick={() => s.select(null)}
         onConnect={onConnect}
         nodeDragThreshold={4}

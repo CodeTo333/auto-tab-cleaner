@@ -1,21 +1,28 @@
 import { create } from 'zustand'
 import {
   addDependency,
+  addTagParent as addTagParentIn,
   availability,
   buildGraph,
   buildTagIndex,
   completeNote,
   computeEffectiveTags,
   createNote,
+  deleteTag as deleteTagIn,
   detachNote,
   emptyHistory,
   emptyNav,
+  listMove,
   navigate,
+  newId,
   normalizeTagName,
   record,
   removeDependency,
+  removeTagParent as removeTagParentIn,
+  renameTag as renameTagIn,
   reopenNote,
   snapsToChanges,
+  tagNameProblem,
   updateNote,
   wouldCreateCycle,
   type CompleteMode,
@@ -35,11 +42,14 @@ import {
 import { createDexieRepository } from '../data/dexieRepo'
 import type { Repository, Snapshot } from '../data/repository'
 import { seedContexts, seedNotes, seedTags } from '../data/seed'
-import { getView } from './view'
+import { getTagRows, getView } from './view'
 
 const repo: Repository = createDexieRepository()
 
-export type Tab = 'tree' | 'list'
+export type Tab = 'tree' | 'search' | 'tags'
+
+/** Asks the tag browser to start an edit on the tag under its cursor. */
+export type TagAction = 'rename' | 'parent' | 'new'
 
 export interface PendingCycle {
   noteId: NoteId
@@ -67,7 +77,15 @@ export interface State extends Derived {
   contexts: Context[]
 
   tab: Tab
+  /** The tree tab's filter. */
   query: string
+  /** The search tab's query: the same tree view, but empty until this is filled in. */
+  searchQuery: string
+  /** Bumped to ask the search view to focus its input. */
+  searchFocus: number
+  /** Row key (tag path) of the tag browser's cursor. */
+  tagCursor: string | null
+  tagAction: { kind: TagAction; n: number } | null
   showCompleted: boolean
   direction: Direction
   /** The vim cursor; also the note shown in the editor panel. */
@@ -85,11 +103,22 @@ export interface State extends Derived {
   viewportReset: number
   /** Asks the tree view to zoom by `steps` (negative = out); `n` makes each request new. */
   zoomRequest: { steps: number; n: number } | null
+  /** Bumped to ask the tree view to fit every visible card on screen. */
+  fitRequest: number
+  /** Notes marked with `m`, kept in this browser. */
+  marks: Record<NoteId, true>
+  /** Tree views show only marked notes. */
+  markedOnly: boolean
+  /** The tag browser's search text, and a bump to focus its box. */
+  tagFilter: string
+  tagFilterFocus: number
   /** Where the user dragged cards, relative to their computed spot, per direction. */
   offsets: Offsets
   vimEditing: boolean
   palette: PaletteMode | null
   helpOpen: boolean
+  /** The search syntax guide. */
+  guideOpen: boolean
   pendingComplete: NoteId | null
   pendingCycle: PendingCycle | null
   history: History
@@ -98,7 +127,13 @@ export interface State extends Derived {
   load(): Promise<void>
   resetToSeed(): Promise<void>
   setTab(tab: Tab): void
+  focusSearch(): void
+  setTagCursor(key: string | null): void
+  requestTagAction(kind: TagAction): void
+  /** Show the notes `#tag` matches, in the tree or the search view. */
+  showTag(id: TagId, where: Tab): void
   setQuery(query: string): void
+  setSearchQuery(query: string): void
   toggleShowCompleted(): void
   setDirection(direction: Direction): void
   /** Click: move the cursor there and open the editor (null clears both). */
@@ -111,6 +146,12 @@ export interface State extends Derived {
   jumpTo(id: NoteId): void
   centerCursor(): void
   zoom(steps: number): void
+  fitView(): void
+  toggleMark(id: NoteId): void
+  clearMarks(): void
+  toggleMarkedOnly(): void
+  setTagFilter(text: string): void
+  focusTagFilter(): void
   setOffset(id: NoteId, offset: { x: number; y: number }): void
   persistOffsets(): void
   resetLayout(): void
@@ -118,6 +159,7 @@ export interface State extends Derived {
   openPalette(mode: PaletteMode): void
   closePalette(): void
   toggleHelp(): void
+  toggleGuide(): void
   showToast(text: string): void
 
   /** Completes `id`, asking first (exception / cascade) if it's blocked. */
@@ -139,6 +181,12 @@ export interface State extends Derived {
   removeDependency(noteId: NoteId, depId: NoteId): Promise<void>
   /** Returns the id of the tag with this name, creating it if needed. */
   ensureTag(name: string): Promise<TagId>
+  /** New tag, optionally nested under `parentId`. Returns an error message instead if the name won't do. */
+  createTag(name: string, parentId?: TagId): Promise<string | null>
+  renameTag(id: TagId, name: string): Promise<string | null>
+  addTagParent(id: TagId, parentId: TagId): Promise<string | null>
+  removeTagParent(id: TagId, parentId: TagId): Promise<void>
+  deleteTag(id: TagId): Promise<void>
 
   undo(): Promise<void>
   redo(): Promise<void>
@@ -153,6 +201,7 @@ const seedSnapshot = (): Snapshot => ({ notes: seedNotes, tags: seedTags, contex
 
 // Per-browser conveniences; everything still works if storage is unavailable.
 const VIM_KEY = 'treeme.vimEditing'
+const MARKS_KEY = 'treeme.marks'
 const OFFSETS_KEY = 'treeme.offsets'
 const readLocal = <T,>(key: string, fallback: T, parse: (raw: string) => T): T => {
   try {
@@ -181,8 +230,8 @@ export const useStore = create<State>((set, get) => {
    * Merge changed notes into state (removing `deleted`) and persist. With a
    * label, the change is recorded for undo.
    */
-  const commitNotes = async (changed: Note[], deleted: NoteId[] = [], label?: string, key?: string) => {
-    if (changed.length === 0 && deleted.length === 0) return
+  const commitNotes = async (changed: Note[], deleted: NoteId[] = [], label?: string, key?: string, nextTags?: Tag[]) => {
+    if (changed.length === 0 && deleted.length === 0 && !nextTags) return
     const prev = get()
     const byId = new Map(prev.notes.map((n) => [n.id, n]))
 
@@ -194,6 +243,7 @@ export const useStore = create<State>((set, get) => {
         at: Date.now(),
         before: ids.map((id) => ({ id, note: byId.get(id) ?? null })),
         after: [...changed.map((n) => ({ id: n.id, note: n })), ...deleted.map((id) => ({ id, note: null }))],
+        ...(nextTags ? { tagsBefore: prev.tags, tagsAfter: nextTags } : {}),
       }
       set({ history: record(prev.history, entry) })
     }
@@ -201,16 +251,25 @@ export const useStore = create<State>((set, get) => {
     for (const id of deleted) byId.delete(id)
     for (const n of changed) byId.set(n.id, n)
     const notes = [...byId.values()]
+    const tags = nextTags ?? prev.tags
     const gone = (id: NoteId | null) => id !== null && deleted.includes(id)
     set({
       notes,
-      ...derive(notes, prev.tags),
+      tags,
+      ...derive(notes, tags),
       ...(gone(prev.selectedId) ? { selectedId: null, panelOpen: false } : {}),
       ...(gone(prev.isolateId) ? { isolateId: null } : {}),
     })
     await repo.putNotes(changed)
     for (const id of deleted) await repo.deleteNote(id)
+    if (nextTags) {
+      const kept = new Set(nextTags.map((t) => t.id))
+      await repo.putTags(nextTags)
+      await repo.deleteTags(prev.tags.filter((t) => !kept.has(t.id)).map((t) => t.id))
+    }
   }
+
+  const tagName = (id: TagId) => `#${get().tagIndex.byId.get(id)?.name ?? id}`
 
   const addDep = (noteId: NoteId, depId: NoteId) => {
     const g = get().graph
@@ -235,6 +294,10 @@ export const useStore = create<State>((set, get) => {
 
     tab: 'tree',
     query: '',
+    searchQuery: '',
+    searchFocus: 0,
+    tagCursor: null,
+    tagAction: null,
     showCompleted: false,
     direction: 'flow',
     selectedId: null,
@@ -246,10 +309,16 @@ export const useStore = create<State>((set, get) => {
     centerRequest: null,
     viewportReset: 0,
     zoomRequest: null,
+    fitRequest: 0,
+    marks: readLocal(MARKS_KEY, {}, (raw) => JSON.parse(raw) as Record<NoteId, true>),
+    markedOnly: false,
+    tagFilter: '',
+    tagFilterFocus: 0,
     offsets: readLocal(OFFSETS_KEY, emptyOffsets(), (raw) => ({ ...emptyOffsets(), ...JSON.parse(raw) })),
     vimEditing: readLocal(VIM_KEY, true, (raw) => raw !== 'false'),
     palette: null,
     helpOpen: false,
+    guideOpen: false,
     pendingComplete: null,
     pendingCycle: null,
     history: emptyHistory(),
@@ -273,13 +342,27 @@ export const useStore = create<State>((set, get) => {
     },
 
     setTab: (tab) => set({ tab }),
+    focusSearch: () => set((s) => ({ tab: 'search', searchFocus: s.searchFocus + 1 })),
+    setTagCursor: (tagCursor) => set({ tagCursor }),
+    requestTagAction: (kind) => set((s) => ({ tagAction: { kind, n: (s.tagAction?.n ?? 0) + 1 } })),
+    showTag: (id, where) => {
+      const name = get().tagIndex.byId.get(id)?.name
+      if (!name) return
+      set(where === 'search' ? { tab: where, searchQuery: `#${name}` } : { tab: where, query: `#${name}`, isolateId: null })
+    },
     setQuery: (query) => set({ query }),
+    setSearchQuery: (searchQuery) => set({ searchQuery }),
     toggleShowCompleted: () => set((s) => ({ showCompleted: !s.showCompleted })),
     setDirection: (direction) => set({ direction, trail: [], navMemory: {} }),
     select: (id) => set({ selectedId: id, trail: [], panelOpen: id !== null }),
 
     nav(motion, count) {
       const s = get()
+      if (s.tab === 'tags') {
+        const keys = getTagRows(s).map((r) => r.key)
+        set({ tagCursor: listMove(keys, s.tagCursor, motion, count) })
+        return
+      }
       const next = navigate(getView(s).layout, { cursor: s.selectedId, trail: s.trail, memory: s.navMemory }, motion, count)
       set({ selectedId: next.cursor, trail: next.trail, navMemory: next.memory })
     },
@@ -296,6 +379,29 @@ export const useStore = create<State>((set, get) => {
         // Make sure the note is actually on screen.
         showCompleted: s.showCompleted || s.graph.notes.get(id)?.status === 'done',
       })),
+    fitView: () => set((s) => ({ fitRequest: s.fitRequest + 1 })),
+    toggleMark(id) {
+      const marks = { ...get().marks }
+      if (marks[id]) delete marks[id]
+      else marks[id] = true
+      // Unmarking the last note leaves marked-only mode, so the view isn't blank.
+      const any = Object.keys(marks).some((m) => get().graph.notes.has(m))
+      set({ marks, markedOnly: get().markedOnly && any })
+      writeLocal(MARKS_KEY, JSON.stringify(marks))
+    },
+    clearMarks() {
+      set({ marks: {}, markedOnly: false })
+      writeLocal(MARKS_KEY, '{}')
+    },
+    toggleMarkedOnly() {
+      const s = get()
+      if (!s.markedOnly && !Object.keys(s.marks).some((m) => s.graph.notes.has(m))) {
+        return s.showToast('Mark notes with m first')
+      }
+      set({ markedOnly: !s.markedOnly })
+    },
+    setTagFilter: (tagFilter) => set({ tagFilter }),
+    focusTagFilter: () => set((s) => ({ tagFilterFocus: s.tagFilterFocus + 1 })),
     zoom: (steps) => set((s) => ({ zoomRequest: { steps, n: (s.zoomRequest?.n ?? 0) + 1 } })),
     centerCursor: () =>
       set((s) => (s.selectedId ? { centerRequest: { id: s.selectedId, n: (s.centerRequest?.n ?? 0) + 1 } } : {})),
@@ -314,6 +420,7 @@ export const useStore = create<State>((set, get) => {
     },
     openPalette: (palette) => set({ palette }),
     closePalette: () => set({ palette: null }),
+    toggleGuide: () => set((s) => ({ guideOpen: !s.guideOpen, helpOpen: false })),
     toggleHelp: () => set((s) => ({ helpOpen: !s.helpOpen })),
     showToast: (text) => set((s) => ({ toast: { text, n: (s.toast?.n ?? 0) + 1 } })),
 
@@ -395,11 +502,52 @@ export const useStore = create<State>((set, get) => {
       const normalized = normalizeTagName(name)
       const existing = get().tagIndex.byName.get(normalized)
       if (existing) return existing.id
-      const tag: Tag = { id: normalized, name: normalized, parentIds: [] }
+      // A renamed tag keeps its old id, so the name may be free while the id isn't.
+      const id = get().tagIndex.byId.has(normalized) ? newId() : normalized
+      const tag: Tag = { id, name: normalized, parentIds: [] }
       const tags = [...get().tags, tag]
       set({ tags, tagIndex: buildTagIndex(tags) })
       await repo.putTags([tag])
       return tag.id
+    },
+
+    async createTag(name, parentId) {
+      const { tags, tagIndex } = get()
+      const problem = tagNameProblem(tagIndex, name)
+      if (problem) return problem
+      const normalized = normalizeTagName(name)
+      const id = tagIndex.byId.has(normalized) ? newId() : normalized
+      const tag: Tag = { id, name: normalized, parentIds: parentId ? [parentId] : [] }
+      await commitNotes([], [], `New tag #${normalized}`, undefined, [...tags, tag])
+      const row = getTagRows(get()).find((r) => r.tag.id === id)
+      if (row) set({ tagCursor: row.key })
+      return null
+    },
+    async renameTag(id, name) {
+      const { tags, tagIndex } = get()
+      const problem = tagNameProblem(tagIndex, name, id)
+      if (problem) return problem
+      const before = tagName(id)
+      if (before === `#${normalizeTagName(name)}`) return null
+      await commitNotes([], [], `Rename ${before} → #${normalizeTagName(name)}`, undefined, renameTagIn(tags, id, name))
+      return null
+    },
+    async addTagParent(id, parentId) {
+      const { tags, tagIndex } = get()
+      const next = addTagParentIn(tags, tagIndex, id, parentId)
+      if (!next) return `${tagName(parentId)} is already inside ${tagName(id)}`
+      await commitNotes([], [], `Nest ${tagName(id)} under ${tagName(parentId)}`, undefined, next)
+      return null
+    },
+    async removeTagParent(id, parentId) {
+      await commitNotes([], [], `Un-nest ${tagName(id)} from ${tagName(parentId)}`, undefined, removeTagParentIn(get().tags, id, parentId))
+    },
+    async deleteTag(id) {
+      const { tags, notes } = get()
+      const label = `Delete tag ${tagName(id)}`
+      const next = deleteTagIn(tags, notes, id, Date.now())
+      await commitNotes(next.notes, [], label, undefined, next.tags)
+      get().showToast(`${label} · u to undo`)
     },
 
     async undo() {
@@ -408,7 +556,7 @@ export const useStore = create<State>((set, get) => {
       if (!entry) return get().showToast('Nothing to undo')
       set({ history: { past: past.slice(0, -1), future: [...future, entry] } })
       const { changed, deleted } = snapsToChanges(entry.before)
-      await commitNotes(changed, deleted)
+      await commitNotes(changed, deleted, undefined, undefined, entry.tagsBefore)
       get().showToast(`Undid: ${entry.label}`)
     },
     async redo() {
@@ -417,7 +565,7 @@ export const useStore = create<State>((set, get) => {
       if (!entry) return get().showToast('Nothing to redo')
       set({ history: { past: [...past, entry], future: future.slice(0, -1) } })
       const { changed, deleted } = snapsToChanges(entry.after)
-      await commitNotes(changed, deleted)
+      await commitNotes(changed, deleted, undefined, undefined, entry.tagsAfter)
       get().showToast(`Redid: ${entry.label}`)
     },
   }

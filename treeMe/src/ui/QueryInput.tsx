@@ -44,10 +44,11 @@ export const QueryInput = forwardRef<HTMLInputElement, Props>(function QueryInpu
   const handleKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (suggest) {
       const n = suggest.items.length
-      const down = e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')
-      const up = e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')
+      const down = e.key === 'ArrowDown' || (e.ctrlKey && (e.key === 'n' || e.key === 'j'))
+      const up = e.key === 'ArrowUp' || (e.ctrlKey && (e.key === 'p' || e.key === 'k'))
       if (down || up) {
         e.preventDefault()
+        e.stopPropagation() // Ctrl+K here moves up rather than opening search
         setActive((a) => (a + (down ? 1 : n - 1)) % n)
         return
       }

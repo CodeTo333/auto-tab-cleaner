@@ -1,4 +1,4 @@
-import type { Note, NoteId } from './types'
+import type { Note, NoteId, Tag } from './types'
 
 /** A note's state at one moment; null means it didn't exist. */
 export interface Snap {
@@ -10,6 +10,9 @@ export interface HistoryEntry {
   label: string
   before: Snap[]
   after: Snap[]
+  /** The whole tag list before/after, when the step changed tags. */
+  tagsBefore?: Tag[]
+  tagsAfter?: Tag[]
   /** Consecutive entries with the same key inside COALESCE_MS merge (e.g. typing). */
   key?: string
   at: number
@@ -37,6 +40,8 @@ export function record(history: History, entry: HistoryEntry): History {
       at: entry.at,
       before: [...last.before, ...entry.before.filter((s) => !known.has(s.id))],
       after: mergeSnaps(last.after, entry.after),
+      tagsBefore: last.tagsBefore ?? entry.tagsBefore,
+      tagsAfter: entry.tagsAfter ?? last.tagsAfter,
     }
     return { past: [...history.past.slice(0, -1), merged], future: [] }
   }

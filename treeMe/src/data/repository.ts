@@ -1,4 +1,4 @@
-import type { Context, Note, NoteId, Tag } from '../core/types'
+import type { Context, Note, NoteId, Tag, TagId } from '../core/types'
 
 export interface Snapshot {
   notes: Note[]
@@ -12,6 +12,7 @@ export interface Repository {
   putNotes(notes: Note[]): Promise<void>
   deleteNote(id: NoteId): Promise<void>
   putTags(tags: Tag[]): Promise<void>
+  deleteTags(ids: TagId[]): Promise<void>
   putContexts(contexts: Context[]): Promise<void>
   /** Wipe everything and write `snapshot`. */
   replaceAll(snapshot: Snapshot): Promise<void>

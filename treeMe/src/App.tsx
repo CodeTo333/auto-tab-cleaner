@@ -1,14 +1,18 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useStore, type Tab } from './store/store'
+import { getView } from './store/view'
 import { BlockedDialog, CycleDialog } from './ui/Dialogs'
 import { HelpOverlay } from './ui/HelpOverlay'
-import { Inspector } from './ui/Inspector'
 import { createKeyHandler } from './ui/keymap'
 import { NoteEditor } from './ui/NoteEditor'
 import { Palette } from './ui/Palette'
 import { QueryInput } from './ui/QueryInput'
+import { QueryGuide } from './ui/QueryGuide'
+import { TagBrowser } from './ui/TagBrowser'
 import { Toast } from './ui/Toast'
 import { TreeView } from './ui/TreeView'
+
+const TABS: Tab[] = ['tree', 'search', 'tags']
 
 const isEditable = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
@@ -30,7 +34,7 @@ export default function App() {
         return
       }
       // Typing in a field, or a dialog is open: leave the keys alone.
-      if (isEditable(e.target) || st.palette || st.pendingComplete || st.pendingCycle) return
+      if (isEditable(e.target) || st.palette || st.pendingComplete || st.pendingCycle || st.helpOpen || st.guideOpen) return
       if (e.altKey) return
       if (handleKey(e)) e.preventDefault()
     }
@@ -38,9 +42,16 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  // The search tab's box takes the keyboard when the tab opens empty, and on `/`.
+  const searchInput = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (s.tab === 'search' && (s.searchFocus || !s.searchQuery.trim())) searchInput.current?.focus()
+  }, [s.tab, s.searchFocus, s.loaded])
+
   if (!s.loaded) return <div className="p-6 text-zinc-500">Loading…</div>
 
   const { past, future } = s.history
+  const markCount = Object.keys(s.marks).filter((id) => s.graph.notes.has(id)).length
   const lastDone = past[past.length - 1]
   const nextRedo = future[future.length - 1]
 
@@ -49,35 +60,73 @@ export default function App() {
       <header className="flex items-center gap-3 border-b border-zinc-800 px-4 py-2 text-sm">
         <h1 className="font-semibold">treeMe</h1>
         <nav className="flex gap-1">
-          {(['tree', 'list'] as Tab[]).map((t) => (
+          {TABS.map((t) => (
             <button
               key={t}
               className={`rounded px-2 py-1 capitalize ${s.tab === t ? 'bg-zinc-800' : 'text-zinc-400 hover:bg-zinc-900'}`}
+              title="gt / gT switch tabs"
               onClick={() => s.setTab(t)}
             >
               {t}
             </button>
           ))}
         </nav>
-        <QueryInput
-          className="max-w-xl flex-1"
-          value={s.query}
-          onChange={s.setQuery}
-          placeholder="Filter: #dating #photoshop · #dogs && not #animals · #tattoo or #nyc · is:available"
-        />
+        {s.tab === 'tree' ? (
+          <QueryInput
+            className="max-w-xl flex-1"
+            value={s.query}
+            onChange={s.setQuery}
+            placeholder="Filter: #dating #photoshop · #dogs && not #animals · #tattoo or #nyc · is:available"
+          />
+        ) : s.tab === 'search' ? (
+          <QueryInput
+            key="search"
+            ref={searchInput}
+            className="max-w-xl flex-1"
+            value={s.searchQuery}
+            onChange={s.setSearchQuery}
+            placeholder="Search notes and tags… ( # for tags )"
+            onKeyDown={(e) => {
+              // Enter hands the keyboard to the results.
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              searchInput.current?.blur()
+              const st = useStore.getState()
+              if (!st.selectedId || !getView(st).visible.has(st.selectedId)) st.nav('down')
+            }}
+          />
+        ) : (
+          <div className="flex-1" />
+        )}
+        {s.tab !== 'tags' && (
+          <button className="text-xs text-zinc-400 hover:text-zinc-200" title="How to write searches" onClick={s.toggleGuide}>
+            syntax
+          </button>
+        )}
         <button
-          className="rounded bg-zinc-800 px-2 py-1 hover:bg-zinc-700"
+          className={`rounded bg-zinc-800 px-2 py-1 hover:bg-zinc-700 ${s.tab === 'tags' ? 'hidden' : ''}`}
           title="Which way to read the trees ( r )"
           onClick={() => s.setDirection(s.direction === 'flow' ? 'goal' : 'flow')}
         >
           {s.direction === 'flow' ? 'Flow: starting points left' : 'Goal: end goals left'}
         </button>
-        {s.isolateId && s.graph.notes.has(s.isolateId) && (
+        {s.tab !== 'tags' && s.isolateId && s.graph.notes.has(s.isolateId) && (
           <span className="flex items-center gap-1 rounded bg-sky-950 px-2 py-1 text-sky-200 ring-1 ring-sky-800">
             <button className="hover:underline" title="Go to the anchor note" onClick={() => s.jumpTo(s.isolateId!)}>
               Tree of “{s.graph.notes.get(s.isolateId)!.title || 'untitled'}”
             </button>
             <button className="text-sky-400 hover:text-white" title="Show all trees ( I )" onClick={() => s.setIsolate(null)}>
+              ✕
+            </button>
+          </span>
+        )}
+        {s.tab !== 'tags' && markCount > 0 && (
+          <span className="flex items-center gap-2 rounded bg-amber-950/60 px-2 py-1 text-amber-200 ring-1 ring-amber-800">
+            <span>★ {markCount} marked</span>
+            <button className="hover:underline" title="( M )" onClick={s.toggleMarkedOnly}>
+              {s.markedOnly ? 'show all' : 'show only these'}
+            </button>
+            <button className="text-amber-400 hover:text-white" title="Clear marks ( cm )" onClick={s.clearMarks}>
               ✕
             </button>
           </span>
@@ -127,12 +176,21 @@ export default function App() {
       </header>
 
       <main className="flex min-h-0 flex-1">
-        <div className="min-w-0 flex-1 overflow-auto">{s.tab === 'tree' ? <TreeView /> : <Inspector />}</div>
+        <div className="min-w-0 flex-1 overflow-auto">
+          {s.tab === 'tags' ? (
+            <TagBrowser />
+          ) : (
+            <div className="relative h-full">
+              <TreeView />
+            </div>
+          )}
+        </div>
         {s.panelOpen && s.selectedId && <NoteEditor key={s.selectedId} id={s.selectedId} />}
       </main>
 
       {s.palette && <Palette />}
       {s.helpOpen && <HelpOverlay />}
+      {s.guideOpen && <QueryGuide />}
       <BlockedDialog />
       <CycleDialog />
       <Toast />

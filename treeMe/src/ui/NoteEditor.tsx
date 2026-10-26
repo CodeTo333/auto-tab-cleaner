@@ -6,6 +6,12 @@ import { MarkdownEditor } from './MarkdownEditor'
 import { QueryInput } from './QueryInput'
 import { StatusBadge } from './StatusBadge'
 
+/**
+ * The last focus request already acted on. The panel remounts for every note the
+ * cursor moves to, so without this a stale request would grab the keyboard again.
+ */
+let handledFocus = 0
+
 /** Side panel for the selected note. */
 export function NoteEditor({ id }: { id: NoteId }) {
   const s = useStore()
@@ -14,9 +20,10 @@ export function NoteEditor({ id }: { id: NoteId }) {
   const [tagDraft, setTagDraft] = useState('')
   const titleInput = useRef<HTMLInputElement>(null)
 
-  // Enter / i in nav mode, or a freshly created note.
+  // Enter / i in nav mode, or a freshly created note. Moving the cursor never focuses.
   useEffect(() => {
-    if (s.editFocus) {
+    if (s.editFocus > handledFocus) {
+      handledFocus = s.editFocus
       setPreview(false)
       requestAnimationFrame(() => titleInput.current?.focus())
     }
@@ -55,6 +62,13 @@ export function NoteEditor({ id }: { id: NoteId }) {
             onClick={() => s.setIsolate(s.isolateId === id ? null : id)}
           >
             {s.isolateId === id ? 'Show all' : 'Isolate tree'}
+          </button>
+          <button
+            className={`rounded px-2 py-0.5 hover:bg-zinc-800 ${s.marks[id] ? 'text-amber-300' : ''}`}
+            title="Mark ( m ) · M shows only marked notes"
+            onClick={() => s.toggleMark(id)}
+          >
+            {s.marks[id] ? '★ Marked' : '☆ Mark'}
           </button>
           <button className="rounded px-2 py-0.5 hover:bg-zinc-800" onClick={() => setPreview((p) => !p)}>
             {preview ? 'Edit' : 'Preview'}

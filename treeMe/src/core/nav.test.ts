@@ -84,6 +84,25 @@ describe('vim navigation', () => {
     expect(run(at(roots[0]), ['last', 2]).cursor).toBe(roots[1])
   })
 
+  it('] / [ cycle through the leaves of the cursor’s tree', () => {
+    const tree = flow.trees.find((t) => t.includes('get-job'))!
+    const leaves = tree.filter((id) => !flow.children.get(id)!.length)
+    expect(leaves.length).toBeGreaterThan(1)
+    const seen = new Set<NoteId>()
+    let s = at('get-job')
+    for (let i = 0; i < leaves.length; i++) {
+      s = run(s, 'nextLeaf')
+      seen.add(s.cursor!)
+    }
+    expect([...seen].sort()).toEqual([...leaves].sort())
+    // One more wraps to the first leaf again; [ goes back.
+    const first = run(at('get-job'), 'nextLeaf').cursor!
+    expect(run(s, 'nextLeaf').cursor).toBe(first)
+    const second = run(at(first), 'nextLeaf').cursor!
+    expect(run(at(second), 'prevLeaf').cursor).toBe(first)
+    expect(run(at(first), 'prevLeaf').cursor).toBe(s.cursor)
+  })
+
   it('} / { jump between tree roots', () => {
     const s = run(at(flow.trees[0][0]), 'nextTree')
     expect(flow.trees[1]).toContain(s.cursor)

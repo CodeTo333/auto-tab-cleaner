@@ -60,10 +60,11 @@ export function Palette() {
           }}
           placeholder="Words, #tags, is:blocked …"
           onKeyDown={(e) => {
-            const down = e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')
-            const up = e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')
+            const down = e.key === 'ArrowDown' || (e.ctrlKey && (e.key === 'n' || e.key === 'j'))
+            const up = e.key === 'ArrowUp' || (e.ctrlKey && (e.key === 'p' || e.key === 'k'))
             if (down || up) {
               e.preventDefault()
+              e.stopPropagation() // Ctrl+K cycles here instead of reopening the palette
               const n = results.length || 1
               setActive((a) => (a + (down ? 1 : n - 1)) % n)
             } else if (e.key === 'Enter' && results[active]) {
@@ -82,6 +83,7 @@ export function Palette() {
             return (
               <li
                 key={id}
+                ref={(el) => void (i === active && el?.scrollIntoView({ block: 'nearest' }))}
                 className={`flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 ${i === active ? 'bg-sky-900/70' : 'hover:bg-zinc-800'}`}
                 onMouseEnter={() => setActive(i)}
                 onClick={() => choose(id)}
@@ -99,7 +101,7 @@ export function Palette() {
         </ul>
         {mode.kind === 'jump' && (
           <div className="mt-2 text-xs text-zinc-500">
-            <kbd>Enter</kbd> go to · <kbd>Ctrl+Enter</kbd> toggle done · <kbd>Esc</kbd> close
+            <kbd>Ctrl+J</kbd>/<kbd>Ctrl+K</kbd> move · <kbd>Enter</kbd> go to · <kbd>Ctrl+Enter</kbd> toggle done · <kbd>Esc</kbd> close
           </div>
         )}
       </div>

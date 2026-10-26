@@ -11,6 +11,7 @@ export type NoteNodeData = {
   availability: Availability
   tagNames: string[]
   selected: boolean
+  marked: boolean
   onToggleDone(): void
   onTodoChange(todo: string): void
 }
@@ -23,13 +24,15 @@ const BORDER: Record<Availability, string> = {
 }
 
 export const NoteCard = memo(function NoteCard({ data }: NodeProps<NoteNode>) {
-  const { note, availability, tagNames, selected } = data
+  const { note, availability, tagNames, selected, marked } = data
   const done = availability === 'done'
 
   return (
     <div
       style={{ width: CARD_W, height: CARD_H }}
-      className={`flex flex-col overflow-hidden rounded-md border bg-zinc-900 px-2.5 py-2 text-left shadow ${BORDER[availability]} ${
+      className={`flex flex-col overflow-hidden rounded-md border bg-zinc-900 px-2.5 py-2 text-left shadow ${
+        marked ? 'border-amber-400' : BORDER[availability]
+      } ${
         selected ? 'ring-2 ring-sky-400' : ''
       } ${availability === 'blocked' ? 'opacity-70' : ''}`}
     >
@@ -45,6 +48,11 @@ export const NoteCard = memo(function NoteCard({ data }: NodeProps<NoteNode>) {
         <div className={`line-clamp-2 flex-1 text-sm font-medium leading-snug ${done ? 'text-zinc-500 line-through' : ''}`}>
           {note.title ? <Markdown inline source={note.title} /> : <em className="text-zinc-500">untitled</em>}
         </div>
+        {marked && (
+          <span className="shrink-0 text-xs text-amber-400" title="Marked ( m ) · M shows only marked notes">
+            ★
+          </span>
+        )}
         {note.completion === 'exception' && (
           <span className="shrink-0 rounded bg-fuchsia-900 px-1 text-[10px]" title="Completed as an exception">
             exc

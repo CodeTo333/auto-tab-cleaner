@@ -18,6 +18,9 @@ export type Motion =
   /** } / {: root of the next / previous tree. */
   | 'nextTree'
   | 'prevTree'
+  /** ] / [: next / previous leaf (no children) in the cursor's tree, top to bottom, wrapping. */
+  | 'nextLeaf'
+  | 'prevLeaf'
 
 export interface NavState {
   cursor: NoteId | null
@@ -131,6 +134,19 @@ export function navigate(layout: Layout, state: NavState, motion: Motion, count?
       break
     }
 
+    case 'nextLeaf':
+    case 'prevLeaf': {
+      const tree = layout.trees.find((t) => t.includes(cursor)) ?? []
+      const leaves = tree.filter((id) => !layout.children.get(id)!.length).sort((a, b) => cmpPos(layout, a, b))
+      if (!leaves.length) break
+      for (let i = 0; i < n; i++) {
+        if (motion === 'nextLeaf') cursor = leaves.find((id) => cmpPos(layout, id, cursor) > 0) ?? leaves[0]
+        else cursor = [...leaves].reverse().find((id) => cmpPos(layout, id, cursor) < 0) ?? leaves[leaves.length - 1]
+      }
+      trail = []
+      break
+    }
+
     case 'nextTree':
     case 'prevTree': {
       const t = layout.trees.findIndex((tree) => tree.includes(cursor))
@@ -144,6 +160,13 @@ export function navigate(layout: Layout, state: NavState, motion: Motion, count?
   return { cursor, trail, memory }
 }
 
+/** Reading order on screen: top to bottom, then left to right. */
+function cmpPos(layout: Layout, a: NoteId, b: NoteId): number {
+  const pa = layout.pos.get(a)!
+  const pb = layout.pos.get(b)!
+  return pa.y - pb.y || pa.layer - pb.layer
+}
+
 /** The topmost note in a tree's first column. */
 function topRoot(layout: Layout, tree: NoteId[]): NoteId {
   let best = tree[0]
@@ -153,4 +176,23 @@ function topRoot(layout: Layout, tree: NoteId[]): NoteId {
     if (p.layer < b.layer || (p.layer === b.layer && p.y < b.y)) best = id
   }
   return best
+}
+
+/** j/k/gg/G over a flat list (search results, tag rows). Other motions leave the cursor alone. */
+export function listMove<T>(items: T[], cursor: T | null, motion: Motion, count?: number): T | null {
+  if (!items.length) return cursor
+  const i = cursor === null ? -1 : items.indexOf(cursor)
+  if (i < 0) return items[0]
+  const n = Math.max(1, count ?? 1)
+  switch (motion) {
+    case 'down':
+      return items[clamp(i + n, items.length)]
+    case 'up':
+      return items[clamp(i - n, items.length)]
+    case 'first':
+    case 'last':
+      return count ? items[clamp(count - 1, items.length)] : motion === 'first' ? items[0] : items[items.length - 1]
+    default:
+      return cursor
+  }
 }

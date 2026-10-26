@@ -33,6 +33,9 @@ export function createDexieRepository(name = 'treeme'): Repository {
     async putTags(tags) {
       await db.tags.bulkPut(tags)
     },
+    async deleteTags(ids) {
+      await db.tags.bulkDelete(ids)
+    },
     async putContexts(contexts) {
       await db.contexts.bulkPut(contexts)
     },

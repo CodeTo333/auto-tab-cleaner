@@ -138,6 +138,7 @@ share the cursor's parent.
 | `j` / `k` | Down/up the whole column, across trees |
 | `J` / `K` | Down/up among notes with the same parent |
 | `gg` / `G` | Top/bottom of the column |
+| `]` / `[` | Next/previous leaf (note with no children) in the cursor's tree, top to bottom, wrapping |
 | `Enter` | Edit |
 | `x` | Toggle done |
 | `.` | Show/hide completed |
@@ -165,10 +166,15 @@ per direction, in localStorage. "⟲ Reset layout" (or `=`) clears them.
 
 ## 7. Views
 
-1. Blank/search: empty until a query.
+1. Blank/search: the tree view, but empty until a query (its own query, separate
+   from the Tree tab's filter).
 2. Tree: all trees with filters, direction, focus/reverse.
 3. Graph: force-directed; edges = dependencies or backlinks (toggle).
-4. Tag browser (hierarchy).
+4. Tag browser (hierarchy). Left: tags nested under their parents (a tag with two
+   parents shows under both), with open/total counts of the notes `#tag` matches.
+   Right: the tag's path, parents (un-nest ✕, "nest under…"), children and notes.
+   Renaming keeps the tag's id, so notes and nesting follow; deleting strips it
+   from notes and lifts its children to its parents. Tag edits are in undo history.
 5. Context side panel (any view).
 
 ## 8. Backlinks
@@ -201,6 +207,29 @@ treeMe/
   src/ui/      components
 ```
 
+## 11b. Marks, fit view, overlays
+
+- **Marks:** `m` (or Shift+click) marks the cursor's note; marked cards get an amber
+  border and ★. `M` (or the header chip) shows only marked notes, with the links
+  between them bridged like any filter; `cm` clears marks. Marks live in this
+  browser (localStorage), like card offsets.
+- **Fit view:** `F` fits every visible card on screen.
+- **Help (`?`) and the search syntax guide** scroll with `j`/`k`, `Ctrl+D`/`Ctrl+U`,
+  `gg`/`G`, and have a search box (`/`). The guide ("syntax" next to the search
+  box) holds the example searches; the Search tab itself is a blank canvas.
+- **Ctrl+K palette and `#` tag lists:** `Ctrl+J`/`Ctrl+K` (also `Ctrl+N`/`Ctrl+P`,
+  arrows) cycle the results.
+- **Tags tab:** search box (`/`) filters tags by name, keeping parents for context.
+
+## 11c. Counted loops (future)
+
+Loops can be intentional: repeat a set of actions N times, then move on. Each
+note in a loop gets a **count** (remaining repetitions). Completing a note in a
+counted loop decrements its count instead of finishing it; it only becomes done
+at 0. The loop as a whole is done when every note in it reaches 0, and only then
+do the notes after the loop become available. Undo restores the count. The loop
+edge label shows progress (e.g. "loop · 2 left").
+
 ## 12. Phases
 
 | # | Deliverable |
@@ -208,9 +237,11 @@ treeMe/
 | 0 ✅ | Scaffold, core model, graph index, SCC, inheritance, status/exceptions, cycles, tag hierarchy, query engine, seed data, tests, inspector page (query box + note list + complete/exception) |
 | 1 ✅ | Tree view: layout, edges, markdown cards, create/edit, add/remove deps with loop warning, quick-search palette with `#` tag autocomplete. Pulled forward: header filter bar, flow/goal toggle, drag handle-to-handle to link notes |
 | 2 ✅ | Vim navigation by column (`h/l` one column, `j/k` whole column across trees, `J/K` siblings, `gg/G/{/}/zz`, counts, trail + child memory), note keys (`Enter/i/x/o/O/n/a/A`), `?` help from the keymap table, draggable cards (offsets per direction, `=` / button resets), undo/redo of every note change (`u`, `Ctrl+R`, header buttons, toast after completing) |
-| 3 | Query bar in views (same tag autocomplete), blank/search view, tag browser |
+| 3 ✅ | Tabs Tree / Search / Tags (`gt`/`gT`). Search: the same tree view with its own query, empty until you type; all tree keys work, `Enter` in the box puts the cursor on the results, `/` returns to the box, `t` opens the note in the full Tree tab. Tag browser: hierarchy with open/all counts, the tag's notes, rename (`c`), nest/un-nest (`m`, multiple parents), new (`n`), delete (`dd`, children move up), all undoable. Editor only grabs the keyboard on `Enter`/`i`/new note, never when the cursor moves |
+| 3b ✅ | Marks + marked-only view, fit view (`F`), searchable/scrollable help and syntax guide, Ctrl+J/K in lists, tag search |
 | 4 | Goal direction, focus as root, reverse |
 | 5 | Wikilinks/backlinks, graph view (deps/backlinks toggle) |
 | 6 | OR-dependency variants (cycling, `viaGroup`) |
+| 6b | Counted loops: repeat counts on notes in a loop, completing decrements (§11c) |
 | 7 | Context stacks + side panel |
 | 8 | Desktop: Tauri, global-hotkey transparent overlay, file/SQLite storage |
