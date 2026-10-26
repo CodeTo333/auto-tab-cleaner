@@ -103,6 +103,17 @@ describe('vim navigation', () => {
     expect(run(at(first), 'prevLeaf').cursor).toBe(s.cursor)
   })
 
+  it('H / L go to the first / last column of the cursor’s tree', () => {
+    const tree = flow.trees.find((t) => t.includes('get-job'))!
+    const layers = tree.map((id) => flow.pos.get(id)!.layer)
+    const end = run(at('get-job'), 'treeEnd').cursor!
+    expect(tree).toContain(end)
+    expect(flow.pos.get(end)!.layer).toBe(Math.max(...layers))
+    const start = run(at(end), 'treeStart').cursor!
+    expect(tree).toContain(start)
+    expect(flow.pos.get(start)!.layer).toBe(Math.min(...layers))
+  })
+
   it('} / { jump between tree roots', () => {
     const s = run(at(flow.trees[0][0]), 'nextTree')
     expect(flow.trees[1]).toContain(s.cursor)

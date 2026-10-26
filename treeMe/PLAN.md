@@ -120,6 +120,21 @@ Context { id, name, query, viewType, direction, cursor, focusRoot?, stack: NoteI
 - **Focus + reverse**: set any note as the view root (its dependency subtree),
   then flip direction so the leaves become starting points. View state only.
 
+## 5b. Edge routing around cards (future)
+
+Today an edge from column 1 to column 3 is a straight-ish curve, so it can pass
+right through a card in column 2. It then looks as if that card (often a leaf)
+links to the note behind it. Keep the columns, but stop edges crossing cards:
+
+- **Dummy nodes:** treat every edge that spans more than one column as a chain
+  through invisible placeholders, one per skipped column (as in Sugiyama
+  layouts). The placeholders take part in the barycenter ordering, so a gap
+  opens in each column they pass through, and the edge is drawn as a smooth path
+  through those gaps.
+- **Fallback routing:** if a gap can't open (dragged cards, packed columns),
+  bend the edge into the gutter between rows instead of straight through a card.
+- Navigation ignores placeholders; `j`/`k` order is unchanged.
+
 ## 6. Vim navigation
 
 `NavState { cursor, trail, siblingScope }`, computed over the layout output.
@@ -138,6 +153,7 @@ share the cursor's parent.
 | `j` / `k` | Down/up the whole column, across trees |
 | `J` / `K` | Down/up among notes with the same parent |
 | `gg` / `G` | Top/bottom of the column |
+| `H` / `L` | Leftmost / rightmost column of the cursor's tree (nearest note in height) |
 | `]` / `[` | Next/previous leaf (note with no children) in the cursor's tree, top to bottom, wrapping |
 | `Enter` | Edit |
 | `x` | Toggle done |
@@ -145,11 +161,18 @@ share the cursor's parent.
 | `/` | Search |
 | `v` | Cycle variant |
 | `f` | Focus as root |
-| `r` | Reverse direction |
+| `r` | Flip direction: Flow (starting points left) ⇄ Goal (end goals left) |
 | `+` / `-` | Zoom in / out around the cursor (counts work) |
 
 - Implemented in `core/nav.ts` over the layout (pure, tested); keys live in one
-  table in `ui/keymap.ts` that drives both handling and the `?` help screen.
+  table in `ui/keymap.ts` that drives handling, the `?` help screen and Settings.
+- **Settings (`,`):** every binding in the table can be rebound (a single key, a
+  sequence like `gx`, or a Ctrl key), unbound, or reset, one at a time or all.
+  Rebinds are stored per binding id (default keys + tabs) in localStorage
+  (`treeme.keys`). Clashes in a shared tab (same keys, or one a prefix of the
+  other) are flagged; clashes between untouched defaults are by design (a
+  tab-specific key listed first wins). Keys inside overlays, dialogs and lists
+  stay fixed.
 - `Esc` leaves any text field (in CodeMirror: from vim normal mode) and hands
   the keyboard back to navigation.
 - Navigation follows the computed layout, not dragged positions.
@@ -213,7 +236,8 @@ treeMe/
   border and ★. `M` (or the header chip) shows only marked notes, with the links
   between them bridged like any filter; `cm` clears marks. Marks live in this
   browser (localStorage), like card offsets.
-- **Fit view:** `F` fits every visible card on screen.
+- **Fit view:** `F` fits every visible card on screen; `zf` fits only the tree
+  under the cursor (or under the mouse if there's no cursor).
 - **Help (`?`) and the search syntax guide** scroll with `j`/`k`, `Ctrl+D`/`Ctrl+U`,
   `gg`/`G`, and have a search box (`/`). The guide ("syntax" next to the search
   box) holds the example searches; the Search tab itself is a blank canvas.
@@ -239,9 +263,11 @@ edge label shows progress (e.g. "loop · 2 left").
 | 2 ✅ | Vim navigation by column (`h/l` one column, `j/k` whole column across trees, `J/K` siblings, `gg/G/{/}/zz`, counts, trail + child memory), note keys (`Enter/i/x/o/O/n/a/A`), `?` help from the keymap table, draggable cards (offsets per direction, `=` / button resets), undo/redo of every note change (`u`, `Ctrl+R`, header buttons, toast after completing) |
 | 3 ✅ | Tabs Tree / Search / Tags (`gt`/`gT`). Search: the same tree view with its own query, empty until you type; all tree keys work, `Enter` in the box puts the cursor on the results, `/` returns to the box, `t` opens the note in the full Tree tab. Tag browser: hierarchy with open/all counts, the tag's notes, rename (`c`), nest/un-nest (`m`, multiple parents), new (`n`), delete (`dd`, children move up), all undoable. Editor only grabs the keyboard on `Enter`/`i`/new note, never when the cursor moves |
 | 3b ✅ | Marks + marked-only view, fit view (`F`), searchable/scrollable help and syntax guide, Ctrl+J/K in lists, tag search |
+| 3c ✅ | `zf` fits the cursor's tree, `H`/`L` tree's first/last column, Settings overlay to rebind every key |
 | 4 | Goal direction, focus as root, reverse |
 | 5 | Wikilinks/backlinks, graph view (deps/backlinks toggle) |
 | 6 | OR-dependency variants (cycling, `viaGroup`) |
+| 4b | Edge routing: long edges go around cards, never through them (§5b) |
 | 6b | Counted loops: repeat counts on notes in a loop, completing decrements (§11c) |
 | 7 | Context stacks + side panel |
 | 8 | Desktop: Tauri, global-hotkey transparent overlay, file/SQLite storage |

@@ -21,6 +21,9 @@ export type Motion =
   /** ] / [: next / previous leaf (no children) in the cursor's tree, top to bottom, wrapping. */
   | 'nextLeaf'
   | 'prevLeaf'
+  /** H / L: the leftmost / rightmost column of the cursor's tree, nearest in height. */
+  | 'treeStart'
+  | 'treeEnd'
 
 export interface NavState {
   cursor: NoteId | null
@@ -143,6 +146,16 @@ export function navigate(layout: Layout, state: NavState, motion: Motion, count?
         if (motion === 'nextLeaf') cursor = leaves.find((id) => cmpPos(layout, id, cursor) > 0) ?? leaves[0]
         else cursor = [...leaves].reverse().find((id) => cmpPos(layout, id, cursor) < 0) ?? leaves[leaves.length - 1]
       }
+      trail = []
+      break
+    }
+
+    case 'treeStart':
+    case 'treeEnd': {
+      const tree = layout.trees.find((t) => t.includes(cursor)) ?? []
+      const layers = tree.map((id) => layerOf(layout, id))
+      const layer = motion === 'treeStart' ? Math.min(...layers) : Math.max(...layers)
+      cursor = nearestIn(layout, layer, cursor) ?? cursor
       trail = []
       break
     }

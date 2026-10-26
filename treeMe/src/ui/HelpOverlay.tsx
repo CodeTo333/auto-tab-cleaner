@@ -1,27 +1,22 @@
 import { useRef, useState } from 'react'
 import { useStore } from '../store/store'
-import { BINDINGS, type Binding } from './keymap'
+import { activeBindings, keysFor, prettyKeys, type Binding } from './keymap'
 import { useOverlayKeys } from './overlayKeys'
 
 const GROUPS: Binding['group'][] = ['Move', 'Notes', 'View', 'History', 'Search', 'Tags']
 
-const pretty = (keys: string) => keys.replace('<C-Z>', 'Ctrl+Shift+Z').replace(/<C-(.)>/, 'Ctrl+$1')
-
-/** Extra rows that aren't keymap bindings. */
-const EXTRAS: (Pick<Binding, 'group' | 'desc'> & { keys: string })[] = [
-  { keys: 'Ctrl+K', desc: 'Search notes (works anywhere; Ctrl+J/K move in the list)', group: 'View' },
-]
-
 /** Key reference, generated from the keymap table. j/k scroll, / searches. */
 export function HelpOverlay() {
   const toggleHelp = useStore((s) => s.toggleHelp)
+  const toggleSettings = useStore((s) => s.toggleSettings)
+  const overrides = useStore((s) => s.keyOverrides)
   const scroller = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const [text, setText] = useState('')
-  useOverlayKeys(scroller, search, toggleHelp, ['?'])
+  useOverlayKeys(scroller, search, toggleHelp, [keysFor(overrides, '?')])
 
   const q = text.trim().toLowerCase()
-  const rows = [...BINDINGS.map((b) => ({ keys: pretty(b.keys), desc: b.desc, group: b.group })), ...EXTRAS].filter(
+  const rows = activeBindings(overrides).map((b) => ({ keys: prettyKeys(b.keys), desc: b.desc, group: b.group })).filter(
     (r) => !q || r.keys.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q) || r.group.toLowerCase().includes(q),
   )
 
@@ -32,7 +27,10 @@ export function HelpOverlay() {
           <div className="flex items-baseline justify-between">
             <h2 className="text-base font-semibold">Keys</h2>
             <span className="text-xs text-zinc-500">
-              <kbd>j</kbd>/<kbd>k</kbd> scroll · <kbd>/</kbd> search · <kbd>Esc</kbd> close · counts work on motions (<kbd>3j</kbd>)
+              <kbd>j</kbd>/<kbd>k</kbd> scroll · <kbd>/</kbd> search · <kbd>Esc</kbd> close · counts work on motions (<kbd>3j</kbd>) ·{' '}
+              <button className="text-sky-400 hover:underline" onClick={toggleSettings}>
+                change keys
+              </button>
             </span>
           </div>
           <input

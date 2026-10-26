@@ -103,8 +103,8 @@ export interface State extends Derived {
   viewportReset: number
   /** Asks the tree view to zoom by `steps` (negative = out); `n` makes each request new. */
   zoomRequest: { steps: number; n: number } | null
-  /** Bumped to ask the tree view to fit every visible card on screen. */
-  fitRequest: number
+  /** F fits every card; zf (tree) fits only the cursor's tree. */
+  fitRequest: { n: number; tree: boolean } | null
   /** Notes marked with `m`, kept in this browser. */
   marks: Record<NoteId, true>
   /** Tree views show only marked notes. */
@@ -119,6 +119,9 @@ export interface State extends Derived {
   helpOpen: boolean
   /** The search syntax guide. */
   guideOpen: boolean
+  settingsOpen: boolean
+  /** Rebound keys: binding id → key sequence ('' = unbound). Kept in this browser. */
+  keyOverrides: Record<string, string>
   pendingComplete: NoteId | null
   pendingCycle: PendingCycle | null
   history: History
@@ -146,7 +149,7 @@ export interface State extends Derived {
   jumpTo(id: NoteId): void
   centerCursor(): void
   zoom(steps: number): void
-  fitView(): void
+  fitView(tree?: boolean): void
   toggleMark(id: NoteId): void
   clearMarks(): void
   toggleMarkedOnly(): void
@@ -160,6 +163,10 @@ export interface State extends Derived {
   closePalette(): void
   toggleHelp(): void
   toggleGuide(): void
+  toggleSettings(): void
+  /** Rebind a key; null puts back the default. */
+  setKey(id: string, keys: string | null): void
+  resetKeys(): void
   showToast(text: string): void
 
   /** Completes `id`, asking first (exception / cascade) if it's blocked. */
@@ -203,6 +210,7 @@ const seedSnapshot = (): Snapshot => ({ notes: seedNotes, tags: seedTags, contex
 const VIM_KEY = 'treeme.vimEditing'
 const MARKS_KEY = 'treeme.marks'
 const OFFSETS_KEY = 'treeme.offsets'
+const KEYS_KEY = 'treeme.keys'
 const readLocal = <T,>(key: string, fallback: T, parse: (raw: string) => T): T => {
   try {
     const raw = localStorage.getItem(key)
@@ -309,7 +317,7 @@ export const useStore = create<State>((set, get) => {
     centerRequest: null,
     viewportReset: 0,
     zoomRequest: null,
-    fitRequest: 0,
+    fitRequest: null,
     marks: readLocal(MARKS_KEY, {}, (raw) => JSON.parse(raw) as Record<NoteId, true>),
     markedOnly: false,
     tagFilter: '',
@@ -319,6 +327,8 @@ export const useStore = create<State>((set, get) => {
     palette: null,
     helpOpen: false,
     guideOpen: false,
+    settingsOpen: false,
+    keyOverrides: readLocal(KEYS_KEY, {}, (raw) => JSON.parse(raw) as Record<string, string>),
     pendingComplete: null,
     pendingCycle: null,
     history: emptyHistory(),
@@ -379,7 +389,7 @@ export const useStore = create<State>((set, get) => {
         // Make sure the note is actually on screen.
         showCompleted: s.showCompleted || s.graph.notes.get(id)?.status === 'done',
       })),
-    fitView: () => set((s) => ({ fitRequest: s.fitRequest + 1 })),
+    fitView: (tree = false) => set((s) => ({ fitRequest: { n: (s.fitRequest?.n ?? 0) + 1, tree } })),
     toggleMark(id) {
       const marks = { ...get().marks }
       if (marks[id]) delete marks[id]
@@ -421,6 +431,18 @@ export const useStore = create<State>((set, get) => {
     openPalette: (palette) => set({ palette }),
     closePalette: () => set({ palette: null }),
     toggleGuide: () => set((s) => ({ guideOpen: !s.guideOpen, helpOpen: false })),
+    toggleSettings: () => set((s) => ({ settingsOpen: !s.settingsOpen, helpOpen: false, guideOpen: false })),
+    setKey: (id, keys) => {
+      const keyOverrides = { ...get().keyOverrides }
+      if (keys === null) delete keyOverrides[id]
+      else keyOverrides[id] = keys
+      writeLocal(KEYS_KEY, JSON.stringify(keyOverrides))
+      set({ keyOverrides })
+    },
+    resetKeys: () => {
+      writeLocal(KEYS_KEY, '{}')
+      set({ keyOverrides: {} })
+    },
     toggleHelp: () => set((s) => ({ helpOpen: !s.helpOpen })),
     showToast: (text) => set((s) => ({ toast: { text, n: (s.toast?.n ?? 0) + 1 } })),
 

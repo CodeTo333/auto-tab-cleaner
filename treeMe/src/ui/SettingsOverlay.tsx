@@ -1,0 +1,207 @@
+import { useEffect, useRef, useState } from 'react'
+import { useStore, type Tab } from '../store/store'
+import { allBindings, keyProblems, prettyKeys, SEQUENCE_TIMEOUT, TAB_ORDER, token, type ActiveBinding, type Binding } from './keymap'
+
+const GROUPS: Binding['group'][] = ['Move', 'Notes', 'View', 'History', 'Search', 'Tags']
+const TAB_NAMES: Record<Tab, string> = { tree: 'Tree', search: 'Search', tags: 'Tags' }
+
+const where = (b: Binding) => (b.tabs && b.tabs.length < TAB_ORDER.length ? b.tabs.map((t) => TAB_NAMES[t]).join(', ') : '')
+
+/**
+ * Settings: rebind every key. j/k pick a row, Enter records new keys (typed one
+ * after another; they're saved after a short pause or on Enter), x unbinds,
+ * r puts back the default. Rebinds live in this browser.
+ */
+export function SettingsOverlay() {
+  const s = useStore()
+  const all = allBindings(s.keyOverrides)
+  const [text, setText] = useState('')
+  const [cursor, setCursor] = useState(0)
+  const [recording, setRecording] = useState<string | null>(null)
+  const [buffer, setBuffer] = useState('')
+  const search = useRef<HTMLInputElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+
+  const q = text.trim().toLowerCase()
+  const rows = GROUPS.flatMap((g) =>
+    all.filter(
+      (b) =>
+        b.group === g &&
+        (!q || b.desc.toLowerCase().includes(q) || prettyKeys(b.keys).toLowerCase().includes(q) || g.toLowerCase().includes(q)),
+    ),
+  )
+  const at = Math.min(cursor, rows.length - 1)
+  const current = rows[at] as ActiveBinding | undefined
+
+  const save = (b: ActiveBinding, keys: string) => s.setKey(b.id, keys === b.defaultKeys ? null : keys)
+
+  // The keys typed so far while recording; saved after a pause.
+  const live = useRef({ buffer: '', timer: undefined as ReturnType<typeof setTimeout> | undefined })
+  const stopRecording = () => {
+    clearTimeout(live.current.timer)
+    live.current.buffer = ''
+    setBuffer('')
+    setRecording(null)
+  }
+  const startRecording = (b: ActiveBinding) => {
+    stopRecording()
+    setRecording(b.id)
+  }
+
+  const state = useRef({ rows, current, recording, pendingG: false })
+  state.current = { ...state.current, rows, current, recording }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = token(e)
+      if (!t || e.altKey) return
+      e.stopPropagation()
+      const { rows, current, recording } = state.current
+
+      // In the search box, keys type; Esc / Enter hand them back to the list.
+      if (e.target === search.current && !recording) {
+        if (t === 'Escape' || t === 'Enter') {
+          e.preventDefault()
+          search.current?.blur()
+          setCursor(0)
+        }
+        return
+      }
+      e.preventDefault()
+
+      if (recording) {
+        const b = all.find((x) => x.id === recording)!
+        const keys = live.current.buffer
+        if (!keys && t === 'Escape') return stopRecording()
+        if (keys && t === 'Enter') {
+          save(b, keys)
+          return stopRecording()
+        }
+        live.current.buffer = keys + t
+        setBuffer(live.current.buffer)
+        clearTimeout(live.current.timer)
+        live.current.timer = setTimeout(() => {
+          save(b, live.current.buffer)
+          stopRecording()
+        }, SEQUENCE_TIMEOUT)
+        return
+      }
+
+      const g = state.current.pendingG
+      state.current.pendingG = false
+      const move = (i: number) => setCursor(Math.max(0, Math.min(rows.length - 1, i)))
+      const i = current ? rows.indexOf(current) : 0
+      if (t === 'j' || t === 'ArrowDown') move(i + 1)
+      else if (t === 'k' || t === 'ArrowUp') move(i - 1)
+      else if (t === '<C-d>') move(i + 10)
+      else if (t === '<C-u>') move(i - 10)
+      else if (t === 'G') move(rows.length - 1)
+      else if (t === 'g') g ? move(0) : (state.current.pendingG = true)
+      else if (t === '/') search.current?.focus()
+      else if ((t === 'Enter' || t === 'c') && current) startRecording(current)
+      else if (t === 'x' && current) s.setKey(current.id, '')
+      else if (t === 'r' && current) s.setKey(current.id, null)
+      else if (t === 'Escape' || t === 'q' || t === ',') s.toggleSettings()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      clearTimeout(live.current.timer)
+    }
+  }, [all])
+
+  useEffect(() => {
+    scroller.current?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest' })
+  }, [at, text])
+
+  const changed = all.filter((b) => b.keys !== b.defaultKeys).length
+
+  return (
+    <div className="fixed inset-0 z-40 grid place-items-center bg-black/60" onMouseDown={s.toggleSettings}>
+      <div className="flex max-h-[85vh] w-[52rem] flex-col rounded-lg bg-zinc-900 text-sm ring-1 ring-zinc-700" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="space-y-2 border-b border-zinc-800 p-4 pb-3">
+          <div className="flex items-baseline justify-between gap-4">
+            <h2 className="text-base font-semibold">Settings · Keys</h2>
+            <span className="text-xs text-zinc-500">
+              <kbd>j</kbd>/<kbd>k</kbd> pick · <kbd>Enter</kbd> rebind · <kbd>x</kbd> unbind · <kbd>r</kbd> default · <kbd>/</kbd> search · <kbd>Esc</kbd> close
+            </span>
+          </div>
+          <div className="flex gap-2">
+            <input
+              ref={search}
+              className="flex-1 rounded bg-zinc-950 px-3 py-1.5 outline-none ring-1 ring-zinc-700 focus:ring-sky-500"
+              placeholder="Search keys… ( / )"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+            <button
+              className="rounded bg-zinc-800 px-3 py-1 text-xs hover:bg-zinc-700 disabled:opacity-40"
+              disabled={!changed}
+              onClick={() => confirm('Put every key back to its default?') && s.resetKeys()}
+            >
+              Reset all{changed ? ` (${changed} changed)` : ''}
+            </button>
+          </div>
+          <p className="text-xs text-zinc-500">
+            To rebind, press the new keys one after another (a sequence like <kbd>gx</kbd> works); they’re saved after a pause or on{' '}
+            <kbd>Enter</kbd>. <kbd>Esc</kbd> before any key cancels. Keys inside lists and dialogs (Ctrl+J/K, j/k in help) stay fixed.
+          </p>
+        </div>
+        <div ref={scroller} className="min-h-0 overflow-y-auto p-4 pt-2">
+          {rows.length === 0 && <div className="text-zinc-500">No keys match “{text}”.</div>}
+          {GROUPS.filter((g) => rows.some((r) => r.group === g)).map((g) => (
+            <section key={g} className="mb-3">
+              <h3 className="mb-1 mt-2 text-xs uppercase tracking-wide text-zinc-500">{g}</h3>
+              {rows
+                .filter((r) => r.group === g)
+                .map((b) => {
+                  const active = b === current
+                  const problems = keyProblems(b, all)
+                  const isRecording = recording === b.id
+                  return (
+                    <div
+                      key={b.id}
+                      data-active={active || undefined}
+                      className={`flex items-start gap-3 rounded px-2 py-1 ${active ? 'bg-zinc-800 ring-1 ring-sky-600' : ''}`}
+                      onMouseDown={() => setCursor(rows.indexOf(b))}
+                    >
+                      <button
+                        className={`w-36 shrink-0 rounded px-2 py-0.5 text-left font-mono text-xs ring-1 ${
+                          isRecording ? 'animate-pulse bg-sky-950 ring-sky-400' : 'bg-zinc-950 ring-zinc-700 hover:ring-zinc-500'
+                        }`}
+                        title="Click, then press the new keys"
+                        onClick={() => startRecording(b)}
+                      >
+                        {isRecording ? (buffer ? prettyKeys(buffer) : 'press keys…') : b.keys ? prettyKeys(b.keys) : <span className="text-zinc-500">unbound</span>}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-zinc-200">
+                          {b.desc}
+                          {where(b) && <span className="ml-2 text-xs text-zinc-500">{where(b)} tab</span>}
+                        </div>
+                        {problems.map((p) => (
+                          <div key={p} className="text-xs text-amber-400">
+                            ⚠ {p}
+                          </div>
+                        ))}
+                      </div>
+                      {b.keys !== b.defaultKeys && (
+                        <button className="shrink-0 text-xs text-zinc-400 hover:text-sky-300" title="Back to the default ( r )" onClick={() => s.setKey(b.id, null)}>
+                          ↺ {prettyKeys(b.defaultKeys)}
+                        </button>
+                      )}
+                      {b.keys && (
+                        <button className="shrink-0 text-xs text-zinc-500 hover:text-red-300" title="Unbind ( x )" onClick={() => s.setKey(b.id, '')}>
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}

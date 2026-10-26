@@ -38,6 +38,7 @@ function Tree() {
   const offsets = s.offsets[s.direction]
   const flow = useReactFlow()
   const pane = useRef<HTMLDivElement>(null)
+  const hovered = useRef<string | null>(null)
 
   /** Computed spot, used for dragging offsets. */
   const basePos = (id: NoteId) => {
@@ -113,9 +114,15 @@ function Tree() {
     if (s.viewportReset) flow.setViewport(HOME, { duration: 300 })
   }, [s.viewportReset])
 
-  // F: fit every visible card.
+  // F: fit every visible card. zf: fit only the tree under the cursor
+  // (or under the mouse when there's no cursor).
   useEffect(() => {
-    if (s.fitRequest) void flow.fitView({ padding: 0.08, duration: 300, minZoom: MIN_ZOOM, maxZoom: 1 })
+    if (!s.fitRequest) return
+    const opts = { padding: 0.08, duration: 300, minZoom: MIN_ZOOM, maxZoom: 1 }
+    if (!s.fitRequest.tree) return void flow.fitView(opts)
+    const id = s.selectedId && layout.pos.has(s.selectedId) ? s.selectedId : hovered.current
+    const tree = id && layout.trees.find((t) => t.includes(id))
+    if (tree) void flow.fitView({ ...opts, nodes: tree.map((n) => ({ id: n })) })
   }, [s.fitRequest])
 
   // Zoom with - / +, keeping the cursor still if it's on screen, else the pane's center.
@@ -187,6 +194,8 @@ function Tree() {
         onNodesChange={onNodesChange}
         onNodeDragStop={s.persistOffsets}
         onNodeClick={(e, n) => (e.shiftKey ? s.toggleMark(n.id) : s.select(n.id))}
+        onNodeMouseEnter={(_, n) => (hovered.current = n.id)}
+        onNodeMouseLeave={() => (hovered.current = null)}
         onPaneClick={() => s.select(null)}
         onConnect={onConnect}
         nodeDragThreshold={4}

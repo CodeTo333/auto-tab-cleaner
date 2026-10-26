@@ -3,11 +3,12 @@ import { useStore, type Tab } from './store/store'
 import { getView } from './store/view'
 import { BlockedDialog, CycleDialog } from './ui/Dialogs'
 import { HelpOverlay } from './ui/HelpOverlay'
-import { createKeyHandler } from './ui/keymap'
+import { activeBindings, createKeyHandler, keysFor, prettyKeys, token } from './ui/keymap'
 import { NoteEditor } from './ui/NoteEditor'
 import { Palette } from './ui/Palette'
 import { QueryInput } from './ui/QueryInput'
 import { QueryGuide } from './ui/QueryGuide'
+import { SettingsOverlay } from './ui/SettingsOverlay'
 import { TagBrowser } from './ui/TagBrowser'
 import { Toast } from './ui/Toast'
 import { TreeView } from './ui/TreeView'
@@ -28,13 +29,16 @@ export default function App() {
     const handleKey = createKeyHandler()
     const onKey = (e: KeyboardEvent) => {
       const st = useStore.getState()
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+      // Global keys (the palette's) work even while typing.
+      const t = token(e)
+      const global = !st.settingsOpen && activeBindings(st.keyOverrides).find((b) => b.global && b.keys === t)
+      if (global) {
         e.preventDefault()
-        st.openPalette({ kind: 'jump' })
+        global.run(st, undefined)
         return
       }
       // Typing in a field, or a dialog is open: leave the keys alone.
-      if (isEditable(e.target) || st.palette || st.pendingComplete || st.pendingCycle || st.helpOpen || st.guideOpen) return
+      if (isEditable(e.target) || st.palette || st.pendingComplete || st.pendingCycle || st.helpOpen || st.guideOpen || st.settingsOpen) return
       if (e.altKey) return
       if (handleKey(e)) e.preventDefault()
     }
@@ -54,6 +58,8 @@ export default function App() {
   const markCount = Object.keys(s.marks).filter((id) => s.graph.notes.has(id)).length
   const lastDone = past[past.length - 1]
   const nextRedo = future[future.length - 1]
+  /** A default key's current (maybe rebound) keys, for hints. */
+  const key = (keys: string, tabs?: Tab[]) => prettyKeys(keysFor(s.keyOverrides, keys, tabs)) || 'unbound'
 
   return (
     <div className="flex h-screen flex-col">
@@ -105,10 +111,10 @@ export default function App() {
         )}
         <button
           className={`rounded bg-zinc-800 px-2 py-1 hover:bg-zinc-700 ${s.tab === 'tags' ? 'hidden' : ''}`}
-          title="Which way to read the trees ( r )"
+          title={`Which way to read the trees ( ${key('r', ['tree', 'search'])} )`}
           onClick={() => s.setDirection(s.direction === 'flow' ? 'goal' : 'flow')}
         >
-          {s.direction === 'flow' ? 'Flow: starting points left' : 'Goal: end goals left'}
+          <kbd>{key('r', ['tree', 'search'])}</kbd> {s.direction === 'flow' ? 'Flow: starting points left' : 'Goal: end goals left'}
         </button>
         {s.tab !== 'tags' && s.isolateId && s.graph.notes.has(s.isolateId) && (
           <span className="flex items-center gap-1 rounded bg-sky-950 px-2 py-1 text-sky-200 ring-1 ring-sky-800">
@@ -138,7 +144,7 @@ export default function App() {
           <button
             className="rounded-l bg-zinc-800 px-2 py-1 hover:bg-zinc-700 disabled:opacity-40"
             disabled={!lastDone}
-            title={lastDone ? `Undo: ${lastDone.label} ( u )` : 'Nothing to undo'}
+            title={lastDone ? `Undo: ${lastDone.label} ( ${key('u')} )` : 'Nothing to undo'}
             onClick={() => void s.undo()}
           >
             ↶
@@ -146,7 +152,7 @@ export default function App() {
           <button
             className="rounded-r border-l border-zinc-900 bg-zinc-800 px-2 py-1 hover:bg-zinc-700 disabled:opacity-40"
             disabled={!nextRedo}
-            title={nextRedo ? `Redo: ${nextRedo.label} ( Ctrl+R )` : 'Nothing to redo'}
+            title={nextRedo ? `Redo: ${nextRedo.label} ( ${key('<C-r>')} )` : 'Nothing to redo'}
             onClick={() => void s.redo()}
           >
             ↷
@@ -154,13 +160,16 @@ export default function App() {
         </div>
         <div className="ml-auto flex items-center gap-3 text-xs text-zinc-400">
           <span>
-            <kbd>.</kbd> completed: {s.showCompleted ? 'shown' : 'hidden'}
+            <kbd>{key('.')}</kbd> completed: {s.showCompleted ? 'shown' : 'hidden'}
           </span>
           <button className="hover:text-zinc-200" onClick={() => s.openPalette({ kind: 'jump' })}>
-            <kbd>Ctrl+K</kbd> search
+            <kbd>{key('<C-k>')}</kbd> search
           </button>
           <button className="hover:text-zinc-200" onClick={s.toggleHelp}>
-            <kbd>?</kbd> keys
+            <kbd>{key('?')}</kbd> keys
+          </button>
+          <button className="hover:text-zinc-200" onClick={s.toggleSettings} title="Change any key">
+            <kbd>{key(',')}</kbd> settings
           </button>
           <label className="flex items-center gap-1">
             <input type="checkbox" checked={s.vimEditing} onChange={(e) => s.setVimEditing(e.target.checked)} />
@@ -191,6 +200,7 @@ export default function App() {
       {s.palette && <Palette />}
       {s.helpOpen && <HelpOverlay />}
       {s.guideOpen && <QueryGuide />}
+      {s.settingsOpen && <SettingsOverlay />}
       <BlockedDialog />
       <CycleDialog />
       <Toast />

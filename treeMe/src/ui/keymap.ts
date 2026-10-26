@@ -9,12 +9,14 @@ export interface Binding {
   group: 'Move' | 'Notes' | 'View' | 'Search' | 'Tags' | 'History'
   /** Tabs where the key works (default: all). The first binding that fits wins. */
   tabs?: Tab[]
+  /** Works even while typing in a field (a single Ctrl key, like the palette's). */
+  global?: boolean
   run(s: State, count: number | undefined): void
 }
 
 /** Tabs that show the tree view. */
 const TREE: Tab[] = ['tree', 'search']
-const TAB_ORDER: Tab[] = ['tree', 'search', 'tags']
+export const TAB_ORDER: Tab[] = ['tree', 'search', 'tags']
 /** Tabs where the cursor is a note. */
 const NOTES: Tab[] = TREE
 const tagUnderCursor = (s: State) => getTagRows(s).find((r) => r.key === s.tagCursor)?.tag
@@ -54,6 +56,8 @@ export const BINDINGS: Binding[] = [
   { keys: 'l', desc: 'One column right (a child if one is there)', group: 'Move', tabs: TREE, run: motion('right') },
   { keys: 'j', desc: 'Down the column (across trees) / tag list', group: 'Move', run: motion('down') },
   { keys: 'k', desc: 'Up the column (across trees) / tag list', group: 'Move', run: motion('up') },
+  { keys: 'H', desc: 'Leftmost column of this tree', group: 'Move', tabs: TREE, run: motion('treeStart') },
+  { keys: 'L', desc: 'Rightmost column of this tree', group: 'Move', tabs: TREE, run: motion('treeEnd') },
   { keys: 'J', desc: 'Next note with the same parent', group: 'Move', tabs: TREE, run: motion('siblingDown') },
   { keys: 'K', desc: 'Previous note with the same parent', group: 'Move', tabs: TREE, run: motion('siblingUp') },
   { keys: 'gg', desc: 'Top of the column / tag list ([count]gg: count-th)', group: 'Move', run: motion('first') },
@@ -101,6 +105,7 @@ export const BINDINGS: Binding[] = [
   },
 
   { keys: '/', desc: 'Search notes', group: 'View', run: (s) => s.openPalette({ kind: 'jump' }) },
+  { keys: '<C-k>', desc: 'Search notes, even while typing (Ctrl+J/K move in the list)', group: 'View', global: true, run: (s) => s.openPalette({ kind: 'jump' }) },
   { keys: '.', desc: 'Show / hide completed', group: 'View', run: (s) => s.toggleShowCompleted() },
   { keys: 'r', desc: 'Flip direction (flow ⇄ goal)', group: 'View', tabs: TREE, run: (s) => s.setDirection(s.direction === 'flow' ? 'goal' : 'flow') },
   {
@@ -113,10 +118,12 @@ export const BINDINGS: Binding[] = [
   { keys: '+', desc: 'Zoom in ([count]+: more)', group: 'View', tabs: TREE, run: (s, count) => s.zoom(count ?? 1) },
   { keys: '-', desc: 'Zoom out ([count]-: more)', group: 'View', tabs: TREE, run: (s, count) => s.zoom(-(count ?? 1)) },
   { keys: 'F', desc: 'Fit everything on screen', group: 'View', tabs: TREE, run: (s) => s.fitView() },
+  { keys: 'zf', desc: 'Fit the cursor’s tree on screen', group: 'View', tabs: TREE, run: (s) => s.fitView(true) },
   { keys: '=', desc: 'Reset layout (undo card dragging)', group: 'View', tabs: TREE, run: (s) => s.resetLayout() },
   { keys: 'gt', desc: 'Next tab (tree → search → tags)', group: 'View', run: (s) => s.setTab(TAB_ORDER[(TAB_ORDER.indexOf(s.tab) + 1) % 3]) },
   { keys: 'gT', desc: 'Previous tab', group: 'View', run: (s) => s.setTab(TAB_ORDER[(TAB_ORDER.indexOf(s.tab) + 2) % 3]) },
   { keys: '?', desc: 'This help', group: 'View', run: (s) => s.toggleHelp() },
+  { keys: ',', desc: 'Settings: change any key', group: 'View', run: (s) => s.toggleSettings() },
   { keys: 'Escape', desc: 'Close the editor panel / help', group: 'View', run: (s) => (s.helpOpen ? s.toggleHelp() : s.closePanel()) },
 
   { keys: 'u', desc: 'Undo', group: 'History', run: (s) => void s.undo() },
@@ -125,10 +132,69 @@ export const BINDINGS: Binding[] = [
   { keys: '<C-Z>', desc: 'Redo', group: 'History', run: (s) => void s.redo() },
 ]
 
-const SEQUENCE_TIMEOUT = 1000
+/** Stable id for a binding, from its default keys and tabs, used to store rebinds. */
+export const bindingId = (b: Binding) => `${b.tabs?.join('+') ?? 'all'}:${b.keys}`
+
+export interface ActiveBinding extends Binding {
+  id: string
+  defaultKeys: string
+}
+
+let lastOverrides: Record<string, string> | undefined
+let lastActive: ActiveBinding[] = []
+/** Every binding with the user's rebinds applied (unbound ones keep keys ''). */
+export function allBindings(overrides: Record<string, string>): ActiveBinding[] {
+  if (overrides === lastOverrides) return lastActive
+  lastOverrides = overrides
+  lastActive = BINDINGS.map((b) => {
+    const id = bindingId(b)
+    return { ...b, id, defaultKeys: b.keys, keys: overrides[id] ?? b.keys }
+  })
+  return lastActive
+}
+
+/** Bindings that currently have a key, in table order (the first that fits wins). */
+export const activeBindings = (overrides: Record<string, string>) => allBindings(overrides).filter((b) => b.keys)
+
+/** The current keys for a default binding, for hints in the UI ('' if unbound). */
+export const keysFor = (overrides: Record<string, string>, defaultKeys: string, tabs?: Tab[]) =>
+  overrides[`${tabs?.join('+') ?? 'all'}:${defaultKeys}`] ?? defaultKeys
+
+const KEY_TOKEN = /<[^>]+>|Arrow\w+|Enter|Escape|Tab|Backspace|Delete|Home|End|PageUp|PageDown|F\d+|./gs
+
+/** "<C-r>" → "Ctrl+r", "<C-Z>" → "Ctrl+Shift+Z", " " → "Space", "gEnter" → "g Enter". */
+export function prettyKeys(keys: string) {
+  const parts = (keys.match(KEY_TOKEN) ?? []).map((t) =>
+    t === ' ' ? 'Space' : t.replace(/^<C-([A-Z])>$/, 'Ctrl+Shift+$1').replace(/^<C-(.+)>$/, 'Ctrl+$1'),
+  )
+  return parts.join(parts.some((p) => p.length > 1) ? ' ' : '')
+}
+
+const overlaps = (a: Binding, b: Binding) => (a.tabs ?? TAB_ORDER).some((t) => (b.tabs ?? TAB_ORDER).includes(t))
+
+/**
+ * Problems with a binding's keys: another binding in a shared tab with the same
+ * keys, or one whose keys start with these (so one of them can never fire).
+ * Clashes between two untouched defaults are by design and not reported.
+ */
+export function keyProblems(b: ActiveBinding, all: ActiveBinding[]): string[] {
+  if (!b.keys) return []
+  const out: string[] = []
+  if (/^[1-9]/.test(b.keys)) out.push('Starts with a digit, which types a count instead')
+  for (const o of all) {
+    if (o === b || !o.keys || !overlaps(o, b)) continue
+    if (o.keys === o.defaultKeys && b.keys === b.defaultKeys) continue
+    if (o.keys === b.keys) out.push(`Same keys as “${o.desc}”`)
+    else if (o.keys.startsWith(b.keys)) out.push(`Blocks “${o.desc}” (${prettyKeys(o.keys)})`)
+    else if (b.keys.startsWith(o.keys)) out.push(`Blocked by “${o.desc}” (${prettyKeys(o.keys)})`)
+  }
+  return out
+}
+
+export const SEQUENCE_TIMEOUT = 1000
 
 /** Turns a keydown into a token like "j", "G", "<C-r>", or null for bare modifiers. */
-function token(e: KeyboardEvent): string | null {
+export function token(e: KeyboardEvent): string | null {
   if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return null
   if (e.ctrlKey || e.metaKey) return `<C-${e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase()}>`
   return e.key
@@ -163,7 +229,7 @@ export function createKeyHandler() {
     }
 
     const seq = pending + t
-    const usable = BINDINGS.filter((b) => !b.tabs || b.tabs.includes(s.tab))
+    const usable = activeBindings(s.keyOverrides).filter((b) => !b.tabs || b.tabs.includes(s.tab))
     const exact = usable.find((b) => b.keys === seq)
     if (exact) {
       const n = count ? parseInt(count, 10) : undefined
