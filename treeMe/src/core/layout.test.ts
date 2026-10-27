@@ -72,13 +72,18 @@ describe('links that skip columns (§5b)', () => {
       }
   })
 
-  it('v1 draws links straight (no routes), and v2 keeps v1’s card spots', () => {
+  it('v1 draws links straight (no routes), and v2 keeps v1’s card order (cards only pushed down)', () => {
     const v1 = layoutsFor(1)
     const v2 = layoutsFor(2)
     v1.forEach(([, a], i) => {
       expect(a.routes.size).toBe(0)
       const b = v2[i][1]
-      for (const [id, p] of a.pos) expect(b.pos.get(id)).toEqual(p)
+      for (const [id, p] of a.pos) {
+        const q = b.pos.get(id)!
+        expect([q.layer, q.index]).toEqual([p.layer, p.index])
+        // Only pushed down, when a gap needs more room for its links than v1 left.
+        expect(q.y).toBeGreaterThanOrEqual(p.y - 1e-9)
+      }
     })
   })
 

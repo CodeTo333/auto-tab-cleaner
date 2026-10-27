@@ -49,7 +49,7 @@ import {
 } from '../core'
 import { createDexieRepository } from '../data/dexieRepo'
 import type { Repository, Snapshot } from '../data/repository'
-import { seedContexts, seedNotes, seedTags } from '../data/seed'
+import { seedContexts, seedExtras, seedNotes, seedTags } from '../data/seed'
 import { getSurround, getTagRows, getView, viewKey } from './view'
 
 const repo: Repository = createDexieRepository()
@@ -158,6 +158,10 @@ export interface State extends Derived {
   layoutVersion: LayoutVersion
   /** Highlight the links into and out of the card the cursor is on. Kept in this browser. */
   hoverLinks: boolean
+  /** Colours of the cursor's links: into it, out of it. Kept in this browser. */
+  linkColors: LinkColors
+  /** `(` shows the note again but leaves the cursor where it is. Kept in this browser. */
+  unhideStays: boolean
   pendingComplete: NoteId | null
   pendingCycle: PendingCycle | null
   /** Note waiting on the delete confirmation (Shift+X). */
@@ -233,6 +237,9 @@ export interface State extends Derived {
   setScreenNav(on: boolean): void
   setLayoutVersion(v: LayoutVersion): void
   setHoverLinks(on: boolean): void
+  /** Change one of the cursor's link colours; null puts both back. */
+  setLinkColors(colors: Partial<LinkColors> | null): void
+  setUnhideStays(on: boolean): void
   showToast(text: string): void
 
   /** Completes `id`, asking first (exception / cascade) if it's blocked. */
@@ -276,6 +283,24 @@ function derive(notes: Note[], tags: Tag[]): Derived {
 
 const seedSnapshot = (): Snapshot => ({ notes: seedNotes, tags: seedTags, contexts: seedContexts })
 
+/**
+ * Dummy trees added after someone already had data: each is added once (even
+ * if its notes are later deleted), skipping notes and tags that already exist.
+ */
+async function addSeedExtras(snapshot: Snapshot): Promise<Snapshot> {
+  const done: string[] = readLocal(EXTRAS_KEY, [], (raw) => JSON.parse(raw) as string[])
+  const todo = Object.entries(seedExtras).filter(([name]) => !done.includes(name))
+  if (!todo.length) return snapshot
+  const noteIds = new Set(snapshot.notes.map((n) => n.id))
+  const tagIds = new Set(snapshot.tags.map((t) => t.id))
+  const notes = todo.flatMap(([, x]) => x.notes).filter((n) => !noteIds.has(n.id))
+  const tags = todo.flatMap(([, x]) => x.tags).filter((t) => !tagIds.has(t.id))
+  if (notes.length) await repo.putNotes(notes)
+  if (tags.length) await repo.putTags(tags)
+  writeLocal(EXTRAS_KEY, JSON.stringify([...done, ...todo.map(([name]) => name)]))
+  return { ...snapshot, notes: [...snapshot.notes, ...notes], tags: [...snapshot.tags, ...tags] }
+}
+
 // Per-browser conveniences; everything still works if storage is unavailable.
 const VIM_KEY = 'treeme.vimEditing'
 const MARKS_KEY = 'treeme.marks'
@@ -306,6 +331,14 @@ const VISUAL_NAV_KEY = 'treeme.visualNav'
 const SCREEN_NAV_KEY = 'treeme.screenNav'
 const LAYOUT_VERSION_KEY = 'treeme.layoutVersion'
 const HOVER_LINKS_KEY = 'treeme.hoverLinks'
+const LINK_COLORS_KEY = 'treeme.linkColors'
+const UNHIDE_STAYS_KEY = 'treeme.unhideStays'
+const EXTRAS_KEY = 'treeme.seedExtras'
+export interface LinkColors {
+  in: string
+  out: string
+}
+export const DEFAULT_LINK_COLORS: LinkColors = { in: '#38bdf8', out: '#34d399' }
 const readLocal = <T,>(key: string, fallback: T, parse: (raw: string) => T): T => {
   try {
     const raw = localStorage.getItem(key)
@@ -454,6 +487,8 @@ export const useStore = create<State>((set, get) => {
     visualNav: readLocal(VISUAL_NAV_KEY, false, (raw) => raw === 'true'),
     screenNav: readLocal(SCREEN_NAV_KEY, false, (raw) => raw === 'true'),
     hoverLinks: readLocal(HOVER_LINKS_KEY, true, (raw) => raw !== 'false'),
+    linkColors: readLocal(LINK_COLORS_KEY, DEFAULT_LINK_COLORS, (raw) => ({ ...DEFAULT_LINK_COLORS, ...JSON.parse(raw) })),
+    unhideStays: readLocal(UNHIDE_STAYS_KEY, false, (raw) => raw === 'true'),
     layoutVersion: readLocal(LAYOUT_VERSION_KEY, 4 as LayoutVersion, (raw) => ([1, 2, 3, 4].includes(Number(raw)) ? (Number(raw) as LayoutVersion) : 4)),
     keyOverrides: readLocal(KEYS_KEY, {}, (raw) => JSON.parse(raw) as Record<string, string>),
     pendingComplete: null,
@@ -469,7 +504,8 @@ export const useStore = create<State>((set, get) => {
       if (snapshot.notes.length === 0) {
         snapshot = seedSnapshot()
         await repo.replaceAll(snapshot)
-      }
+        writeLocal(EXTRAS_KEY, JSON.stringify(Object.keys(seedExtras)))
+      } else snapshot = await addSeedExtras(snapshot)
       applySnapshot(snapshot)
     },
 
@@ -592,13 +628,13 @@ export const useStore = create<State>((set, get) => {
       const hidden = s.tempHidden.filter((id) => s.graph.notes.has(id))
       const id = hidden.pop()
       if (!id) return get().showToast('Nothing hidden with Space')
-      set((st) => ({
-        tempHidden: hidden,
-        tempRedo: [...s.tempRedo, id],
-        selectedId: id,
-        trail: [],
-        centerRequest: { id, n: (st.centerRequest?.n ?? 0) + 1 },
-      }))
+      // With "( keeps the cursor" on, the note just comes back where it was.
+      const stay = s.unhideStays && s.selectedId && getView(s).visible.has(s.selectedId)
+      set((st) =>
+        stay
+          ? { tempHidden: hidden, tempRedo: [...s.tempRedo, id] }
+          : { tempHidden: hidden, tempRedo: [...s.tempRedo, id], selectedId: id, trail: [], centerRequest: { id, n: (st.centerRequest?.n ?? 0) + 1 } },
+      )
       get().showToast(`Showing ${titleOf(s.graph.notes.get(id))} again`)
     },
     tempRehide() {
@@ -721,6 +757,15 @@ export const useStore = create<State>((set, get) => {
     setHoverLinks: (hoverLinks) => {
       writeLocal(HOVER_LINKS_KEY, String(hoverLinks))
       set({ hoverLinks })
+    },
+    setLinkColors: (colors) => {
+      const linkColors = colors ? { ...get().linkColors, ...colors } : DEFAULT_LINK_COLORS
+      writeLocal(LINK_COLORS_KEY, JSON.stringify(linkColors))
+      set({ linkColors })
+    },
+    setUnhideStays: (unhideStays) => {
+      writeLocal(UNHIDE_STAYS_KEY, String(unhideStays))
+      set({ unhideStays })
     },
     setLayoutVersion: (layoutVersion) => {
       writeLocal(LAYOUT_VERSION_KEY, String(layoutVersion))

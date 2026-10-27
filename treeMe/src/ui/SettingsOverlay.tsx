@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { LayoutVersion } from '../core'
-import { useStore, type Tab } from '../store/store'
+import { DEFAULT_LINK_COLORS, useStore, type Tab } from '../store/store'
 import { allBindings, keyProblems, prettyKeys, SEQUENCE_TIMEOUT, TAB_ORDER, token, type ActiveBinding, type Binding } from './keymap'
 
 const GROUPS: Binding['group'][] = ['Move', 'Notes', 'View', 'History', 'Search', 'Tags']
@@ -12,7 +12,7 @@ const LAYOUTS: { v: LayoutVersion; name: string; desc: string }[] = [
   {
     v: 2,
     name: 'Links around cards',
-    desc: 'Links that skip columns run through the gaps between rows, never through a card. Cards stay where v1 puts them.',
+    desc: 'Links that skip columns run through the gaps between rows, never through a card. Cards keep v1’s order and spots, moving down only when a gap needs more room.',
   },
   {
     v: 3,
@@ -79,8 +79,8 @@ export function SettingsOverlay() {
       e.stopPropagation()
       const { rows, current, recording } = state.current
 
-      // The layout dropdown keeps its own keys (arrows); Esc closes Settings.
-      if (e.target instanceof HTMLSelectElement && t !== 'Escape') return
+      // The layout dropdown and colour pickers keep their own keys; Esc closes Settings.
+      if ((e.target instanceof HTMLSelectElement || (e.target instanceof HTMLInputElement && e.target.type === 'color')) && t !== 'Escape') return
 
       // In the search box, keys type; Esc / Enter hand them back to the list.
       if (e.target === search.current && !recording) {
@@ -128,6 +128,7 @@ export function SettingsOverlay() {
       else if (t === 'v') s.setVisualNav(!useStore.getState().visualNav)
       else if (t === 'V') s.setScreenNav(!useStore.getState().screenNav)
       else if (t === 'h') s.setHoverLinks(!useStore.getState().hoverLinks)
+      else if (t === 'u') s.setUnhideStays(!useStore.getState().unhideStays)
       else if (t === 'l') s.setLayoutVersion(((useStore.getState().layoutVersion % LAYOUTS.length) + 1) as LayoutVersion)
       else if (t === 'Escape' || t === 'q' || t === ',') s.toggleSettings()
     }
@@ -151,7 +152,7 @@ export function SettingsOverlay() {
           <div className="flex items-baseline justify-between gap-4">
             <h2 className="text-base font-semibold">Settings</h2>
             <span className="text-xs text-zinc-500">
-              <kbd>j</kbd>/<kbd>k</kbd> pick · <kbd>Enter</kbd> rebind · <kbd>x</kbd> unbind · <kbd>r</kbd> default · <kbd>v</kbd>/<kbd>V</kbd> navigation · <kbd>l</kbd> layout · <kbd>h</kbd> cursor links · <kbd>/</kbd> search · <kbd>Esc</kbd> close
+              <kbd>j</kbd>/<kbd>k</kbd> pick · <kbd>Enter</kbd> rebind · <kbd>x</kbd> unbind · <kbd>r</kbd> default · <kbd>v</kbd>/<kbd>V</kbd> navigation · <kbd>l</kbd> layout · <kbd>h</kbd> cursor links · <kbd>u</kbd> ( keeps cursor · <kbd>/</kbd> search · <kbd>Esc</kbd> close
             </span>
           </div>
           <label className="flex cursor-pointer items-start gap-2 rounded bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
@@ -180,8 +181,38 @@ export function SettingsOverlay() {
             <span>
               <span className="text-zinc-200">Highlight the cursor’s links</span> <kbd>h</kbd>
               <span className="block text-xs text-zinc-500">
-                The card you’re on (moved to with h/j/k/l, gg, G, …) lights up its links: blue for links coming into it, green for links
-                going out. Other links fade.
+                The card you’re on (moved to with h/j/k/l, gg, G, …) lights up its links: one colour for links coming into it (blue by default), another for links
+                going out (green). Other links fade.
+              </span>
+            </span>
+          </label>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded bg-zinc-950 px-3 py-2 pl-9 text-xs text-zinc-400 ring-1 ring-zinc-800">
+            <span className="text-zinc-200">Cursor link colours</span>
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input type="color" className="h-5 w-7 cursor-pointer bg-transparent" value={s.linkColors.in} onChange={(e) => s.setLinkColors({ in: e.target.value })} />
+              into the card
+            </label>
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input type="color" className="h-5 w-7 cursor-pointer bg-transparent" value={s.linkColors.out} onChange={(e) => s.setLinkColors({ out: e.target.value })} />
+              out of it
+            </label>
+            <button
+              className="text-zinc-500 hover:text-sky-300 disabled:opacity-40"
+              disabled={s.linkColors.in === DEFAULT_LINK_COLORS.in && s.linkColors.out === DEFAULT_LINK_COLORS.out}
+              onClick={() => s.setLinkColors(null)}
+            >
+              ↺ defaults
+            </button>
+          </div>
+          <label className="flex cursor-pointer items-start gap-2 rounded bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
+            <input type="checkbox" className="mt-1" checked={s.unhideStays} onChange={(e) => s.setUnhideStays(e.target.checked)} />
+            <span>
+              <span className="text-zinc-200">
+                <kbd>(</kbd> keeps the cursor where it is
+              </span>{' '}
+              <kbd>u</kbd>
+              <span className="block text-xs text-zinc-500">
+                Showing a note hidden with Space again leaves the cursor on the card you’re on, instead of jumping to the note that came back.
               </span>
             </span>
           </label>

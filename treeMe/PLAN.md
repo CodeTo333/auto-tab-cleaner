@@ -155,9 +155,11 @@ linked to the note behind it. Now the columns stay, but edges never cross cards:
 - **Tree layout setting** (Settings, `l` cycles; localStorage
   `treeme.layoutVersion`): pick how trees are drawn, `computeLayout(…, version)`.
   v1 Original (links straight card to card, may pass behind a card); v2 Links
-  around cards (links take the nearest gap, cards exactly where v1 puts them);
-  v3 Leaves on the outside; v4 Straight long links (default). New layout
-  changes get a new version here rather than replacing the old one.
+  around cards (links take the nearest gap, cards where v1 puts them unless a gap needs more room);
+  v3 Leaves on the outside; v4 Straight long links (default).
+  **Versioning rule:** small tweaks to how trees are drawn go into the newest
+  version (v4 for now); a big change in approach becomes a new version (v5,
+  v6, …), and the older ones stay selectable.
 - **v4 Straight long links:** a note whose nearest link skips columns (e.g. a
   flow root that only points two columns on) gets that link as a straight
   shot. Its placeholders are placed like cards (¾ row from a card, 0.4 from
@@ -172,8 +174,9 @@ linked to the note behind it. Now the columns stay, but edges never cross cards:
   Learn layer masks with a straight line to Edit dating profile photos.
 - **Highlight the cursor's links** (Settings, `h`; on by default; localStorage
   `treeme.hoverLinks`): the card the cursor is on (h/j/k/l, gg, G, …) lights
-  up its links, blue into it and green out of it, drawn on top; every other
-  link fades to 25%.
+  up its links, blue into it and green out of it by default (both colours can
+  be changed in Settings; localStorage `treeme.linkColors`), drawn on top;
+  every other link fades to 25%.
   The legend explains the colours while it's on.
 - Navigation ignores placeholders (they're never in `layers`, `pos` or
   `trees`); `j`/`k` order is unchanged. Back edges (loops) aren't routed.
@@ -210,7 +213,7 @@ share the cursor's parent.
 | `g1` / `g2` / `g3` | Tree / Search / Tags tab (`gt`/`gT` cycle) |
 | `.` | Show/hide completed |
 | `Space` | Hide the cursor's note for now (its spot stays empty, nothing moves); `.` never shows these |
-| `(` / `)` | Bring back the last note hidden with Space / hide it again (steps back and forward through them). The header "◌ N hidden ▾" dropdown lists every note hidden this session (newest first, rows stay put): tick / untick to hide / show, click a title to go there; show all, hide all again, clear shown |
+| `(` / `)` | Bring back the last note hidden with Space / hide it again (steps back and forward through them). The cursor jumps to the note that came back, or stays put with Settings → "`(` keeps the cursor where it is" (`u`, localStorage `treeme.unhideStays`). The header "◌ N hidden ▾" dropdown lists every note hidden this session (newest first, rows stay put): tick / untick to hide / show, click a title to go there; show all, hide all again, clear shown |
 | `/` | Tree tab: focus the filter box (Enter returns to the notes). Search tab: its box. Tags tab: tag search. `Ctrl+K` is the note search |
 | `n` / `N` | Next / previous match of the last search: a `Ctrl+K` pick or a filter confirmed with Enter (Search tab: its query), wrapping, with an "x of y" toast |
 | `gn` | New unlinked note (was `n`) |
@@ -380,6 +383,41 @@ going to the store:
 - Text only, formatted for a phone (one item per line, done items left out).
   Later, maybe: tick items off by replying.
 
+## 11f. Selection and saved views (future)
+
+- **Selection:** highlight several cards at once (a key toggles the cursor's
+  card, like marks but temporary; `Ctrl+A` selects every card on screen;
+  selecting a range with `V`-style visual mode later). Selected cards get a
+  clear outline; keys that act on one note (complete, tag, hide with Space,
+  delete) act on the whole selection.
+- **Save a view:** save what's on screen (the selection, or everything shown)
+  as a named view. A view stores the query, direction, focus / isolate,
+  `zs`, dragged offsets, layout version, cursor, which notes are selected,
+  and the Space-hidden state: both what's hidden and the `(` / `)` history,
+  so after loading it you can still step through what you hid back then.
+- **Views tab:** a tab (next to Tree / Search / Tags) listing saved views,
+  with j/k to pick, Enter to load, rename, duplicate, update from the current
+  screen, delete. Names are free text.
+- **Search:** saved views show up in search and the quick palette by name
+  (e.g. `view: groceries` or just typing the name), so loading one is a
+  couple of keys away.
+- Saved views and context stacks (§9) overlap; they may end up as one thing
+  (a context = a saved view + its stack).
+
+## 11g. Links and launchers (future)
+
+- **Links in notes and context stacks:** a note (or a context stack) can hold
+  a list of links: web URLs, and local files / folders (`file://` paths, or
+  through Tauri's shell open on desktop).
+- **Open all:** one button (and a key) opens every link in the note or stack
+  as browser tabs, e.g. everything needed to pick up a project. Each link
+  also gets its own button to open it alone.
+- Links show as a small list on the card / editor with their titles (fetched
+  or typed), and count in search (`has:link`).
+- The browser may block several pop-ups at once from a web page; the desktop
+  app (Phase 8) can open them without that limit, and is the only way to
+  open local files.
+
 ## 12. Phases
 
 | # | Deliverable |
@@ -399,3 +437,5 @@ going to the store:
 | 8 | Desktop: Tauri, global-hotkey transparent overlay, file/SQLite storage |
 | 9 | AI assistant: add notes by asking, fill in contents, plan a goal as a tree (§11d) |
 | 10 | Send to phone: text a note or list (e.g. groceries) by SMS / Google Voice (§11e) |
+| 11 | Selection (`Ctrl+A`), saved views with their hidden state, Views tab, views in search (§11f) |
+| 12 | Links in notes and context stacks, open all as tabs, local files on desktop (§11g) |

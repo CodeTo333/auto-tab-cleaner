@@ -12,6 +12,8 @@ import type { Context, DependencyGroup, Note, Tag } from '../core/types'
  *  - dogs depending on an animals tree (`#dogs && not #animals`)
  *  - #skills / #projects tag hierarchy, backlinks, a loop, completed notes
  *  - one context with a stack
+ *  - a big "Move to Japan" tree (~45 notes, 8 columns deep, links that skip
+ *    columns, shared prerequisites) for comparing layout versions
  */
 
 const BASE = Date.UTC(2026, 9, 1)
@@ -38,6 +40,7 @@ export const seedTags: Tag[] = [
   // Deliberately not nested under #animals, so `#dogs && not #animals` works.
   tag('dogs'),
   tag('context'),
+  tag('japan'),
 ]
 
 interface NoteSpec {
@@ -70,7 +73,7 @@ const note = (s: NoteSpec): Note => {
   } as Note
 }
 
-export const seedNotes: Note[] = [
+const baseNotes: Note[] = [
   // ── Tattoo (reads naturally in flow direction) ────────────────────────
   note({ id: 'get-job', title: 'Get a job', tags: ['career'], todo: 'Apply to **5 places** a week.' }),
   note({
@@ -205,6 +208,65 @@ export const seedNotes: Note[] = [
   }),
   note({ id: 'ctx-ps-3', title: 'Open questions', tags: ['photoshop', 'context'], body: '- Why does refine edge leave halos on hair?' }),
 ]
+
+// ── A big tree: Move to Japan (for comparing layout versions) ──────────
+const japanNotes: Note[] = [
+  note({ id: 'jp-move', title: 'Move to Japan', tags: ['japan'], deps: ['jp-visa', 'jp-job', 'jp-housing', 'jp-language', 'jp-finances', 'jp-pack', 'jp-driving'] }),
+  // Visa
+  note({ id: 'jp-visa', title: 'Get a work visa', deps: ['jp-coe', 'jp-passport'] }),
+  note({ id: 'jp-coe', title: 'Certificate of Eligibility', body: 'The employer applies; usually 1–3 months.', deps: ['jp-job-offer', 'jp-degree-docs'] }),
+  note({ id: 'jp-passport', title: 'Renew passport', deps: ['jp-photos'] }),
+  note({ id: 'jp-photos', title: 'Get passport photos', done: true }),
+  note({ id: 'jp-degree-docs', title: 'Get degree apostilled', deps: ['jp-transcript'] }),
+  note({ id: 'jp-transcript', title: 'Request official transcript' }),
+  // Job
+  note({ id: 'jp-job', title: 'Start the new job', deps: ['jp-job-offer', 'jp-visa'] }),
+  note({ id: 'jp-job-offer', title: 'Get a job offer', deps: ['jp-interviews'] }),
+  note({ id: 'jp-interviews', title: 'Pass interviews', deps: ['jp-applications', 'jp-mock', 'jp-culture'] }),
+  note({ id: 'jp-applications', title: 'Apply to 20 companies', deps: ['jp-resume', 'jp-portfolio', 'jp-companies'] }),
+  note({ id: 'jp-resume', title: 'Write a rirekisho (Japanese resume)', deps: ['jp-kanji'] }),
+  note({ id: 'jp-portfolio', title: 'Update portfolio site' }),
+  note({ id: 'jp-companies', title: 'List companies that sponsor visas', todo: '- [ ] TokyoDev\n- [ ] Japan Dev\n- [ ] LinkedIn' }),
+  note({ id: 'jp-mock', title: 'Do 3 mock interviews in Japanese', deps: ['jp-n4', 'jp-tutor'] }),
+  note({ id: 'jp-culture', title: 'Read about Japanese work culture' }),
+  // Language
+  note({ id: 'jp-language', title: 'Reach conversational Japanese', deps: ['jp-n3', 'jp-tutor-hours', 'jp-immersion'] }),
+  note({ id: 'jp-n3', title: 'Pass JLPT N3', deps: ['jp-n4', 'jp-grammar'] }),
+  note({ id: 'jp-n4', title: 'Pass JLPT N4', deps: ['jp-n5'] }),
+  note({ id: 'jp-n5', title: 'Pass JLPT N5', deps: ['jp-kana', 'jp-kanji'], done: true }),
+  note({ id: 'jp-kana', title: 'Learn hiragana & katakana', done: true }),
+  note({ id: 'jp-kanji', title: 'Learn 300 kanji', deps: ['jp-kana'] }),
+  note({ id: 'jp-grammar', title: 'Finish Genki II' }),
+  note({ id: 'jp-tutor', title: 'Find a tutor on italki' }),
+  note({ id: 'jp-tutor-hours', title: '50 hours with a tutor', deps: ['jp-tutor'] }),
+  note({ id: 'jp-immersion', title: 'Watch shows without subtitles' }),
+  // Money
+  note({ id: 'jp-finances', title: 'Have 6 months of savings', deps: ['jp-save', 'jp-sell-car', 'jp-taxes'] }),
+  note({ id: 'jp-save', title: 'Save $800 a month', deps: ['jp-budget'] }),
+  note({ id: 'jp-budget', title: 'Make a Tokyo budget', deps: ['jp-costs'] }),
+  note({ id: 'jp-costs', title: 'Research cost of living' }),
+  note({ id: 'jp-sell-car', title: 'Sell the car' }),
+  note({ id: 'jp-taxes', title: 'Plan US taxes abroad', body: 'Foreign earned income exclusion, FBAR.', deps: ['jp-costs'] }),
+  // Housing
+  note({ id: 'jp-housing', title: 'Sign a lease', deps: ['jp-area', 'jp-guarantor', 'jp-finances'] }),
+  note({ id: 'jp-area', title: 'Pick a neighborhood', deps: ['jp-commute', 'jp-budget'] }),
+  note({ id: 'jp-commute', title: 'Map the commute to the office', deps: ['jp-job-offer'] }),
+  note({ id: 'jp-guarantor', title: 'Find a guarantor company' }),
+  // Leaving
+  note({ id: 'jp-pack', title: 'Pack and ship', deps: ['jp-sell-stuff', 'jp-flight', 'jp-end-lease', 'jp-insurance'] }),
+  note({ id: 'jp-sell-stuff', title: 'Sell furniture' }),
+  note({ id: 'jp-flight', title: 'Book a one-way flight', deps: ['jp-visa'] }),
+  note({ id: 'jp-end-lease', title: 'Give notice on my lease', deps: ['jp-housing'] }),
+  note({ id: 'jp-insurance', title: 'Get travel insurance' }),
+  note({ id: 'jp-driving', title: 'Get an international driving permit' }),
+]
+
+export const seedNotes: Note[] = [...baseNotes, ...japanNotes]
+
+/** Trees added to existing data the first time the app loads after they were written. */
+export const seedExtras: Record<string, { notes: Note[]; tags: Tag[] }> = {
+  japan: { notes: japanNotes, tags: seedTags.filter((t) => t.id === 'japan') },
+}
 
 export const seedContexts: Context[] = [
   {

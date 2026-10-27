@@ -12,7 +12,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import { useEffect, useMemo, useRef } from 'react'
 import { availability, canvasPos, GAP_X, GAP_Y, type NoteId } from '../core'
-import { useStore } from '../store/store'
+import { useStore, type LinkColors } from '../store/store'
 import { activeQuery, getSurround, getView } from '../store/view'
 import { CARD_H, CARD_W, NoteCard, type NoteNode } from './NoteCard'
 import { RoutedEdge } from './RoutedEdge'
@@ -31,9 +31,6 @@ const EDGE_STYLE = {
   indirect: { stroke: 'rgb(113 113 122)', strokeWidth: 1.5, strokeDasharray: '5 4' },
   back: { stroke: 'rgb(245 158 11)', strokeWidth: 2 },
 }
-/** Links into / out of the card the cursor is on (Settings: highlight the cursor's links). */
-const HOVER_IN = 'rgb(56 189 248)'
-const HOVER_OUT = 'rgb(52 211 153)'
 
 function Tree() {
   const s = useStore()
@@ -99,7 +96,7 @@ function Tree() {
       layout.edges.map((e) => {
         const points = routeOf(e.from, e.to)
         // The cursor's card lights up its links and fades the rest.
-        const glow = !lit ? null : e.to === lit ? HOVER_IN : e.from === lit ? HOVER_OUT : undefined
+        const glow = !lit ? null : e.to === lit ? s.linkColors.in : e.from === lit ? s.linkColors.out : undefined
         const style =
           glow === null ? EDGE_STYLE[e.kind] : glow ? { ...EDGE_STYLE[e.kind], stroke: glow, strokeWidth: 2.5 } : { ...EDGE_STYLE[e.kind], opacity: 0.25 }
         return {
@@ -116,7 +113,7 @@ function Tree() {
           labelBgStyle: { fill: 'rgb(24 24 27)' },
         }
       }),
-    [layout, shift, offsets, lit],
+    [layout, shift, offsets, lit, s.linkColors],
   )
 
   const centerOn = (id: NoteId, minZoom: number) => {
@@ -249,7 +246,7 @@ function Tree() {
       >
         <Background color="rgb(39 39 42)" gap={24} />
         <Controls showInteractive={false} />
-        <Legend hover={s.hoverLinks} />
+        <Legend hover={s.hoverLinks ? s.linkColors : null} />
       </ReactFlow>
       <button
         className="absolute left-3 top-3 z-10 rounded bg-zinc-900/90 px-2 py-1 text-xs text-zinc-300 ring-1 ring-zinc-700 hover:bg-zinc-800 disabled:opacity-40"
@@ -263,7 +260,7 @@ function Tree() {
   )
 }
 
-function Legend({ hover }: { hover: boolean }) {
+function Legend({ hover }: { hover: LinkColors | null }) {
   const line = (style: { stroke: string; strokeDasharray?: string }) => (
     <svg width="28" height="8" className="shrink-0">
       <line x1="0" y1="4" x2="28" y2="4" stroke={style.stroke} strokeWidth="2" strokeDasharray={style.strokeDasharray} />
@@ -276,8 +273,8 @@ function Legend({ hover }: { hover: boolean }) {
       <div className="flex items-center gap-2">{line({ ...EDGE_STYLE.back, strokeDasharray: '5 4' })} closes a loop</div>
       {hover && (
         <>
-          <div className="flex items-center gap-2">{line({ stroke: HOVER_IN })} into the cursor’s card</div>
-          <div className="flex items-center gap-2">{line({ stroke: HOVER_OUT })} out of it</div>
+          <div className="flex items-center gap-2">{line({ stroke: hover.in })} into the cursor’s card</div>
+          <div className="flex items-center gap-2">{line({ stroke: hover.out })} out of it</div>
         </>
       )}
       <div className="pt-1 text-zinc-500">

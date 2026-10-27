@@ -355,14 +355,17 @@ function leavesOutside(cols: NoteId[][], children: Map<NoteId, NoteId[]>) {
  */
 function untangle(cols: NoteId[][], parents: Map<NoteId, NoteId[]>, children: Map<NoteId, NoteId[]>) {
   if (cols.reduce((n, col) => n + col.length, 0) > 120) return
-  const at = (l: number) => new Map(cols[l].map((id, i) => [id, i]))
+  // Each item's column and spot in it, kept up to date as items move.
+  const layer = new Map<NoteId, number>()
+  const spot = new Map<NoteId, number>()
+  const reindex = (l: number) => cols[l]?.forEach((id, i) => (layer.set(id, l), spot.set(id, i)))
+  cols.forEach((_, l) => reindex(l))
   /** Crossings between column l and l + 1. */
   const between = (l: number) => {
     if (l < 0 || l + 1 >= cols.length) return 0
-    const next = at(l + 1)
     const links: [number, number][] = []
     cols[l].forEach((id, i) => {
-      for (const c of children.get(id)!) if (next.has(c)) links.push([i, next.get(c)!])
+      for (const c of children.get(id)!) if (layer.get(c) === l + 1) links.push([i, spot.get(c)!])
     })
     let n = 0
     for (let a = 0; a < links.length; a++)
@@ -374,25 +377,56 @@ function untangle(cols: NoteId[][], parents: Map<NoteId, NoteId[]>, children: Ma
     const col = cols[l].filter((x) => x !== id)
     col.splice(to, 0, id)
     cols[l] = col
+    reindex(l)
   }
-  /** Puts `id` at the spot in column l with the fewest crossings near it. */
+  /** Crossings between u's links and v's (both in column l) when u sits above v. */
+  const pair = (l: number, u: NoteId, v: NoteId) => {
+    let n = 0
+    for (const [links, side] of [[children, l + 1], [parents, l - 1]] as const)
+      for (const a of links.get(u)!)
+        if (layer.get(a) === side) for (const b of links.get(v)!) if (layer.get(b) === side && spot.get(a)! > spot.get(b)!) n++
+    return n
+  }
+  /**
+   * Puts `id` at the spot in column l with the fewest crossings near it. Only
+   * its own links change, so slide it down the column one neighbour at a time
+   * and keep a running count.
+   */
   const settle = (l: number, id: NoteId) => {
-    let best = near(l)
-    let spot = cols[l].indexOf(id)
-    for (let to = 0; to < cols[l].length; to++) {
-      move(l, id, to)
-      const c = near(l)
-      if (c < best) [best, spot] = [c, to]
+    const rest = cols[l].filter((x) => x !== id)
+    const from = cols[l].indexOf(id)
+    let c = rest.reduce((n, y) => n + pair(l, id, y), 0)
+    let best = Infinity
+    let bestAt = from
+    const counts: number[] = []
+    for (let to = 0; to <= rest.length; to++) {
+      counts.push(c)
+      if (to < rest.length) c += pair(l, rest[to], id) - pair(l, id, rest[to])
     }
-    move(l, id, spot)
+    best = counts[from]
+    counts.forEach((n, to) => n < best && ([best, bestAt] = [n, to]))
+    move(l, id, bestAt)
   }
 
   for (let round = 0; round < 6; round++) {
     let better = false
     cols.forEach((_, l) => {
       for (const id of [...cols[l]]) {
+        // No placeholders to carry along: only its own links change.
+        const carried = [...children.get(id)!, ...parents.get(id)!].some((x) => isDummy(x) && Math.abs(layer.get(x)! - l) === 1)
+        if (!carried) {
+          const was = cols[l].indexOf(id)
+          settle(l, id)
+          if (cols[l].indexOf(id) !== was) better = true
+          continue
+        }
         const before = [cols[l - 1], cols[l], cols[l + 1]].map((c) => c && [...c])
-        const restore = (saved: (NoteId[] | undefined)[]) => [-1, 0, 1].forEach((d, i) => saved[i] && (cols[l + d] = [...saved[i]!]))
+        const restore = (saved: (NoteId[] | undefined)[]) =>
+          [-1, 0, 1].forEach((d, i) => {
+            if (!saved[i]) return
+            cols[l + d] = [...saved[i]!]
+            reindex(l + d)
+          })
         let best = near(l)
         let keep: (NoteId[] | undefined)[] | null = null
         for (let to = 0; to < cols[l].length; to++) {
