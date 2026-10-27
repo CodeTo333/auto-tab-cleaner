@@ -156,7 +156,15 @@ linked to the note behind it. Now the columns stay, but edges never cross cards:
   `treeme.layoutVersion`): pick how trees are drawn, `computeLayout(…, version)`.
   v1 Original (links straight card to card, may pass behind a card); v2 Links
   around cards (links take the nearest gap, cards where v1 puts them unless a gap needs more room);
-  v3 Leaves on the outside; v4 Straight long links (default).
+  v3 Leaves on the outside; v3.1 Compact; v4 Straight long links (default).
+- **v3.1 Compact:** v3's order and gap routing, but cards are placed with
+  v4's two-way packing (`placeStraight` on cards only): each card moves up
+  or down toward everything it links to and every column packs tight. v3's
+  placement only ever pushed cards down, so a leaf (nothing to its right to
+  pull it) was left where the first pass put it while the rest of its column
+  slid away. Japan tree, goal: the driving permit went from 7 rows above Move
+  to Japan to 1.5, and the tree from 15.2 rows tall to 9.0. Never taller
+  than v3 (tested).
   **Versioning rule:** small tweaks to how trees are drawn go into the newest
   version (v4 for now); a big change in approach becomes a new version (v5,
   v6, …), and the older ones stay selectable.

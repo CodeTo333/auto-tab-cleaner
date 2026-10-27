@@ -10,7 +10,7 @@ const layoutsFor = (v: LayoutVersion): [string, Layout][] =>
     [`v${v} ${d}, all`, computeLayout(graph, all, d, v)] as [string, Layout],
     [`v${v} ${d}, open`, computeLayout(graph, open, d, v)] as [string, Layout],
   ])
-const layouts = [...layoutsFor(3), ...layoutsFor(4)]
+const layouts = [...layoutsFor(3), ...layoutsFor(3.1), ...layoutsFor(4)]
 const routed = [...layoutsFor(2), ...layouts]
 const ROW = CARD_H + GAP_Y
 
@@ -101,5 +101,21 @@ describe('links that skip columns (§5b)', () => {
     // Notes that also link to the next column keep their row: the roadmap chain stays level.
     const chain = ['treeme-p0', 'treeme-p1', 'treeme-p2', 'treeme-v1'].map(y)
     for (const v of chain) expect(v).toBeCloseTo(chain[0], 5)
+  })
+})
+
+describe('v3.1 compact', () => {
+  const jp = new Set([...open].filter((id) => id.startsWith('jp-')))
+  it('keeps a leaf by the note it links to (Japan tree, goal: the driving permit next to Move to Japan)', () => {
+    const v3 = computeLayout(graph, jp, 'goal', 3)
+    const c = computeLayout(graph, jp, 'goal', 3.1)
+    const gap = (l: Layout) => Math.abs(l.pos.get('jp-driving')!.y - l.pos.get('jp-move')!.y)
+    expect(gap(v3)).toBeGreaterThan(5)
+    expect(gap(c)).toBeLessThan(2)
+  })
+  it('is never taller than v3', () => {
+    const height = (l: Layout) => Math.max(...[...l.pos.values()].map((p) => p.y)) + 1
+    for (const vis of [all, open, jp])
+      for (const d of ['flow', 'goal'] as Direction[]) expect(height(computeLayout(graph, vis, d, 3.1))).toBeLessThanOrEqual(height(computeLayout(graph, vis, d, 3)) + 1e-9)
   })
 })

@@ -20,6 +20,11 @@ const LAYOUTS: { v: LayoutVersion; name: string; desc: string }[] = [
     desc: 'As v2, and leaf notes (nothing to their right) move to the top or bottom of their column, never between lines that go on.',
   },
   {
+    v: 3.1,
+    name: 'Compact',
+    desc: 'As v3, but cards move up or down toward the notes they link to and columns pack tight, so nothing floats far from the rest (a leaf sits right by the note it links to).',
+  },
+  {
     v: 4,
     name: 'Straight long links',
     desc: 'As v3, but a link that skips columns gets its own row in each column it passes, lined up with the notes at both ends, so it runs straight across instead of weaving through gaps.',
@@ -129,7 +134,7 @@ export function SettingsOverlay() {
       else if (t === 'V') s.setScreenNav(!useStore.getState().screenNav)
       else if (t === 'h') s.setHoverLinks(!useStore.getState().hoverLinks)
       else if (t === 'u') s.setUnhideStays(!useStore.getState().unhideStays)
-      else if (t === 'l') s.setLayoutVersion(((useStore.getState().layoutVersion % LAYOUTS.length) + 1) as LayoutVersion)
+      else if (t === 'l') s.setLayoutVersion(LAYOUTS[(LAYOUTS.findIndex((x) => x.v === useStore.getState().layoutVersion) + 1) % LAYOUTS.length].v)
       else if (t === 'Escape' || t === 'q' || t === ',') s.toggleSettings()
     }
     window.addEventListener('keydown', onKey, true)
@@ -230,7 +235,7 @@ export function SettingsOverlay() {
                 {LAYOUTS.map((l) => (
                   <option key={l.v} value={l.v}>
                     v{l.v} · {l.name}
-                    {l.v === LAYOUTS.length ? ' (newest)' : ''}
+                    {l === LAYOUTS[LAYOUTS.length - 1] ? ' (newest)' : ''}
                   </option>
                 ))}
               </select>

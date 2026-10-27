@@ -489,7 +489,7 @@ export const useStore = create<State>((set, get) => {
     hoverLinks: readLocal(HOVER_LINKS_KEY, true, (raw) => raw !== 'false'),
     linkColors: readLocal(LINK_COLORS_KEY, DEFAULT_LINK_COLORS, (raw) => ({ ...DEFAULT_LINK_COLORS, ...JSON.parse(raw) })),
     unhideStays: readLocal(UNHIDE_STAYS_KEY, false, (raw) => raw === 'true'),
-    layoutVersion: readLocal(LAYOUT_VERSION_KEY, 4 as LayoutVersion, (raw) => ([1, 2, 3, 4].includes(Number(raw)) ? (Number(raw) as LayoutVersion) : 4)),
+    layoutVersion: readLocal(LAYOUT_VERSION_KEY, 4 as LayoutVersion, (raw) => ([1, 2, 3, 3.1, 4].includes(Number(raw)) ? (Number(raw) as LayoutVersion) : 4)),
     keyOverrides: readLocal(KEYS_KEY, {}, (raw) => JSON.parse(raw) as Record<string, string>),
     pendingComplete: null,
     pendingCycle: null,

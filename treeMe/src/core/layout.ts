@@ -42,7 +42,7 @@ export interface Layout {
  *    straight shot: a row of its own in each column it passes, lined up with
  *    the cards at both ends. Other long links take gaps as in 3.
  */
-export type LayoutVersion = 1 | 2 | 3 | 4
+export type LayoutVersion = 1 | 2 | 3 | 3.1 | 4
 
 const TREE_GAP = 0.6
 /**
@@ -255,6 +255,9 @@ export function computeLayout(graph: Graph, visible: Set<NoteId>, direction: Dir
     // v4: as v3, but the long links of notes with nothing in the next column
     // are placed like cards (a row each), lined up with both ends, so they run
     // straight; the other long links still take gaps.
+    // v3.1: as v3, but cards are placed compactly: each moves up or down
+    // toward everything it links to and columns pack tight, so a leaf sits
+    // right by its parent instead of where the first pass left it.
     let cards: NoteId[][]
     if (version >= 3) {
       orderColumns(cols, routeParents, routeChildren)
@@ -272,7 +275,7 @@ export function computeLayout(graph: Graph, visible: Set<NoteId>, direction: Dir
       const rest = cols.map((col) => col.filter((id) => isDummy(id) && !straight.has(id)))
       routeThroughGaps(rest, placed, y, routeParents, true)
     } else {
-      y = placeColumns(cards, parents, children)
+      y = version === 3.1 ? placeStraight(cards, parents, children) : placeColumns(cards, parents, children)
       routeThroughGaps(cols, cards, y, routeParents, version === 2)
     }
 
