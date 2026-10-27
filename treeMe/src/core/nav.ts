@@ -2,7 +2,8 @@ import { CARD_H, CARD_W } from './arrange'
 
 type Point = { x: number; y: number }
 import type { Layout } from './layout'
-import type { NoteId } from './types'
+import type { Graph } from './graph'
+import type { Direction, NoteId } from './types'
 
 export type Motion =
   /** h: one column left (the note you came from, else a parent there, else the nearest note). */
@@ -21,7 +22,7 @@ export type Motion =
   /** } / {: root of the next / previous tree. */
   | 'nextTree'
   | 'prevTree'
-  /** ] / [: next / previous leaf (no children) in the cursor's tree, top to bottom, wrapping. */
+  /** ] / [: next / previous leaf (no children) clockwise around the cursor's tree (see leafRing). */
   | 'nextLeaf'
   | 'prevLeaf'
   /** H / L: the leftmost / rightmost column of the cursor's tree, nearest in height. */
@@ -161,13 +162,9 @@ export function navigate(layout: Layout, state: NavState, motion: Motion, count?
 
     case 'nextLeaf':
     case 'prevLeaf': {
-      const tree = layout.trees.find((t) => t.includes(cursor)) ?? []
-      const leaves = tree.filter((id) => !layout.children.get(id)!.length).sort((a, b) => cmpPos(layout, a, b))
-      if (!leaves.length) break
-      for (let i = 0; i < n; i++) {
-        if (motion === 'nextLeaf') cursor = leaves.find((id) => cmpPos(layout, id, cursor) > 0) ?? leaves[0]
-        else cursor = [...leaves].reverse().find((id) => cmpPos(layout, id, cursor) < 0) ?? leaves[leaves.length - 1]
-      }
+      // Without the store's memory of a cycle, being on a leaf counts as a ] cycle.
+      const onLeaf = !layout.children.get(cursor)!.length
+      cursor = stepLeaves(layout, cursor, motion === 'nextLeaf' ? 1 : -1, n, onLeaf ? 1 : null)?.at ?? cursor
       trail = []
       break
     }
@@ -195,12 +192,6 @@ export function navigate(layout: Layout, state: NavState, motion: Motion, count?
   return { cursor, trail, memory }
 }
 
-/** Reading order on screen: top to bottom, then left to right. */
-function cmpPos(layout: Layout, a: NoteId, b: NoteId): number {
-  const pa = layout.pos.get(a)!
-  const pb = layout.pos.get(b)!
-  return pa.y - pb.y || pa.layer - pb.layer
-}
 
 /** The topmost note in a tree's first column. */
 function topRoot(layout: Layout, tree: NoteId[]): NoteId {
@@ -362,4 +353,129 @@ export function stepRing(hub: NoteId, ring: NoteId[], at: NoteId, steps: number)
   const all = [hub, ...ring]
   const i = Math.max(0, all.indexOf(at))
   return all[(((i + steps) % all.length) + all.length) % all.length]
+}
+
+type RingKey = [number, number, number]
+const cmpKey = (a: RingKey, b: RingKey) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+
+/**
+ * ] / [: the leaves (no children) of the cursor's tree in a clockwise ring
+ * around it: the top leaves column by column left to right (each column top
+ * to bottom), then the right edge top to bottom, then the bottom leaves
+ * column by column right to left (each column bottom to top), and round.
+ * A leaf is a top leaf when nothing that goes on (a card with children, or a
+ * link passing through) sits above it in its column, else a bottom leaf. A
+ * column of nothing but leaves is the right edge when it's the last one;
+ * elsewhere (only without passing links, v1) it splits at the tree's middle.
+ */
+export function leafRing(
+  layout: Layout,
+  cursor: NoteId,
+  /** Cards that count as leaves although they have links on (softLeaves). */
+  extra: Set<NoteId> = new Set(),
+): { ring: NoteId[]; key: (id: NoteId) => RingKey; half: (id: NoteId) => 'top' | 'right' | 'bottom' } {
+  const isLeaf = (id: NoteId) => !layout.children.get(id)!.length || extra.has(id)
+  const tree = layout.trees.find((t) => t.includes(cursor)) ?? []
+  const inTree = new Set(tree)
+  const ys = tree.map((id) => layout.pos.get(id)!.y)
+  const mid = (Math.min(...ys) + Math.max(...ys)) / 2
+  const last = Math.max(...tree.map((id) => layout.pos.get(id)!.layer))
+  // Per column, the highest row of something that goes on.
+  const firstThrough = new Map<number, number>()
+  const through = (layer: number, y: number) => firstThrough.set(layer, Math.min(firstThrough.get(layer) ?? Infinity, y))
+  for (const id of tree) if (!isLeaf(id)) through(layout.pos.get(id)!.layer, layout.pos.get(id)!.y)
+  for (const [k, route] of layout.routes) {
+    const from = k.slice(0, k.indexOf('->'))
+    if (inTree.has(from) && !isLeaf(from)) for (const p of route) through(p.layer, p.y)
+  }
+  const half = (id: NoteId) => {
+    const p = layout.pos.get(id)!
+    const top = firstThrough.get(p.layer)
+    if (top === undefined) return p.layer === last ? 'right' : p.y <= mid ? 'top' : 'bottom'
+    return p.y < top ? 'top' : 'bottom'
+  }
+  const key = (id: NoteId): RingKey => {
+    const p = layout.pos.get(id)!
+    const h = half(id)
+    return h === 'top' ? [0, p.layer, p.y] : h === 'right' ? [1, 0, p.y] : [2, -p.layer, -p.y]
+  }
+  const ring = tree.filter(isLeaf).sort((a, b) => cmpKey(key(a), key(b)))
+  return { ring, key, half }
+}
+
+/**
+ * ] / [ (`key` 1 / -1, pressed `count` times). Starting out, ] goes to the
+ * topmost leaf directly above the cursor, else in the nearest column to the
+ * right with leaves above it; [ to the bottommost leaf directly below, else in
+ * the nearest column to the left with leaves below. With none of those, the
+ * next leaf clockwise after the cursor's own place on the ring. From there
+ * either key goes on clockwise (] heads right along the top, [ left along the
+ * bottom), so the key that started a cycle steps forward and the other one
+ * steps back. Mid-cycle, `cycle` is the key that started it.
+ */
+export function stepLeaves(
+  layout: Layout,
+  cursor: NoteId,
+  key: 1 | -1,
+  count: number,
+  cycle: 1 | -1 | null,
+  extra?: Set<NoteId>,
+): { at: NoteId; cycle: 1 | -1 } | null {
+  const { ring, key: ringKey, half } = leafRing(layout, cursor, extra)
+  if (!ring.length || count < 1) return null
+  const wrap = (i: number) => ring[((i % ring.length) + ring.length) % ring.length]
+  const i = cycle ? ring.indexOf(cursor) : -1
+  if (cycle && i >= 0) return { at: wrap(i + (key === cycle ? count : -count)), cycle }
+
+  const at = layout.pos.get(cursor)!
+  const up = key > 0
+  const fits = ring.filter((id) => {
+    const p = layout.pos.get(id)!
+    return up ? half(id) !== 'bottom' && p.layer >= at.layer && p.y < at.y : half(id) !== 'top' && p.layer <= at.layer && p.y > at.y
+  })
+  let start: number
+  if (fits.length) {
+    // Nearest column that way, then its top- / bottommost leaf.
+    const pick = fits.reduce((best, id) => {
+      const p = layout.pos.get(id)!
+      const b = layout.pos.get(best)!
+      const nearer = up ? p.layer < b.layer : p.layer > b.layer
+      return nearer || (p.layer === b.layer && (up ? p.y < b.y : p.y > b.y)) ? id : best
+    })
+    start = ring.indexOf(pick)
+  } else {
+    const k = ringKey(cursor)
+    start = Math.max(0, ring.findIndex((id) => id !== cursor && cmpKey(ringKey(id), k) > 0))
+  }
+  return { at: wrap(start + count - 1), cycle: key }
+}
+
+/**
+ * Cards whose links on are all dashed and only pass through completed
+ * (hidden) notes: nothing left before them, so they count as leaves too
+ * (Settings → Leaves). E.g. Pass JLPT N4, whose only dependency, N5, is done:
+ * its dashed link to Learn 300 kanji runs through N5.
+ */
+export function softLeaves(graph: Graph, layout: Layout, visible: Set<NoteId>, direction: Direction): Set<NoteId> {
+  const forward = direction === 'flow' ? graph.dependents : graph.deps
+  const kinds = new Map<NoteId, Set<string>>()
+  for (const e of layout.edges) if (e.kind !== 'back') (kinds.get(e.from) ?? kinds.set(e.from, new Set()).get(e.from)!).add(e.kind)
+  const out = new Set<NoteId>()
+  for (const id of layout.pos.keys()) {
+    const k = kinds.get(id)
+    if (!layout.children.get(id)!.length || !k || k.has('direct')) continue
+    // Every hidden note the dashed links pass through has to be done.
+    const seen = new Set<NoteId>()
+    const stack = [...forward.get(id)!].filter((n) => n !== id && !visible.has(n))
+    let done = true
+    while (stack.length && done) {
+      const h = stack.pop()!
+      if (seen.has(h)) continue
+      seen.add(h)
+      if (graph.notes.get(h)?.status !== 'done') done = false
+      for (const n of forward.get(h) ?? []) if (n !== id && !visible.has(n)) stack.push(n)
+    }
+    if (done) out.add(id)
+  }
+  return out
 }

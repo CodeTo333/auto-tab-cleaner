@@ -1,4 +1,4 @@
-import { compileQuery, computeLayout, dependencySubtree, filterTagRows, surroundLayout, tagRows, withoutGhosts, treeContaining, type Layout, type NoteId, type Surround, type TagRow } from '../core'
+import { compileQuery, computeLayout, dependencySubtree, filterTagRows, softLeaves, surroundLayout, tagRows, withoutGhosts, treeContaining, type Layout, type NoteId, type Surround, type TagRow } from '../core'
 import type { State } from './store'
 
 export interface View {
@@ -15,7 +15,7 @@ let cache: { inputs: unknown[]; view: View } | null = null
 
 /** Everything about what's shown except the notes themselves; changing any of it ends lingering. */
 export const viewKey = (s: State) =>
-  JSON.stringify([s.tab, activeQuery(s), s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.direction, s.markedOnly, s.layoutVersion])
+  JSON.stringify([s.tab, activeQuery(s), s.tagMatch, s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.direction, s.markedOnly, s.layoutVersion])
 
 /**
  * The visible notes and their layout, shared by the tree view and the vim
@@ -25,10 +25,10 @@ export function getView(s: State): View {
   const query = activeQuery(s)
   const marksOn = s.markedOnly ? s.marks : null
   const linger = s.lingering.view === viewKey(s) ? s.lingering.ids : null
-  const inputs = [s.graph, s.tagIndex, s.effectiveTags, query, s.tab === 'search', s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.focusOthers ? s.marks : null, s.focusKeep, s.direction, marksOn, linger, s.tempHidden, s.layoutVersion]
+  const inputs = [s.graph, s.tagIndex, s.effectiveTags, s.tagMatch, query, s.tab === 'search', s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.focusOthers ? s.marks : null, s.focusKeep, s.direction, marksOn, linger, s.tempHidden, s.layoutVersion]
   if (cache && cache.inputs.every((v, i) => v === inputs[i])) return cache.view
 
-  const match = compileQuery(query, { graph: s.graph, tags: s.tagIndex, effectiveTags: s.effectiveTags })
+  const match = compileQuery(query, { graph: s.graph, tags: s.tagIndex, effectiveTags: s.effectiveTags, tagMatch: s.tagMatch })
   // The search tab shows nothing until there's something to search for.
   let ids = s.tab === 'search' && !query.trim() ? [] : [...s.graph.notes.keys()].filter(match)
   // Focus as root: the note and everything it depends on. With gf, only the
@@ -80,6 +80,15 @@ const memo = <T,>(inputsOf: (s: State) => unknown[], compute: (s: State) => T) =
 
 /** The tag browser's rows. */
 export const getTagRows = memo((s) => [s.tagIndex, s.tagFilter], (s): TagRow[] => filterTagRows(tagRows(s.tagIndex), s.tagFilter))
+
+/** Cards that count as leaves although their dashed links go on, through completed notes only. */
+export const getSoftLeaves = memo(
+  (s) => [getView(s), s.graph, s.direction],
+  (s): Set<NoteId> => {
+    const { layout, visible } = getView(s)
+    return softLeaves(s.graph, layout, visible, s.direction)
+  },
+)
 
 /** zs: where the trees move to ring the surrounded one, or null when it's off. */
 export const getSurround = memo(

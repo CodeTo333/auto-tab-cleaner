@@ -96,6 +96,7 @@ export default function App() {
           <QueryInput
             key="filter"
             ref={filterInput}
+            tagHints
             className="max-w-xl flex-1"
             value={s.query}
             onChange={s.setQuery}
@@ -110,6 +111,7 @@ export default function App() {
           <QueryInput
             key="search"
             ref={searchInput}
+            tagHints
             className="max-w-xl flex-1"
             value={s.searchQuery}
             onChange={s.setSearchQuery}

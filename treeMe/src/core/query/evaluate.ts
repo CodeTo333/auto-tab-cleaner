@@ -1,6 +1,6 @@
 import type { Graph } from '../graph'
 import { availability } from '../status'
-import { normalizeTagName, tagWithDescendants, type TagIndex } from '../tags'
+import { normalizeTagName, resolveTags, tagWithDescendants, type TagIndex, type TagMatch } from '../tags'
 import type { Note, NoteId, TagId } from '../types'
 import { parseQuery, type QueryNode } from './parse'
 
@@ -8,6 +8,8 @@ export interface QueryContext {
   graph: Graph
   tags: TagIndex
   effectiveTags: Map<NoteId, Set<TagId>>
+  /** How forgiving `#tag` is (default standard). */
+  tagMatch?: TagMatch
 }
 
 export type Matcher = (id: NoteId) => boolean
@@ -38,9 +40,10 @@ export function compileQuery(query: string | QueryNode, ctx: QueryContext): Matc
       case 'all':
         return () => true
       case 'tag': {
-        const tag = ctx.tags.byName.get(normalizeTagName(node.name))
-        if (!tag) return () => false
-        const accepted = tagWithDescendants(ctx.tags, tag.id)
+        // Exact name, else the closest tags (#jpan finds #japan).
+        const tags = resolveTags(ctx.tags, node.name, ctx.tagMatch)
+        if (!tags.length) return () => false
+        const accepted = new Set(tags.flatMap((t) => [...tagWithDescendants(ctx.tags, t.id)]))
         return (id) => {
           for (const t of ctx.effectiveTags.get(id) ?? []) if (accepted.has(t)) return true
           return false

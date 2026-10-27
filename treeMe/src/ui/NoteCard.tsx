@@ -12,6 +12,10 @@ export type NoteNodeData = {
   selected: boolean
   /** `{` / `}` are cycling through this card's links. */
   hub?: boolean
+  /** Available, but not counted as a leaf (Settings → Leaves off): drawn per Settings. */
+  softLook?: 'dashed' | 'plain'
+  /** Colour of the "available" badge, when it's shown. */
+  badge?: string
   marked: boolean
   onToggleDone(): void
   onTodoChange(todo: string): void
@@ -25,14 +29,14 @@ const BORDER: Record<Availability, string> = {
 }
 
 export const NoteCard = memo(function NoteCard({ data }: NodeProps<NoteNode>) {
-  const { note, availability, tagNames, selected, hub, marked } = data
+  const { note, availability, tagNames, selected, hub, softLook, badge, marked } = data
   const done = availability === 'done'
 
   return (
     <div
       style={{ width: CARD_W, height: CARD_H }}
       className={`flex flex-col overflow-hidden rounded-md border bg-zinc-900 px-2.5 py-2 text-left shadow ${
-        marked ? 'border-amber-400' : BORDER[availability]
+        marked ? 'border-amber-400' : softLook === 'dashed' ? 'border-dashed border-sky-600' : softLook === 'plain' ? BORDER.blocked : BORDER[availability]
       } ${
         selected ? 'ring-2 ring-sky-400' : hub ? 'ring-[3px] ring-violet-400 ring-offset-2 ring-offset-zinc-950' : ''
       } ${availability === 'blocked' ? 'opacity-70' : ''}`}
@@ -49,6 +53,15 @@ export const NoteCard = memo(function NoteCard({ data }: NodeProps<NoteNode>) {
         <div className={`line-clamp-2 flex-1 text-sm font-medium leading-snug ${done ? 'text-zinc-500 line-through' : ''}`}>
           {note.title ? <Markdown inline source={note.title} /> : <em className="text-zinc-500">untitled</em>}
         </div>
+        {badge && availability === 'available' && (
+          <span
+            className="shrink-0 rounded border px-1 text-[10px] leading-4"
+            style={{ color: badge, borderColor: badge, backgroundColor: `${badge}1f` }}
+            title="Available: everything it depends on is done"
+          >
+            available
+          </span>
+        )}
         {marked && (
           <span className="shrink-0 text-xs text-amber-400" title="Marked ( m ) · M shows only marked notes">
             ★

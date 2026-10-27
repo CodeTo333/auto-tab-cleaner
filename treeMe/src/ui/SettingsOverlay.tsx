@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { LayoutVersion } from '../core'
-import { DEFAULT_LINK_COLORS, useStore, type Tab } from '../store/store'
+import type { LayoutVersion, TagMatch } from '../core'
+import { DEFAULT_AVAILABLE_BADGE, DEFAULT_LINK_COLORS, useStore, type SoftLeafLook, type Tab } from '../store/store'
 import { allBindings, keyProblems, prettyKeys, SEQUENCE_TIMEOUT, TAB_ORDER, token, type ActiveBinding, type Binding } from './keymap'
 
 const GROUPS: Binding['group'][] = ['Move', 'Notes', 'View', 'History', 'Search', 'Tags']
@@ -28,6 +28,21 @@ const LAYOUTS: { v: LayoutVersion; name: string; desc: string }[] = [
     v: 4,
     name: 'Straight long links',
     desc: 'As v3, but a link that skips columns gets its own row in each column it passes, lined up with the notes at both ends, so it runs straight across instead of weaving through gaps.',
+  },
+]
+
+/** How forgiving #tag is in the filter, search and palette. */
+const TAG_MATCHES: { v: TagMatch; name: string; desc: string }[] = [
+  { v: 'exact', name: 'Exact', desc: 'Only a tag with exactly that name: #jpan finds nothing.' },
+  {
+    v: 'standard',
+    name: 'Standard',
+    desc: 'An exact name wins; else tags starting with it, else containing it, else a typo or two (#jpan → #japan), or its letters in order when most of the name is typed (#phtshp → #photoshop).',
+  },
+  {
+    v: 'loose',
+    name: 'Loose',
+    desc: 'As standard, but letters in order count from just 2 letters (#jp → #japan, #ps → #photoshop) and longer names allow 3 typos. Finds more, sometimes tags you didn’t mean; the box shows how each #word was read.',
   },
 ]
 
@@ -134,6 +149,9 @@ export function SettingsOverlay() {
       else if (t === 'V') s.setScreenNav(!useStore.getState().screenNav)
       else if (t === 'h') s.setHoverLinks(!useStore.getState().hoverLinks)
       else if (t === 'u') s.setUnhideStays(!useStore.getState().unhideStays)
+      else if (t === 'e') s.setSoftLeaves(!useStore.getState().softLeaves)
+      else if (t === 'a') s.setAvailableBadge({ on: !useStore.getState().availableBadge.on })
+      else if (t === 't') s.setTagMatch(TAG_MATCHES[(TAG_MATCHES.findIndex((x) => x.v === useStore.getState().tagMatch) + 1) % TAG_MATCHES.length].v)
       else if (t === 'l') s.setLayoutVersion(LAYOUTS[(LAYOUTS.findIndex((x) => x.v === useStore.getState().layoutVersion) + 1) % LAYOUTS.length].v)
       else if (t === 'Escape' || t === 'q' || t === ',') s.toggleSettings()
     }
@@ -157,7 +175,7 @@ export function SettingsOverlay() {
           <div className="flex items-baseline justify-between gap-4">
             <h2 className="text-base font-semibold">Settings</h2>
             <span className="text-xs text-zinc-500">
-              <kbd>j</kbd>/<kbd>k</kbd> pick · <kbd>Enter</kbd> rebind · <kbd>x</kbd> unbind · <kbd>r</kbd> default · <kbd>v</kbd>/<kbd>V</kbd> navigation · <kbd>l</kbd> layout · <kbd>h</kbd> cursor links · <kbd>u</kbd> ( keeps cursor · <kbd>/</kbd> search · <kbd>Esc</kbd> close
+              <kbd>j</kbd>/<kbd>k</kbd> pick · <kbd>Enter</kbd> rebind · <kbd>x</kbd> unbind · <kbd>r</kbd> default · <kbd>v</kbd>/<kbd>V</kbd> navigation · <kbd>l</kbd> layout · <kbd>t</kbd> tag matching · <kbd>e</kbd> leaves · <kbd>a</kbd> available badge · <kbd>h</kbd> cursor links · <kbd>u</kbd> ( keeps cursor · <kbd>/</kbd> search · <kbd>Esc</kbd> close
             </span>
           </div>
           <label className="flex cursor-pointer items-start gap-2 rounded bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
@@ -241,6 +259,83 @@ export function SettingsOverlay() {
               </select>
               <span className="mt-1 block text-xs text-zinc-500">{LAYOUTS.find((l) => l.v === s.layoutVersion)!.desc}</span>
             </div>
+          </div>
+          <div className="flex items-start gap-3 rounded bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
+            <label className="shrink-0 pt-0.5 text-zinc-200" htmlFor="tag-match">
+              Tag matching <kbd>t</kbd>
+            </label>
+            <div className="min-w-0 flex-1">
+              <select
+                id="tag-match"
+                className="w-full rounded bg-zinc-900 px-2 py-1 outline-none ring-1 ring-zinc-700 focus:ring-sky-500"
+                value={s.tagMatch}
+                onChange={(e) => s.setTagMatch(e.target.value as TagMatch)}
+              >
+                {TAG_MATCHES.map((m) => (
+                  <option key={m.v} value={m.v}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+              <span className="mt-1 block text-xs text-zinc-500">{TAG_MATCHES.find((m) => m.v === s.tagMatch)!.desc}</span>
+            </div>
+          </div>
+          <label className="flex cursor-pointer items-start gap-2 rounded bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
+            <input type="checkbox" className="mt-1" checked={s.softLeaves} onChange={(e) => s.setSoftLeaves(e.target.checked)} />
+            <span>
+              <span className="text-zinc-200">Count notes with nothing left before them as leaves</span> <kbd>e</kbd>
+              <span className="block text-xs text-zinc-500">
+                For <kbd>[</kbd> / <kbd>]</kbd>: a note whose links on are all dashed and only pass through completed (hidden) notes counts as a
+                leaf, e.g. Pass JLPT N4, whose dashed link to Learn 300 kanji runs through the finished N5. Off: only notes with no links on.
+              </span>
+            </span>
+          </label>
+          <div className={`flex items-start gap-3 rounded bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800 ${s.softLeaves ? 'opacity-50' : ''}`}>
+            <label className="shrink-0 pt-0.5 text-zinc-200" htmlFor="soft-leaf-look">
+              Available but not a leaf
+            </label>
+            <div className="min-w-0 flex-1">
+              <select
+                id="soft-leaf-look"
+                className="w-full rounded bg-zinc-900 px-2 py-1 outline-none ring-1 ring-zinc-700 focus:ring-sky-500 disabled:cursor-not-allowed"
+                value={s.softLeafLook}
+                disabled={s.softLeaves}
+                onChange={(e) => s.setSoftLeafLook(e.target.value as SoftLeafLook)}
+              >
+                <option value="dashed">Dashed blue border</option>
+                <option value="plain">No blue border</option>
+                <option value="same">Blue border like other available notes</option>
+              </select>
+              <span className="mt-1 block text-xs text-zinc-500">
+                {s.softLeaves
+                  ? 'Only used while the setting above is off: those notes are leaves now, so they look like any available note.'
+                  : 'How notes like Pass JLPT N4 look while they don’t count as leaves, so they stand apart from the leaves [ / ] go to.'}
+              </span>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded bg-zinc-950 px-3 py-2 text-xs text-zinc-400 ring-1 ring-zinc-800">
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" checked={s.availableBadge.on} onChange={(e) => s.setAvailableBadge({ on: e.target.checked })} />
+              <span className="text-sm text-zinc-200">“available” badge</span> <kbd>a</kbd>
+            </label>
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input type="color" className="h-5 w-7 cursor-pointer bg-transparent" value={s.availableBadge.color} onChange={(e) => s.setAvailableBadge({ color: e.target.value })} />
+              colour
+            </label>
+            <span
+              className="rounded border px-1 text-[10px] leading-4"
+              style={{ color: s.availableBadge.color, borderColor: s.availableBadge.color, backgroundColor: `${s.availableBadge.color}1f` }}
+            >
+              available
+            </span>
+            <button
+              className="text-zinc-500 hover:text-sky-300 disabled:opacity-40"
+              disabled={s.availableBadge.color === DEFAULT_AVAILABLE_BADGE.color}
+              onClick={() => s.setAvailableBadge({ color: DEFAULT_AVAILABLE_BADGE.color })}
+            >
+              ↺ default
+            </button>
+            <span className="basis-full text-zinc-500">On every card you can do now (everything it depends on is done).</span>
           </div>
           <h3 className="pt-1 text-xs uppercase tracking-wide text-zinc-500">Keys</h3>
           <div className="flex gap-2">

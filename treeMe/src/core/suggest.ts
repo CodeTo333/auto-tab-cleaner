@@ -1,4 +1,4 @@
-import { normalizeTagName, type TagIndex } from './tags'
+import { normalizeTagName, tagFit, type TagIndex, type TagMatch } from './tags'
 import type { Tag } from './types'
 
 export interface TagSuggestion {
@@ -18,9 +18,10 @@ const BOUNDARY = /[\s()"]/
 
 /**
  * Tag completions for the `#word` under the caret, or null if the caret isn't
- * in one. Prefix matches come first, then substring matches.
+ * in one. Prefix matches come first, then substring matches, then close
+ * misspellings (closest first; how close depends on `mode`).
  */
-export function tagSuggestions(input: string, caret: number, index: TagIndex): TagSuggestions | null {
+export function tagSuggestions(input: string, caret: number, index: TagIndex, mode: TagMatch = 'standard'): TagSuggestions | null {
   let start = caret
   while (start > 0 && !BOUNDARY.test(input[start - 1])) start--
   let end = caret
@@ -31,16 +32,16 @@ export function tagSuggestions(input: string, caret: number, index: TagIndex): T
   if (hash === -1 || hash >= caret || !/^[-!]*$/.test(input.slice(start, hash))) return null
 
   const partial = normalizeTagName(input.slice(hash + 1, caret))
-  const prefix: TagSuggestion[] = []
-  const substring: TagSuggestion[] = []
+  const fits: { item: TagSuggestion; fit: number }[] = []
   for (const tag of index.byId.values()) {
     const name = normalizeTagName(tag.name)
-    const item = { tag, path: tagPath(index, tag) }
-    if (name.startsWith(partial)) prefix.push(item)
-    else if (name.includes(partial)) substring.push(item)
+    // An empty partial (just "#") offers every tag; an exact name sorts with the other prefix matches.
+    // Completing still offers names starting with / containing what's typed in exact mode.
+    const fit = partial ? (mode === 'exact' ? (name.startsWith(partial) ? 1 : name.includes(partial) ? 2 : null) : tagFit(partial, name, mode)) : 1
+    if (fit !== null) fits.push({ item: { tag, path: tagPath(index, tag) }, fit: Math.max(fit, 1) })
   }
-  const byName = (a: TagSuggestion, b: TagSuggestion) => a.tag.name.localeCompare(b.tag.name)
-  return { range: [hash, end], partial, items: [...prefix.sort(byName), ...substring.sort(byName)] }
+  fits.sort((a, b) => a.fit - b.fit || a.item.tag.name.localeCompare(b.item.tag.name))
+  return { range: [hash, end], partial, items: fits.map((f) => f.item) }
 }
 
 /** Replaces the suggestion range with `#name ` and returns the new value and caret. */

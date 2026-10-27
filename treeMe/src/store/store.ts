@@ -41,18 +41,20 @@ import {
   searchNotes,
   navigateVisual,
   linkRing,
+  stepLeaves,
   stepRing,
   CARD_H,
   CARD_W,
   canvasPos,
   type Layout,
   type LayoutVersion,
+  type TagMatch,
   surroundPos,
 } from '../core'
 import { createDexieRepository } from '../data/dexieRepo'
 import type { Repository, Snapshot } from '../data/repository'
 import { seedContexts, seedExtras, seedNotes, seedTags } from '../data/seed'
-import { getSurround, getTagRows, getView, viewKey } from './view'
+import { getSoftLeaves, getSurround, getTagRows, getView, viewKey } from './view'
 
 const repo: Repository = createDexieRepository()
 
@@ -162,10 +164,20 @@ export interface State extends Derived {
   hoverLinks: boolean
   /** Colours of the cursor's links: into it, out of it. Kept in this browser. */
   linkColors: LinkColors
+  /** `[` / `]` also count cards whose dashed links only pass through completed notes as leaves. Kept in this browser. */
+  softLeaves: boolean
+  /** With softLeaves off, how those cards' available (blue) border looks. Kept in this browser. */
+  softLeafLook: SoftLeafLook
+  /** An "available" badge on cards you can do now, and its colour. Kept in this browser. */
+  availableBadge: { on: boolean; color: string }
+  /** How forgiving `#tag` is in queries (Settings → Tag matching). Kept in this browser. */
+  tagMatch: TagMatch
   /** `(` shows the note again but leaves the cursor where it is. Kept in this browser. */
   unhideStays: boolean
   /** `{` / `}`: cycling through the links of `hub`; the cursor is on `at`. */
   linkCycle: { hub: NoteId; at: NoteId } | null
+  /** `]` / `[` put the cursor on leaf `at`, in a cycle the key `by` started (1 = ], -1 = [). */
+  leafCycle: { at: NoteId; by: 1 | -1 } | null
   pendingComplete: NoteId | null
   pendingCycle: PendingCycle | null
   /** Note waiting on the delete confirmation (Shift+X). */
@@ -218,6 +230,8 @@ export interface State extends Derived {
   cycleLinks(steps: number): void
   /** Ends a `{` / `}` cycle where the cursor is; false if none was going. */
   endLinkCycle(): boolean
+  /** `]` (1) / `[` (-1), `count` times: the leaves around the cursor's tree. */
+  cycleLeaves(key: 1 | -1, count: number): void
   setLastSearch(query: string): void
   /** n / N: the next / previous match of the last search (in the Search tab, its query). */
   searchNext(dir: 1 | -1, count?: number): void
@@ -248,6 +262,10 @@ export interface State extends Derived {
   /** Change one of the cursor's link colours; null puts both back. */
   setLinkColors(colors: Partial<LinkColors> | null): void
   setUnhideStays(on: boolean): void
+  setTagMatch(mode: TagMatch): void
+  setSoftLeaves(on: boolean): void
+  setSoftLeafLook(look: SoftLeafLook): void
+  setAvailableBadge(badge: Partial<State['availableBadge']>): void
   showToast(text: string): void
 
   /** Completes `id`, asking first (exception / cascade) if it's blocked. */
@@ -345,6 +363,13 @@ const LAYOUT_VERSION_KEY = 'treeme.layoutVersion'
 const HOVER_LINKS_KEY = 'treeme.hoverLinks'
 const LINK_COLORS_KEY = 'treeme.linkColors'
 const UNHIDE_STAYS_KEY = 'treeme.unhideStays'
+const TAG_MATCH_KEY = 'treeme.tagMatch'
+const SOFT_LEAVES_KEY = 'treeme.softLeaves'
+const SOFT_LEAF_LOOK_KEY = 'treeme.softLeafLook'
+const AVAILABLE_BADGE_KEY = 'treeme.availableBadge'
+/** dashed: a dashed blue border; plain: no blue border; same: blue like any available card. */
+export type SoftLeafLook = 'dashed' | 'plain' | 'same'
+export const DEFAULT_AVAILABLE_BADGE = { on: true, color: '#22c55e' }
 const EXTRAS_KEY = 'treeme.seedExtras'
 export interface LinkColors {
   in: string
@@ -501,9 +526,14 @@ export const useStore = create<State>((set, get) => {
     hoverLinks: readLocal(HOVER_LINKS_KEY, true, (raw) => raw !== 'false'),
     linkColors: readLocal(LINK_COLORS_KEY, DEFAULT_LINK_COLORS, (raw) => ({ ...DEFAULT_LINK_COLORS, ...JSON.parse(raw) })),
     unhideStays: readLocal(UNHIDE_STAYS_KEY, false, (raw) => raw === 'true'),
+    softLeaves: readLocal(SOFT_LEAVES_KEY, true, (raw) => raw !== 'false'),
+    softLeafLook: readLocal(SOFT_LEAF_LOOK_KEY, 'dashed' as SoftLeafLook, (raw) => (['dashed', 'plain', 'same'].includes(raw) ? (raw as SoftLeafLook) : 'dashed')),
+    availableBadge: readLocal(AVAILABLE_BADGE_KEY, DEFAULT_AVAILABLE_BADGE, (raw) => ({ ...DEFAULT_AVAILABLE_BADGE, ...JSON.parse(raw) })),
+    tagMatch: readLocal(TAG_MATCH_KEY, 'standard' as TagMatch, (raw) => (['exact', 'standard', 'loose'].includes(raw) ? (raw as TagMatch) : 'standard')),
     layoutVersion: readLocal(LAYOUT_VERSION_KEY, 4 as LayoutVersion, (raw) => ([1, 2, 3, 3.1, 4].includes(Number(raw)) ? (Number(raw) as LayoutVersion) : 4)),
     keyOverrides: readLocal(KEYS_KEY, {}, (raw) => JSON.parse(raw) as Record<string, string>),
     linkCycle: null,
+    leafCycle: null,
     pendingComplete: null,
     pendingCycle: null,
     pendingDelete: null,
@@ -592,7 +622,7 @@ export const useStore = create<State>((set, get) => {
       get().persistOffsets()
     },
     setDirection: (direction) => set({ direction, trail: [], navMemory: {} }),
-    select: (id) => set({ selectedId: id, trail: [], panelOpen: id !== null, linkCycle: null }),
+    select: (id) => set({ selectedId: id, trail: [], panelOpen: id !== null, linkCycle: null, leafCycle: null }),
 
     nav(motion, count) {
       const s = get()
@@ -618,7 +648,7 @@ export const useStore = create<State>((set, get) => {
         }
         next = navigateVisual(layout, from, motion, count, { posOf, order: sur ? sur.order : layout.trees, everywhere: s.screenNav })
       } else next = navigate(layout, from, motion, count)
-      set({ selectedId: next.cursor, trail: next.trail, navMemory: next.memory, linkCycle: null })
+      set({ selectedId: next.cursor, trail: next.trail, navMemory: next.memory, linkCycle: null, leafCycle: null })
     },
     openPanel: (focusTitle) =>
       set((s) => (s.selectedId ? { panelOpen: true, editFocus: focusTitle ? s.editFocus + 1 : s.editFocus } : {})),
@@ -693,6 +723,18 @@ export const useStore = create<State>((set, get) => {
       const name = titleOf(s.graph.notes.get(hub))
       get().showToast(next === hub ? `Back on ${name} (${ring.length} links)` : `Links of ${name}: ${ring.indexOf(next) + 1} / ${ring.length}`)
     },
+    cycleLeaves(key, count) {
+      const s = get()
+      // Like any move, it ends a { / } cycle first.
+      if (get().endLinkCycle()) return
+      const { layout } = getView(s)
+      const from = s.selectedId
+      if (!from || !layout.pos.has(from)) return s.nav('down')
+      const extra = s.softLeaves ? getSoftLeaves(s) : undefined
+      const next = stepLeaves(layout, from, key, count, s.leafCycle?.at === from ? s.leafCycle.by : null, extra)
+      if (!next) return
+      set({ selectedId: next.at, trail: [], leafCycle: { at: next.at, by: next.cycle } })
+    },
     endLinkCycle() {
       const s = get()
       if (!cycleHub(s)) return false
@@ -703,6 +745,7 @@ export const useStore = create<State>((set, get) => {
     jumpTo: (id) =>
       set((s) => ({
         linkCycle: null,
+        leafCycle: null,
         selectedId: id,
         trail: [],
         panelOpen: true,
@@ -799,6 +842,23 @@ export const useStore = create<State>((set, get) => {
       const linkColors = colors ? { ...get().linkColors, ...colors } : DEFAULT_LINK_COLORS
       writeLocal(LINK_COLORS_KEY, JSON.stringify(linkColors))
       set({ linkColors })
+    },
+    setSoftLeaves: (softLeaves) => {
+      writeLocal(SOFT_LEAVES_KEY, String(softLeaves))
+      set({ softLeaves })
+    },
+    setSoftLeafLook: (softLeafLook) => {
+      writeLocal(SOFT_LEAF_LOOK_KEY, softLeafLook)
+      set({ softLeafLook })
+    },
+    setAvailableBadge: (badge) => {
+      const availableBadge = { ...get().availableBadge, ...badge }
+      writeLocal(AVAILABLE_BADGE_KEY, JSON.stringify(availableBadge))
+      set({ availableBadge })
+    },
+    setTagMatch: (tagMatch) => {
+      writeLocal(TAG_MATCH_KEY, tagMatch)
+      set({ tagMatch })
     },
     setUnhideStays: (unhideStays) => {
       writeLocal(UNHIDE_STAYS_KEY, String(unhideStays))
@@ -1000,6 +1060,7 @@ export const selectQueryContext = (s: State): QueryContext => ({
   graph: s.graph,
   tags: s.tagIndex,
   effectiveTags: s.effectiveTags,
+  tagMatch: s.tagMatch,
 })
 
 // Lingering ends for good once the view changes (even if it changes back).

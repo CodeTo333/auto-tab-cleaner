@@ -15,6 +15,7 @@ const SECTIONS: { title: string; examples: Example[] }[] = [
       { query: '"knife skills"', what: 'Quotes keep a phrase together' },
       { query: '#photoshop', what: 'Notes with the tag, inherited from a goal, or a tag nested under it' },
       { query: '#skills', what: 'Everything under #skills: #photoshop and #cooking notes as well' },
+      { query: '#jpan', what: 'Close is enough: a name that isn’t exact finds the nearest tags (here #japan); the box shows how it was read' },
     ],
   },
   {

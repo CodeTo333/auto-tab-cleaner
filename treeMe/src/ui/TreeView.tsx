@@ -13,7 +13,7 @@ import '@xyflow/react/dist/style.css'
 import { useEffect, useMemo, useRef } from 'react'
 import { availability, canvasPos, GAP_X, GAP_Y, type NoteId } from '../core'
 import { cycleHub, useStore, type LinkColors } from '../store/store'
-import { activeQuery, getSurround, getView } from '../store/view'
+import { activeQuery, getSoftLeaves, getSurround, getView } from '../store/view'
 import { CARD_H, CARD_W, NoteCard, type NoteNode } from './NoteCard'
 import { RoutedEdge } from './RoutedEdge'
 
@@ -47,6 +47,7 @@ function Tree() {
 
   // zs: whole trees move so the surrounded one sits in the middle and the rest ring it.
   const sur = useStore(getSurround)
+  const soft = useStore(getSoftLeaves)
   const shift = sur?.shift
 
   /** Computed spot (plus the zs shift), used for dragging offsets. */
@@ -77,13 +78,15 @@ function Tree() {
             tagNames: note.tags.map((t) => s.tagIndex.byId.get(t)?.name ?? t),
             selected: id === s.selectedId,
             hub: id === cycling,
+            softLook: !s.softLeaves && s.softLeafLook !== 'same' && soft.has(id) && availability(s.graph, id) === 'available' ? s.softLeafLook : undefined,
+            badge: s.availableBadge.on ? s.availableBadge.color : undefined,
             marked: !!s.marks[id],
             onToggleDone: () => s.toggleDone(id),
             onTodoChange: (todo: string) => void s.updateNote(id, { todo }),
           },
         }
       }),
-    [layout, shift, offsets, s.graph, s.tagIndex, s.selectedId, s.marks, cycling],
+    [layout, shift, offsets, s.graph, s.tagIndex, s.selectedId, s.marks, cycling, soft, s.softLeaves, s.softLeafLook, s.availableBadge],
   )
 
   // Links that skip columns go through the gaps the layout kept for them,

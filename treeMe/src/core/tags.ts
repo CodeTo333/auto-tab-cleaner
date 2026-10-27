@@ -10,6 +10,89 @@ export function normalizeTagName(name: string): string {
   return name.replace(/^#/, '').trim().toLowerCase()
 }
 
+/** Edit distance with swaps of neighbouring letters counted as one edit (typos like "jpaan"). */
+export function typoDistance(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)))
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1)
+    }
+  return d[a.length][b.length]
+}
+
+/** Whether `typed`'s letters all appear in `name`, in order ("jpn" in "japan"). */
+const inOrder = (typed: string, name: string) => {
+  let i = 0
+  for (const ch of name) if (ch === typed[i]) i++
+  return i === typed.length
+}
+
+/**
+ * How forgiving `#tag` is (Settings → Tag matching):
+ *  - exact: only a tag with exactly that name.
+ *  - standard: else names starting with it, else containing it, else a typo
+ *    (two from 5 letters) or its letters in order when most of the name was typed.
+ *  - loose: as standard, but letters in order count from 2 letters ("#jp" →
+ *    #japan) however short, and up to three typos on longer names.
+ */
+export type TagMatch = 'exact' | 'standard' | 'loose'
+
+const IN_ORDER = 10
+
+/**
+ * How well a typed tag name fits a tag: 0 exact, 1 the name starts with it, 2
+ * contains it, 3 + typos for a close miss, IN_ORDER for its letters in order,
+ * null for no match (see TagMatch).
+ */
+export function tagFit(typed: string, name: string, mode: TagMatch = 'standard'): number | null {
+  if (!typed) return null
+  if (name === typed) return 0
+  if (mode === 'exact') return null
+  if (name.startsWith(typed)) return 1
+  if (name.includes(typed)) return 2
+  const loose = mode === 'loose'
+  if (typed.length < (loose ? 2 : 3)) return null
+  const typos = typoDistance(typed, name)
+  const allowed = typed.length >= 8 && loose ? 3 : typed.length >= 5 ? 2 : typed.length >= 3 ? 1 : 0
+  if (typos <= allowed) return 3 + typos
+  // Letters in order ("phtshp"); standard wants most of the name typed. All
+  // such names fit equally (after any typo match), so #ps finds every p…s tag.
+  if (inOrder(typed, name) && (loose || typed.length >= name.length / 2)) return IN_ORDER
+  return null
+}
+
+/**
+ * The tags `#typed` stands for: the tag with exactly that name, or else every
+ * tag that fits best (all names starting with it, else all containing it,
+ * else the closest misspellings). Empty if nothing is close.
+ */
+export function resolveTags(index: TagIndex, typed: string, mode: TagMatch = 'standard'): Tag[] {
+  const name = normalizeTagName(typed)
+  const exact = index.byName.get(name)
+  if (exact) return [exact]
+  let best = Infinity
+  let found: Tag[] = []
+  for (const tag of index.byId.values()) {
+    const fit = tagFit(name, normalizeTagName(tag.name), mode)
+    if (fit === null || fit > best) continue
+    if (fit < best) [best, found] = [fit, []]
+    found.push(tag)
+  }
+  return found.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Every `#word` in a query that isn't a tag's exact name, with the tags it was read as. */
+export function looseTagMatches(query: string, index: TagIndex, mode: TagMatch = 'standard'): { typed: string; tags: Tag[] }[] {
+  const out: { typed: string; tags: Tag[] }[] = []
+  for (const m of query.matchAll(/(?:^|[\s(!-])#([^\s()"]+)/g)) {
+    const typed = normalizeTagName(m[1])
+    if (index.byName.has(typed) || out.some((x) => x.typed === typed)) continue
+    out.push({ typed, tags: resolveTags(index, typed, mode) })
+  }
+  return out
+}
+
 export function buildTagIndex(tags: Iterable<Tag>): TagIndex {
   const byId = new Map<TagId, Tag>()
   const byName = new Map<string, Tag>()

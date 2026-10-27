@@ -13,7 +13,7 @@ const MAX_RESULTS = 30
 export function Palette() {
   const s = useStore()
   const mode = s.palette!
-  const ctx = useMemo(() => selectQueryContext(s), [s.graph, s.tagIndex, s.effectiveTags])
+  const ctx = useMemo(() => selectQueryContext(s), [s.graph, s.tagIndex, s.effectiveTags, s.tagMatch])
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
 
@@ -54,6 +54,7 @@ export function Palette() {
         <div className="mb-2 text-xs text-zinc-400">{title}</div>
         <QueryInput
           autoFocus
+          tagHints
           value={query}
           onChange={(v) => {
             setQuery(v)

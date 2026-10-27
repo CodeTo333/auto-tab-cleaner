@@ -77,6 +77,20 @@ Context { id, name, query, viewType, direction, cursor, focusRoot?, stack: NoteI
 - Syntax:
   - Tags: `#tag`. Words/`"phrases"` search title/todo/body and tag names
     (so `money` also finds `#money` notes).
+  - Tags are forgiving (`resolveTags` in `core/tags.ts`): an exact name means
+    that tag; otherwise every tag starting with what was typed, else every tag
+    containing it, else the closest misspellings (1 typo, 2 from 5 letters,
+    swapped letters count as one) or names with its letters in order when
+    most of the name was typed. `#jpan` → `#japan`, `#phtshp` → `#photoshop`.
+    That's the **Standard** mode of Settings → Tag matching (`t`;
+    localStorage `treeme.tagMatch`). **Exact** takes only exact names (the
+    old behaviour). **Loose** also takes letters in order from just 2 letters
+    (`#jp` → `#japan`), and 3 typos on names of 8+ letters; every
+    letters-in-order match counts the same, so `#ps` finds `#photoshop` and
+    `#projects`.
+    The filter, search and palette boxes say how a loose `#word` was read
+    ("#jpan → #japan", or "no tag like #zzzz"), and `#` autocomplete offers
+    the same matches.
   - AND: space, `&&` or `and`.
   - OR: `||` or `or`.
   - NOT: `not`, `!` or a leading `-`.
@@ -214,7 +228,7 @@ share the cursor's parent.
 | `J` / `K` | Down/up among notes with the same parent |
 | `gg` / `G` | Top/bottom of the column |
 | `H` / `L` | Leftmost / rightmost column of the cursor's tree (nearest note in height) |
-| `]` / `[` | Next/previous leaf (note with no children) in the cursor's tree, top to bottom, wrapping |
+| `]` / `[` | Cycle the leaves (notes with no children) of the cursor's tree in a clockwise ring (`leafRing` / `stepLeaves` in `core/nav.ts`): the top leaves column by column left to right (each column top to bottom), then the right edge top to bottom, then the bottom leaves right to left (each column bottom to top), and round. A leaf is a top leaf when nothing that goes on (a card with children, or a link passing through) sits above it in its column, else a bottom leaf; a column of only leaves is the right edge when it is the last one. Settings → "Count notes with nothing left before them as leaves" (`e`, on by default; `treeme.softLeaves`): a card whose links on are all dashed and pass only through completed hidden notes (`softLeaves` in `core/nav.ts`, e.g. Pass JLPT N4 via the finished N5) counts as a leaf. With it off, those cards' available border is drawn per "Available but not a leaf" (dashed blue, default; no blue; or the same blue; `treeme.softLeafLook`). `]` starts at the topmost leaf directly above the cursor, else in the nearest column to the right with a leaf above; `[` at the bottommost leaf directly below, else in the nearest column to the left with one below. From there both go on clockwise (`]` right along the top, `[` left along the bottom, up the left side, right along the top); the key that started the cycle steps forward and the other steps back. The store remembers the leaf it put the cursor on and which key started (`leafCycle`), so a leaf reached any other way starts afresh; takes a count |
 | `}` / `{` | Cycle through the cards linked to the cursor's card, in a ring around it: `}` clockwise from the top right (right side top to bottom, then left side bottom to top), `{` counter-clockwise from the top left; after the last one it comes back to the card itself, then round again; takes a count. While cycling, the card it started on keeps a violet outline and its links stay lit (even with the highlight setting off), the link to the current card drawn thicker; a toast shows "Links of X: 3 / 7". While cycling, the first movement key (h/j/k/l, gg, G, H/L, n/N, …) or `Esc` only ends the cycle and leaves the cursor on the card it's on; the next press moves as usual. A click or search jump also ends it (`linkRing` / `stepRing` in `core/nav.ts`) |
 | `gj` / `gk` | Next/previous tree (were `}` / `{`) |
 | `Enter` | Edit |
@@ -392,6 +406,13 @@ going to the store:
   number and service credentials live in Settings.
 - Text only, formatted for a phone (one item per line, done items left out).
   Later, maybe: tick items off by replying.
+
+## 11e2. Available badge
+
+Cards you can do now (everything they depend on is done, the blue-bordered
+ones) show a small "available" badge next to the title. Settings: on/off
+(`a`, on by default) and its colour (green by default); localStorage
+`treeme.availableBadge`.
 
 ## 11f. Selection and saved views (future)
 

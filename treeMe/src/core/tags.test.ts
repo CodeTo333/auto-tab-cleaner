@@ -4,7 +4,11 @@ import {
   addTagParent,
   buildGraph,
   buildTagIndex,
+  compileQuery,
   computeEffectiveTags,
+  looseTagMatches,
+  resolveTags,
+  tagSuggestions,
   deleteTag,
   filterTagRows,
   listMove,
@@ -80,5 +84,78 @@ describe('listMove', () => {
     expect(listMove(items, 'a', 'last')).toBe('d')
     expect(listMove(items, 'a', 'last', 2)).toBe('b')
     expect(listMove(items, 'b', 'left')).toBe('b')
+  })
+})
+
+describe('fuzzy #tags', () => {
+  const names = (typed: string) => resolveTags(index, typed).map((t) => t.name)
+  it('an exact name wins over longer names it starts', () => {
+    expect(names('dogs')).toEqual(['dogs'])
+    expect(names('#Japan')).toEqual(['japan'])
+  })
+  it('else every tag starting with it, else containing it', () => {
+    expect(names('ja')).toEqual(['japan'])
+    expect(names('s')).toEqual(['school', 'skills'])
+    expect(names('shop')).toEqual(['photoshop'])
+  })
+  it('else close misspellings and letters in order', () => {
+    expect(names('jpan')).toEqual(['japan'])
+    expect(names('jaapn')).toEqual(['japan'])
+    expect(names('photshop')).toEqual(['photoshop'])
+    expect(names('phtshp')).toEqual(['photoshop'])
+    expect(names('dgo')).toEqual([]) // two edits on a 3-letter word is too far
+    expect(names('zzzz')).toEqual([])
+    expect(names('xy')).toEqual([])
+  })
+  it('the filter uses it: #jpan shows the Japan tree, and the box says how it was read', () => {
+    const graph = buildGraph(seedNotes)
+    const ctx = { graph, tags: index, effectiveTags: computeEffectiveTags(graph) }
+    const hits = (q: string) => seedNotes.filter((n) => compileQuery(q, ctx)(n.id)).map((n) => n.id)
+    expect(hits('#jpan')).toEqual(hits('#japan'))
+    expect(hits('#jpan')).toContain('jp-move')
+    // Exact names still mean exactly that tag.
+    expect(new Set(hits('#dogs && not #animals'))).toEqual(new Set(['dog-adopt', 'dog-find', 'dog-pick-breed', 'dog-breeds']))
+    expect(looseTagMatches('#jpan or #dogs -#zzzz', index).map((m) => [m.typed, m.tags.map((t) => t.name)])).toEqual([
+      ['jpan', ['japan']],
+      ['zzzz', []],
+    ])
+  })
+  it('autocomplete offers misspelled matches too', () => {
+    expect(tagSuggestions('#jpan', 5, index)!.items.map((i) => i.tag.name)).toEqual(['japan'])
+    expect(tagSuggestions('#pho', 4, index)!.items[0].tag.name).toBe('photoshop')
+  })
+})
+
+describe('tag matching modes', () => {
+  const names = (typed: string, mode: 'exact' | 'standard' | 'loose') => resolveTags(index, typed, mode).map((t) => t.name)
+  it('exact only takes exact names', () => {
+    expect(names('japan', 'exact')).toEqual(['japan'])
+    expect(names('ja', 'exact')).toEqual([])
+    expect(names('jpan', 'exact')).toEqual([])
+  })
+  it('loose takes 2 letters in order, which standard does not', () => {
+    expect(names('jp', 'standard')).toEqual([])
+    expect(names('jp', 'loose')).toEqual(['japan'])
+    expect(names('ps', 'loose')).toEqual(['photoshop', 'projects'])
+    expect(names('phsp', 'standard')).toEqual([])
+    expect(names('phsp', 'loose')).toEqual(['photoshop'])
+  })
+  it('every mode still prefers exact, then prefix', () => {
+    for (const mode of ['standard', 'loose'] as const) {
+      expect(names('dogs', mode)).toEqual(['dogs'])
+      expect(names('ja', mode)).toEqual(['japan'])
+    }
+  })
+  it('the query follows the mode', () => {
+    const graph = buildGraph(seedNotes)
+    const base = { graph, tags: index, effectiveTags: computeEffectiveTags(graph) }
+    const count = (q: string, tagMatch: 'exact' | 'standard' | 'loose') => seedNotes.filter((n) => compileQuery(q, { ...base, tagMatch })(n.id)).length
+    expect(count('#jp', 'standard')).toBe(0)
+    expect(count('#jp', 'loose')).toBe(count('#japan', 'exact'))
+    expect(count('#jpan', 'exact')).toBe(0)
+  })
+  it('autocomplete in exact mode still completes prefixes', () => {
+    expect(tagSuggestions('#ja', 3, index, 'exact')!.items.map((i) => i.tag.name)).toEqual(['japan'])
+    expect(tagSuggestions('#jp', 3, index, 'loose')!.items.map((i) => i.tag.name)).toEqual(['japan'])
   })
 })

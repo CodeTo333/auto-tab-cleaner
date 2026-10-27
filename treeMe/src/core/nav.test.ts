@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { seedNotes } from '../data/seed'
-import { buildGraph, CARD_H, CARD_W, computeLayout, emptyNav, linkRing, navigate, stepRing, navigateVisual, surroundLayout, surroundPos, withoutGhosts, type Motion, type NavState, type NoteId } from './index'
+import { buildGraph, CARD_H, CARD_W, computeLayout, emptyNav, leafRing, linkRing, navigate, softLeaves, stepLeaves, stepRing, navigateVisual, surroundLayout, surroundPos, withoutGhosts, type Motion, type NavState, type NoteId } from './index'
 
 const graph = buildGraph(seedNotes)
 const open = new Set(seedNotes.filter((n) => n.status === 'open').map((n) => n.id))
@@ -84,23 +84,20 @@ describe('vim navigation', () => {
     expect(run(at(roots[0]), ['last', 2]).cursor).toBe(roots[1])
   })
 
-  it('] / [ cycle through the leaves of the cursor’s tree', () => {
+  it('] / [ go round every leaf of the cursor’s tree and back', () => {
     const tree = flow.trees.find((t) => t.includes('get-job'))!
     const leaves = tree.filter((id) => !flow.children.get(id)!.length)
     expect(leaves.length).toBeGreaterThan(1)
-    const seen = new Set<NoteId>()
-    let s = at('get-job')
+    const seen: NoteId[] = []
+    let s = run(at('get-job'), 'nextLeaf')
     for (let i = 0; i < leaves.length; i++) {
+      seen.push(s.cursor!)
       s = run(s, 'nextLeaf')
-      seen.add(s.cursor!)
     }
     expect([...seen].sort()).toEqual([...leaves].sort())
-    // One more wraps to the first leaf again; [ goes back.
-    const first = run(at('get-job'), 'nextLeaf').cursor!
-    expect(run(s, 'nextLeaf').cursor).toBe(first)
-    const second = run(at(first), 'nextLeaf').cursor!
-    expect(run(at(second), 'prevLeaf').cursor).toBe(first)
-    expect(run(at(first), 'prevLeaf').cursor).toBe(s.cursor)
+    // Round once more: back at the first; [ walks the same ring backward.
+    expect(s.cursor).toBe(seen[0])
+    expect(run(at(seen[1]), 'prevLeaf').cursor).toBe(seen[0])
   })
 
   it('H / L go to the first / last column of the cursor’s tree', () => {
@@ -230,5 +227,125 @@ describe('{ / } link ring', () => {
     expect(stepRing('hub', ring, 'hub', 5)).toBe('hub')
     expect(stepRing('hub', ring, 'r2', 5)).toBe('r2')
     expect(stepRing('hub', [], 'hub', 1)).toBeNull()
+  })
+})
+
+describe('] / [ leaf ring (Japan tree, goal view)', () => {
+  const jp = new Set([...open].filter((id) => id.startsWith('jp-')))
+  const L = computeLayout(graph, jp, 'goal', 4)
+  const { ring, half } = leafRing(L, 'jp-move')
+  const pos = (id: NoteId) => L.pos.get(id)!
+  it('runs clockwise: top half left to right (each column top down), right side down, bottom half right to left (each column bottom up)', () => {
+    const top = ring.filter((id) => half(id) === 'top')
+    const right = ring.filter((id) => half(id) === 'right')
+    const bottom = ring.filter((id) => half(id) === 'bottom')
+    expect(ring).toEqual([...top, ...right, ...bottom])
+    for (let i = 1; i < top.length; i++) {
+      const [a, b] = [pos(top[i - 1]), pos(top[i])]
+      expect(a.layer < b.layer || (a.layer === b.layer && a.y < b.y)).toBe(true)
+    }
+    for (let i = 1; i < right.length; i++) expect(pos(right[i]).y).toBeGreaterThan(pos(right[i - 1]).y)
+    for (let i = 1; i < bottom.length; i++) {
+      const [a, b] = [pos(bottom[i - 1]), pos(bottom[i])]
+      expect(a.layer > b.layer || (a.layer === b.layer && a.y > b.y)).toBe(true)
+    }
+    expect(right.length).toBeGreaterThan(0)
+    expect(top.length).toBeGreaterThan(0)
+    expect(bottom.length).toBeGreaterThan(0)
+  })
+  it('] starts at the topmost leaf above, else in the nearest column to the right with one above', () => {
+    for (const from of [...L.pos.keys()].filter((id) => jp.has(id))) {
+      const next = stepLeaves(L, from, 1, 1, null)!.at
+      const above = ring.filter((id) => half(id) !== 'bottom' && pos(id).layer >= pos(from).layer && pos(id).y < pos(from).y)
+      if (!above.length) continue
+      const col = Math.min(...above.map((id) => pos(id).layer))
+      const want = above.filter((id) => pos(id).layer === col).sort((a, b) => pos(a).y - pos(b).y)[0]
+      expect(next, from).toBe(want)
+    }
+  })
+  it('[ starts at the bottommost leaf below, else in the nearest column to the left with one below', () => {
+    for (const from of [...L.pos.keys()].filter((id) => jp.has(id))) {
+      const next = stepLeaves(L, from, -1, 1, null)!.at
+      const below = ring.filter((id) => half(id) !== 'top' && pos(id).layer <= pos(from).layer && pos(id).y > pos(from).y)
+      if (!below.length) continue
+      const col = Math.max(...below.map((id) => pos(id).layer))
+      const want = below.filter((id) => pos(id).layer === col).sort((a, b) => pos(b).y - pos(a).y)[0]
+      expect(next, from).toBe(want)
+    }
+  })
+  it('after starting, both go clockwise: ] right along the top, [ left along the bottom; the other key steps back', () => {
+    const go = (from: NoteId, key: 1 | -1, cycle: 1 | -1 | null) => stepLeaves(L, from, key, 1, cycle)!
+    // ] from Pass JLPT N3: up, then on to the right.
+    const a = go('jp-n3', 1, null)
+    expect(a.cycle).toBe(1)
+    const a2 = go(a.at, 1, a.cycle)
+    expect(a2.at).toBe(ring[(ring.indexOf(a.at) + 1) % ring.length])
+    expect(go(a2.at, -1, 1).at).toBe(a.at)
+    // [ from Pass JLPT N3: the bottommost leaf below it, then left along the bottom.
+    const b = go('jp-n3', -1, null)
+    expect(b.at).toBe('jp-insurance')
+    const b2 = go(b.at, -1, b.cycle)
+    expect(b2.at).toBe(ring[(ring.indexOf(b.at) + 1) % ring.length])
+    expect(pos(b2.at).layer <= pos(b.at).layer).toBe(true)
+    expect(go(b2.at, 1, -1).at).toBe(b.at)
+    // A count goes that many; all the way round comes back.
+    expect(stepLeaves(L, a.at, 1, ring.length, 1)!.at).toBe(a.at)
+    expect(stepLeaves(L, 'jp-n3', 1, 3, null)!.at).toBe(ring[(ring.indexOf(a.at) + 2) % ring.length])
+  })
+})
+
+describe('] leaf ring: top / bottom by what sits above each leaf', () => {
+  const jp = new Set([...open].filter((id) => id.startsWith('jp-')))
+  it('Japan tree, goal, v3.1: transcript → kanji (the right edge) → the leaves under Write a rirekisho bottom up → culture → cost of living', () => {
+    const L = computeLayout(graph, jp, 'goal', 3.1)
+    let at: NoteId = 'jp-transcript'
+    let cycle: 1 | -1 | null = null
+    const seq: NoteId[] = []
+    for (let i = 0; i < 6; i++) {
+      const r: { at: NoteId; cycle: 1 | -1 } = stepLeaves(L, at, 1, 1, cycle)!
+      at = r.at
+      cycle = r.cycle
+      seq.push(at)
+    }
+    expect(seq).toEqual(['jp-kanji', 'jp-tutor', 'jp-companies', 'jp-portfolio', 'jp-culture', 'jp-costs'])
+  })
+  it('a leaf is top only with nothing that goes on above it in its column', () => {
+    for (const v of [3, 3.1, 4] as const) {
+      const L = computeLayout(graph, jp, 'goal', v)
+      const { ring, half } = leafRing(L, 'jp-move')
+      for (const id of ring) {
+        const p = L.pos.get(id)!
+        const above = [...L.pos].some(([o, q]) => q.layer === p.layer && q.y < p.y && L.children.get(o)!.length) ||
+          [...L.routes.values()].some((r) => r.some((q) => q.layer === p.layer && q.y < p.y))
+        if (half(id) !== 'right') expect(half(id), `v${v} ${id}`).toBe(above ? 'bottom' : 'top')
+      }
+    }
+  })
+})
+
+describe('soft leaves (links on only through completed notes)', () => {
+  const jp = new Set([...open].filter((id) => id.startsWith('jp-')))
+  const L = computeLayout(graph, jp, 'goal', 3.1)
+  const soft = softLeaves(graph, L, jp, 'goal')
+  it('finds Pass JLPT N4 (its dashed link to kanji runs through the finished N5), and nothing with an open note in between', () => {
+    expect(soft.has('jp-n4')).toBe(true)
+    expect(soft.has('jp-n3')).toBe(false)
+    expect(soft.has('jp-move')).toBe(false)
+    // With N5 shown (completed notes on), the link is direct and N4 is an ordinary note again.
+    const all = new Set([...jp, 'jp-n5', 'jp-kana'])
+    const Lall = computeLayout(graph, all, 'goal', 3.1)
+    expect(softLeaves(graph, Lall, all, 'goal').has('jp-n4')).toBe(false)
+  })
+  it('counting them, ] goes transcript → kanji → tutor → companies → portfolio → N4 → culture', () => {
+    let at: NoteId = 'jp-transcript'
+    let cycle: 1 | -1 | null = null
+    const seq: NoteId[] = []
+    for (let i = 0; i < 6; i++) {
+      const r: { at: NoteId; cycle: 1 | -1 } = stepLeaves(L, at, 1, 1, cycle, soft)!
+      at = r.at
+      cycle = r.cycle
+      seq.push(at)
+    }
+    expect(seq).toEqual(['jp-kanji', 'jp-tutor', 'jp-companies', 'jp-portfolio', 'jp-n4', 'jp-culture'])
   })
 })

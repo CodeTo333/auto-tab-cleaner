@@ -1,6 +1,7 @@
 /**
  * Query syntax:
- *   #tag              tag (matches the tag or any tag nested under it)
+ *   #tag              tag (matches the tag or any tag nested under it; a
+ *                     name that isn't exact finds the closest tags: #jpan → #japan)
  *   word, "a phrase"  text search over title/todo/body and tag names
  *   is:open|done|blocked|available|exception
  *   a b, a && b, a and b   AND
