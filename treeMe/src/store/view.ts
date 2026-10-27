@@ -15,7 +15,7 @@ let cache: { inputs: unknown[]; view: View } | null = null
 
 /** Everything about what's shown except the notes themselves; changing any of it ends lingering. */
 export const viewKey = (s: State) =>
-  JSON.stringify([s.tab, activeQuery(s), s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.direction, s.markedOnly])
+  JSON.stringify([s.tab, activeQuery(s), s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.direction, s.markedOnly, s.layoutVersion])
 
 /**
  * The visible notes and their layout, shared by the tree view and the vim
@@ -25,7 +25,7 @@ export function getView(s: State): View {
   const query = activeQuery(s)
   const marksOn = s.markedOnly ? s.marks : null
   const linger = s.lingering.view === viewKey(s) ? s.lingering.ids : null
-  const inputs = [s.graph, s.tagIndex, s.effectiveTags, query, s.tab === 'search', s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.focusOthers ? s.marks : null, s.direction, marksOn, linger]
+  const inputs = [s.graph, s.tagIndex, s.effectiveTags, query, s.tab === 'search', s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.focusOthers ? s.marks : null, s.focusKeep, s.direction, marksOn, linger, s.tempHidden, s.layoutVersion]
   if (cache && cache.inputs.every((v, i) => v === inputs[i])) return cache.view
 
   const match = compileQuery(query, { graph: s.graph, tags: s.tagIndex, effectiveTags: s.effectiveTags })
@@ -37,7 +37,7 @@ export function getView(s: State): View {
   if (s.focusId && s.graph.notes.has(s.focusId)) {
     const sub = dependencySubtree(s.graph, s.focusId)
     const own = s.focusOthers ? treeContaining(s.graph, new Set(ids), s.focusId) : null
-    ids = ids.filter((id) => sub.has(id) || (own !== null && (!own.has(id) || !!s.marks[id])))
+    ids = ids.filter((id) => sub.has(id) || (own !== null && (!own.has(id) || !!s.marks[id] || s.focusKeep.has(id))))
   }
   // Isolate before hiding completed notes, so a hidden done root doesn't split the tree.
   if (s.isolateId) {
@@ -45,18 +45,24 @@ export function getView(s: State): View {
     if (tree) ids = ids.filter((id) => tree.has(id))
   }
   if (marksOn) ids = ids.filter((id) => marksOn[id])
-  // Notes completed just now are hidden, but the layout keeps their spots so nothing moves.
+  // Notes completed just now, and notes hidden for now with Space, are hidden,
+  // but the layout keeps their spots so nothing moves.
   const ghosts = new Set<NoteId>()
-  if (!s.showCompleted) {
-    ids = ids.filter((id) => {
-      if (s.graph.notes.get(id)!.status !== 'done') return true
+  const temp = new Set(s.tempHidden)
+  ids = ids.filter((id) => {
+    if (!s.showCompleted && s.graph.notes.get(id)!.status === 'done') {
       if (linger?.has(id)) ghosts.add(id)
       return false
-    })
-  }
+    }
+    if (temp.has(id)) {
+      ghosts.add(id)
+      return false
+    }
+    return true
+  })
 
   const visible = new Set(ids)
-  const full = computeLayout(s.graph, new Set([...ids, ...ghosts]), s.direction)
+  const full = computeLayout(s.graph, new Set([...ids, ...ghosts]), s.direction, s.layoutVersion)
   const view = { visible, layout: withoutGhosts(full, ghosts), full }
   cache = { inputs, view }
   return view

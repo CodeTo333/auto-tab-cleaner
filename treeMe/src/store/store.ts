@@ -44,6 +44,7 @@ import {
   CARD_W,
   canvasPos,
   type Layout,
+  type LayoutVersion,
   surroundPos,
 } from '../core'
 import { createDexieRepository } from '../data/dexieRepo'
@@ -110,6 +111,14 @@ export interface State extends Derived {
   focusId: NoteId | null
   /** gf: the focus only trims the focused note's own tree; other trees stay shown. */
   focusOthers: boolean
+  /** gf: notes that stay shown in the focused tree (marked when gf started or since; unmarking keeps them). */
+  focusKeep: Set<NoteId>
+  /** Space: notes hidden for now (most recent last). Separate from completed, so `.` leaves them alone. */
+  tempHidden: NoteId[]
+  /** Notes brought back with `(`, most recent last; `)` hides them again. */
+  tempRedo: NoteId[]
+  /** Every note hidden with Space this session, newest first: the header list's rows, which don't move when toggled. */
+  tempList: NoteId[]
   /** zs: the tree containing this note sits in the middle, the other trees ring it. */
   surroundId: NoteId | null
   /** Where each note sat (zs) before `.` last changed what's shown, so the ring only moves trees that would overlap. */
@@ -145,6 +154,10 @@ export interface State extends Derived {
   visualNav: boolean
   /** h/j/k/l always go to the nearest card that way on screen, inside trees too. Kept in this browser. */
   screenNav: boolean
+  /** How trees are drawn (Settings → Tree layout). Kept in this browser. */
+  layoutVersion: LayoutVersion
+  /** Highlight the links into and out of the card the cursor is on. Kept in this browser. */
+  hoverLinks: boolean
   pendingComplete: NoteId | null
   pendingCycle: PendingCycle | null
   /** Note waiting on the delete confirmation (Shift+X). */
@@ -184,6 +197,14 @@ export interface State extends Derived {
   setSurround(id: NoteId | null): void
   setIsolate(id: NoteId | null): void
   setFocus(id: NoteId | null, keepOthers?: boolean): void
+  tempHide(): void
+  tempUnhide(): void
+  tempRehide(): void
+  showTempHidden(): void
+  /** Hide or show one note from the hidden list (the header dropdown). */
+  setTempHidden(id: NoteId, hidden: boolean): void
+  /** Forget the notes shown again, so the list only has what's hidden. */
+  forgetTempShown(): void
   jumpTo(id: NoteId): void
   setLastSearch(query: string): void
   /** n / N: the next / previous match of the last search (in the Search tab, its query). */
@@ -210,6 +231,8 @@ export interface State extends Derived {
   resetKeys(): void
   setVisualNav(on: boolean): void
   setScreenNav(on: boolean): void
+  setLayoutVersion(v: LayoutVersion): void
+  setHoverLinks(on: boolean): void
   showToast(text: string): void
 
   /** Completes `id`, asking first (exception / cascade) if it's blocked. */
@@ -281,6 +304,8 @@ const forget = (mem: State['dotMemory'], id: NoteId): State['dotMemory'] => {
 const KEYS_KEY = 'treeme.keys'
 const VISUAL_NAV_KEY = 'treeme.visualNav'
 const SCREEN_NAV_KEY = 'treeme.screenNav'
+const LAYOUT_VERSION_KEY = 'treeme.layoutVersion'
+const HOVER_LINKS_KEY = 'treeme.hoverLinks'
 const readLocal = <T,>(key: string, fallback: T, parse: (raw: string) => T): T => {
   try {
     const raw = localStorage.getItem(key)
@@ -405,6 +430,10 @@ export const useStore = create<State>((set, get) => {
     isolateId: null,
     focusId: null,
     focusOthers: false,
+    focusKeep: new Set(),
+    tempHidden: [],
+    tempRedo: [],
+    tempList: [],
     surroundId: null,
     surroundPrev: null,
     dotMemory: {},
@@ -424,6 +453,8 @@ export const useStore = create<State>((set, get) => {
     settingsOpen: false,
     visualNav: readLocal(VISUAL_NAV_KEY, false, (raw) => raw === 'true'),
     screenNav: readLocal(SCREEN_NAV_KEY, false, (raw) => raw === 'true'),
+    hoverLinks: readLocal(HOVER_LINKS_KEY, true, (raw) => raw !== 'false'),
+    layoutVersion: readLocal(LAYOUT_VERSION_KEY, 4 as LayoutVersion, (raw) => ([1, 2, 3, 4].includes(Number(raw)) ? (Number(raw) as LayoutVersion) : 4)),
     keyOverrides: readLocal(KEYS_KEY, {}, (raw) => JSON.parse(raw) as Record<string, string>),
     pendingComplete: null,
     pendingCycle: null,
@@ -542,7 +573,54 @@ export const useStore = create<State>((set, get) => {
       set((s) => (s.selectedId ? { panelOpen: true, editFocus: focusTitle ? s.editFocus + 1 : s.editFocus } : {})),
     closePanel: () => set({ panelOpen: false }),
     setIsolate: (isolateId) => set({ isolateId }),
-    setFocus: (focusId, keepOthers = false) => set({ focusId, focusOthers: keepOthers }),
+    setFocus: (focusId, keepOthers = false) =>
+      set((s) => ({
+        focusId,
+        focusOthers: keepOthers,
+        focusKeep: new Set(keepOthers ? Object.keys(s.marks) : []),
+      })),
+    tempHide() {
+      const s = get()
+      const id = s.selectedId
+      if (!id || !getView(s).visible.has(id)) return
+      const near = neighbourOf(getView(s).layout, id)
+      set({ tempHidden: [...s.tempHidden, id], tempRedo: [], tempList: [id, ...s.tempList.filter((x) => x !== id)], selectedId: near, trail: [] })
+      get().showToast(`Hid ${titleOf(s.graph.notes.get(id))} for now`)
+    },
+    tempUnhide() {
+      const s = get()
+      const hidden = s.tempHidden.filter((id) => s.graph.notes.has(id))
+      const id = hidden.pop()
+      if (!id) return get().showToast('Nothing hidden with Space')
+      set((st) => ({
+        tempHidden: hidden,
+        tempRedo: [...s.tempRedo, id],
+        selectedId: id,
+        trail: [],
+        centerRequest: { id, n: (st.centerRequest?.n ?? 0) + 1 },
+      }))
+      get().showToast(`Showing ${titleOf(s.graph.notes.get(id))} again`)
+    },
+    tempRehide() {
+      const s = get()
+      const redo = s.tempRedo.filter((id) => s.graph.notes.has(id))
+      const id = redo.pop()
+      if (!id) return get().showToast('Nothing to hide again')
+      const near = s.selectedId === id ? neighbourOf(getView(s).layout, id) : s.selectedId
+      set({ tempHidden: [...s.tempHidden, id], tempRedo: redo, selectedId: near, trail: [] })
+      get().showToast(`Hid ${titleOf(s.graph.notes.get(id))} again`)
+    },
+    showTempHidden: () => set((s) => ({ tempHidden: [], tempRedo: [...s.tempRedo, ...s.tempHidden] })),
+    setTempHidden(id, hidden) {
+      const s = get()
+      const tempHidden = s.tempHidden.filter((x) => x !== id)
+      const tempRedo = s.tempRedo.filter((x) => x !== id)
+      if (hidden) {
+        const near = s.selectedId === id ? neighbourOf(getView(s).layout, id) : s.selectedId
+        set({ tempHidden: [...tempHidden, id], tempRedo, selectedId: near })
+      } else set({ tempHidden, tempRedo: [...tempRedo, id] })
+    },
+    forgetTempShown: () => set((s) => ({ tempRedo: [], tempList: s.tempList.filter((id) => s.tempHidden.includes(id)) })),
     setSurround: (surroundId) => set({ surroundId, surroundPrev: null, dotMemory: {} }),
     toggleSurround() {
       const s = get()
@@ -585,6 +663,8 @@ export const useStore = create<State>((set, get) => {
       const marks = { ...get().marks }
       if (marks[id]) delete marks[id]
       else marks[id] = true
+      // gf keeps notes marked while it's on, even once they're unmarked.
+      if (marks[id] && get().focusOthers) set({ focusKeep: new Set([...get().focusKeep, id]) })
       // Unmarking the last note leaves marked-only mode, so the view isn't blank.
       const any = Object.keys(marks).some((m) => get().graph.notes.has(m))
       set({ marks, markedOnly: get().markedOnly && any })
@@ -637,6 +717,14 @@ export const useStore = create<State>((set, get) => {
     setVisualNav: (visualNav) => {
       writeLocal(VISUAL_NAV_KEY, String(visualNav))
       set({ visualNav })
+    },
+    setHoverLinks: (hoverLinks) => {
+      writeLocal(HOVER_LINKS_KEY, String(hoverLinks))
+      set({ hoverLinks })
+    },
+    setLayoutVersion: (layoutVersion) => {
+      writeLocal(LAYOUT_VERSION_KEY, String(layoutVersion))
+      set({ layoutVersion })
     },
     setScreenNav: (screenNav) => {
       writeLocal(SCREEN_NAV_KEY, String(screenNav))

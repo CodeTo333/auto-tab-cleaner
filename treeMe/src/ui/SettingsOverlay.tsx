@@ -1,9 +1,30 @@
 import { useEffect, useRef, useState } from 'react'
+import type { LayoutVersion } from '../core'
 import { useStore, type Tab } from '../store/store'
 import { allBindings, keyProblems, prettyKeys, SEQUENCE_TIMEOUT, TAB_ORDER, token, type ActiveBinding, type Binding } from './keymap'
 
 const GROUPS: Binding['group'][] = ['Move', 'Notes', 'View', 'History', 'Search', 'Tags']
 const TAB_NAMES: Record<Tab, string> = { tree: 'Tree', search: 'Search', tags: 'Tags' }
+
+/** Every way trees have been drawn, oldest first; the user picks one. */
+const LAYOUTS: { v: LayoutVersion; name: string; desc: string }[] = [
+  { v: 1, name: 'Original', desc: 'Links go straight from card to card, so a link that skips a column can pass behind a card there.' },
+  {
+    v: 2,
+    name: 'Links around cards',
+    desc: 'Links that skip columns run through the gaps between rows, never through a card. Cards stay where v1 puts them.',
+  },
+  {
+    v: 3,
+    name: 'Leaves on the outside',
+    desc: 'As v2, and leaf notes (nothing to their right) move to the top or bottom of their column, never between lines that go on.',
+  },
+  {
+    v: 4,
+    name: 'Straight long links',
+    desc: 'As v3, but a link that skips columns gets its own row in each column it passes, lined up with the notes at both ends, so it runs straight across instead of weaving through gaps.',
+  },
+]
 
 const where = (b: Binding) => (b.tabs && b.tabs.length < TAB_ORDER.length ? b.tabs.map((t) => TAB_NAMES[t]).join(', ') : '')
 
@@ -58,6 +79,9 @@ export function SettingsOverlay() {
       e.stopPropagation()
       const { rows, current, recording } = state.current
 
+      // The layout dropdown keeps its own keys (arrows); Esc closes Settings.
+      if (e.target instanceof HTMLSelectElement && t !== 'Escape') return
+
       // In the search box, keys type; Esc / Enter hand them back to the list.
       if (e.target === search.current && !recording) {
         if (t === 'Escape' || t === 'Enter') {
@@ -103,6 +127,8 @@ export function SettingsOverlay() {
       else if (t === 'r' && current) s.setKey(current.id, null)
       else if (t === 'v') s.setVisualNav(!useStore.getState().visualNav)
       else if (t === 'V') s.setScreenNav(!useStore.getState().screenNav)
+      else if (t === 'h') s.setHoverLinks(!useStore.getState().hoverLinks)
+      else if (t === 'l') s.setLayoutVersion(((useStore.getState().layoutVersion % LAYOUTS.length) + 1) as LayoutVersion)
       else if (t === 'Escape' || t === 'q' || t === ',') s.toggleSettings()
     }
     window.addEventListener('keydown', onKey, true)
@@ -125,7 +151,7 @@ export function SettingsOverlay() {
           <div className="flex items-baseline justify-between gap-4">
             <h2 className="text-base font-semibold">Settings</h2>
             <span className="text-xs text-zinc-500">
-              <kbd>j</kbd>/<kbd>k</kbd> pick · <kbd>Enter</kbd> rebind · <kbd>x</kbd> unbind · <kbd>r</kbd> default · <kbd>v</kbd>/<kbd>V</kbd> navigation · <kbd>/</kbd> search · <kbd>Esc</kbd> close
+              <kbd>j</kbd>/<kbd>k</kbd> pick · <kbd>Enter</kbd> rebind · <kbd>x</kbd> unbind · <kbd>r</kbd> default · <kbd>v</kbd>/<kbd>V</kbd> navigation · <kbd>l</kbd> layout · <kbd>h</kbd> cursor links · <kbd>/</kbd> search · <kbd>Esc</kbd> close
             </span>
           </div>
           <label className="flex cursor-pointer items-start gap-2 rounded bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
@@ -149,6 +175,37 @@ export function SettingsOverlay() {
               </span>
             </span>
           </label>
+          <label className="flex cursor-pointer items-start gap-2 rounded bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
+            <input type="checkbox" className="mt-1" checked={s.hoverLinks} onChange={(e) => s.setHoverLinks(e.target.checked)} />
+            <span>
+              <span className="text-zinc-200">Highlight the cursor’s links</span> <kbd>h</kbd>
+              <span className="block text-xs text-zinc-500">
+                The card you’re on (moved to with h/j/k/l, gg, G, …) lights up its links: blue for links coming into it, green for links
+                going out. Other links fade.
+              </span>
+            </span>
+          </label>
+          <div className="flex items-start gap-3 rounded bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
+            <label className="shrink-0 pt-0.5 text-zinc-200" htmlFor="layout-version">
+              Tree layout <kbd>l</kbd>
+            </label>
+            <div className="min-w-0 flex-1">
+              <select
+                id="layout-version"
+                className="w-full rounded bg-zinc-900 px-2 py-1 outline-none ring-1 ring-zinc-700 focus:ring-sky-500"
+                value={s.layoutVersion}
+                onChange={(e) => s.setLayoutVersion(Number(e.target.value) as LayoutVersion)}
+              >
+                {LAYOUTS.map((l) => (
+                  <option key={l.v} value={l.v}>
+                    v{l.v} · {l.name}
+                    {l.v === LAYOUTS.length ? ' (newest)' : ''}
+                  </option>
+                ))}
+              </select>
+              <span className="mt-1 block text-xs text-zinc-500">{LAYOUTS.find((l) => l.v === s.layoutVersion)!.desc}</span>
+            </div>
+          </div>
           <h3 className="pt-1 text-xs uppercase tracking-wide text-zinc-500">Keys</h3>
           <div className="flex gap-2">
             <input

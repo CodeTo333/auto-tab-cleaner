@@ -3,6 +3,7 @@ import { useStore, type Tab } from './store/store'
 import { getView } from './store/view'
 import { BlockedDialog, CycleDialog, DeleteDialog } from './ui/Dialogs'
 import { HelpOverlay } from './ui/HelpOverlay'
+import { HiddenMenu } from './ui/HiddenMenu'
 import { activeBindings, createKeyHandler, keysFor, prettyKeys, token } from './ui/keymap'
 import { NoteEditor } from './ui/NoteEditor'
 import { Palette } from './ui/Palette'
@@ -168,6 +169,9 @@ export default function App() {
               ✕
             </button>
           </span>
+        )}
+        {s.tab !== 'tags' && s.tempList.some((id) => s.graph.notes.has(id)) && (
+          <HiddenMenu hint={`Hidden with ${key(' ', ['tree', 'search'])}; ${key('(', ['tree', 'search'])} / ${key(')', ['tree', 'search'])} bring back / hide again`} />
         )}
         {s.tab !== 'tags' && markCount > 0 && (
           <span className="flex items-center gap-2 rounded bg-amber-950/60 px-2 py-1 text-amber-200 ring-1 ring-amber-800">

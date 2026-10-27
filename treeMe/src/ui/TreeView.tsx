@@ -11,10 +11,11 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useEffect, useMemo, useRef } from 'react'
-import { availability, canvasPos, type NoteId } from '../core'
+import { availability, canvasPos, GAP_X, GAP_Y, type NoteId } from '../core'
 import { useStore } from '../store/store'
 import { activeQuery, getSurround, getView } from '../store/view'
 import { CARD_H, CARD_W, NoteCard, type NoteNode } from './NoteCard'
+import { RoutedEdge } from './RoutedEdge'
 
 const HOME = { x: 32, y: 24, zoom: 0.9 }
 const MIN_ZOOM = 0.15
@@ -23,12 +24,16 @@ const ZOOM_STEP = 1.2
 /** Keep the cursor at least this far (px) from the pane edge. */
 const EDGE_MARGIN = 40
 const nodeTypes = { note: NoteCard }
+const edgeTypes = { routed: RoutedEdge }
 
 const EDGE_STYLE = {
   direct: { stroke: 'rgb(113 113 122)', strokeWidth: 1.5 },
   indirect: { stroke: 'rgb(113 113 122)', strokeWidth: 1.5, strokeDasharray: '5 4' },
   back: { stroke: 'rgb(245 158 11)', strokeWidth: 2 },
 }
+/** Links into / out of the card the cursor is on (Settings: highlight the cursor's links). */
+const HOVER_IN = 'rgb(56 189 248)'
+const HOVER_OUT = 'rgb(52 211 153)'
 
 function Tree() {
   const s = useStore()
@@ -37,6 +42,8 @@ function Tree() {
   const flow = useReactFlow()
   const pane = useRef<HTMLDivElement>(null)
   const hovered = useRef<string | null>(null)
+  // The card the cursor is on, for highlighting its links.
+  const lit = s.hoverLinks && s.selectedId && layout.pos.has(s.selectedId) ? s.selectedId : null
 
   // zs: whole trees move so the surrounded one sits in the middle and the rest ring it.
   const sur = useStore(getSurround)
@@ -78,20 +85,38 @@ function Tree() {
     [layout, shift, offsets, s.graph, s.tagIndex, s.selectedId, s.marks],
   )
 
+  // Links that skip columns go through the gaps the layout kept for them,
+  // unless an end was dragged away (then the gaps no longer line up).
+  const routeOf = (from: NoteId, to: NoteId) => {
+    const route = layout.routes.get(`${from}->${to}`)
+    if (!route || offsets[from] || offsets[to]) return null
+    const d = shift?.get(from) ?? { x: 0, y: 0 }
+    return route.map((p) => ({ x: p.layer * (CARD_W + GAP_X) + d.x, y: p.y * (CARD_H + GAP_Y) + CARD_H / 2 + d.y }))
+  }
+
   const edges: Edge[] = useMemo(
     () =>
-      layout.edges.map((e) => ({
-        id: `${e.from}->${e.to}`,
-        source: e.from,
-        target: e.to,
-        animated: e.kind === 'back',
-        style: EDGE_STYLE[e.kind],
-        markerEnd: { type: MarkerType.ArrowClosed, color: EDGE_STYLE[e.kind].stroke, width: 16, height: 16 },
-        label: e.kind === 'back' ? 'loop' : undefined,
-        labelStyle: { fill: 'rgb(245 158 11)', fontSize: 10 },
-        labelBgStyle: { fill: 'rgb(24 24 27)' },
-      })),
-    [layout],
+      layout.edges.map((e) => {
+        const points = routeOf(e.from, e.to)
+        // The cursor's card lights up its links and fades the rest.
+        const glow = !lit ? null : e.to === lit ? HOVER_IN : e.from === lit ? HOVER_OUT : undefined
+        const style =
+          glow === null ? EDGE_STYLE[e.kind] : glow ? { ...EDGE_STYLE[e.kind], stroke: glow, strokeWidth: 2.5 } : { ...EDGE_STYLE[e.kind], opacity: 0.25 }
+        return {
+          id: `${e.from}->${e.to}`,
+          source: e.from,
+          target: e.to,
+          ...(points ? { type: 'routed', data: { points } } : {}),
+          animated: e.kind === 'back',
+          style,
+          zIndex: glow ? 1 : 0,
+          markerEnd: { type: MarkerType.ArrowClosed, color: style.stroke, width: 16, height: 16 },
+          label: e.kind === 'back' ? 'loop' : undefined,
+          labelStyle: { fill: 'rgb(245 158 11)', fontSize: 10 },
+          labelBgStyle: { fill: 'rgb(24 24 27)' },
+        }
+      }),
+    [layout, shift, offsets, lit],
   )
 
   const centerOn = (id: NoteId, minZoom: number) => {
@@ -203,6 +228,7 @@ function Tree() {
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onNodeDragStop={s.persistOffsets}
         onNodeClick={(e, n) => (e.shiftKey ? s.toggleMark(n.id) : s.select(n.id))}
@@ -223,7 +249,7 @@ function Tree() {
       >
         <Background color="rgb(39 39 42)" gap={24} />
         <Controls showInteractive={false} />
-        <Legend />
+        <Legend hover={s.hoverLinks} />
       </ReactFlow>
       <button
         className="absolute left-3 top-3 z-10 rounded bg-zinc-900/90 px-2 py-1 text-xs text-zinc-300 ring-1 ring-zinc-700 hover:bg-zinc-800 disabled:opacity-40"
@@ -237,7 +263,7 @@ function Tree() {
   )
 }
 
-function Legend() {
+function Legend({ hover }: { hover: boolean }) {
   const line = (style: { stroke: string; strokeDasharray?: string }) => (
     <svg width="28" height="8" className="shrink-0">
       <line x1="0" y1="4" x2="28" y2="4" stroke={style.stroke} strokeWidth="2" strokeDasharray={style.strokeDasharray} />
@@ -248,6 +274,12 @@ function Legend() {
       <div className="flex items-center gap-2">{line(EDGE_STYLE.direct)} depends on</div>
       <div className="flex items-center gap-2">{line(EDGE_STYLE.indirect)} connected through hidden notes</div>
       <div className="flex items-center gap-2">{line({ ...EDGE_STYLE.back, strokeDasharray: '5 4' })} closes a loop</div>
+      {hover && (
+        <>
+          <div className="flex items-center gap-2">{line({ stroke: HOVER_IN })} into the cursor’s card</div>
+          <div className="flex items-center gap-2">{line({ stroke: HOVER_OUT })} out of it</div>
+        </>
+      )}
       <div className="pt-1 text-zinc-500">
         <kbd>?</kbd> keys
       </div>

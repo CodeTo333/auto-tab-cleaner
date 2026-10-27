@@ -125,24 +125,64 @@ Context { id, name, query, viewType, direction, cursor, focusRoot?, stack: NoteI
   another note re-focuses there; `f` on the focused note (or the green header
   chip's ✕) shows everything again. View state only.
 - **Focus in its tree only** (`gf`): the same, but only the focused note's own
-  tree is trimmed, and marked notes in it stay too; every other tree and loose note stays shown (chip says
+  tree is trimmed, and marked notes in it stay too (marked when `gf` started
+  or while it's on; unmarking one doesn't hide it again); every other tree and
+  loose note stays shown (chip says
   "other trees shown"). `f` / `gf` switch between the two; `gf` on the focused
   note shows all.
 
-## 5b. Edge routing around cards (future)
+## 5b. Edge routing around cards
 
-Today an edge from column 1 to column 3 is a straight-ish curve, so it can pass
-right through a card in column 2. It then looks as if that card (often a leaf)
-links to the note behind it. Keep the columns, but stop edges crossing cards:
+An edge from column 1 to column 3 used to be a straight-ish curve, so it could
+pass right through a card in column 2 and look as if that card (often a leaf)
+linked to the note behind it. Now the columns stay, but edges never cross cards:
 
-- **Dummy nodes:** treat every edge that spans more than one column as a chain
-  through invisible placeholders, one per skipped column (as in Sugiyama
-  layouts). The placeholders take part in the barycenter ordering, so a gap
-  opens in each column they pass through, and the edge is drawn as a smooth path
-  through those gaps.
-- **Fallback routing:** if a gap can't open (dragged cards, packed columns),
-  bend the edge into the gutter between rows instead of straight through a card.
-- Navigation ignores placeholders; `j`/`k` order is unchanged.
+- **Placeholders (done):** every edge that spans more than one column becomes a
+  chain of invisible placeholders, one per skipped column (as in Sugiyama
+  layouts), in `computeLayout`. Cards are ordered and placed exactly as if
+  there were no placeholders; then `routeThroughGaps` gives each placeholder
+  the gap in its column nearest where the link comes in (above the first card,
+  between two, or below the last), half a row from the cards, so the link runs
+  through the 22px gap between rows. Routing costs no space unless links share
+  a gap: then the cards below move down 0.15 rows per extra link.
+  `layout.routes` keeps each placeholder's column and row; `RoutedEdge` draws
+  the link curving into each gap, straight across the column, and on.
+- **Leaves outside (done):** columns are ordered with the placeholders (fewer
+  crossings), then `leavesOutside` keeps each column's cards with children and
+  its passing links together, and moves every leaf to the top or bottom of the
+  column (whichever side it was nearer), so a leaf never sits between lines
+  that go on. Each link takes the gap its place in that order points to.
+- **Tree layout setting** (Settings, `l` cycles; localStorage
+  `treeme.layoutVersion`): pick how trees are drawn, `computeLayout(…, version)`.
+  v1 Original (links straight card to card, may pass behind a card); v2 Links
+  around cards (links take the nearest gap, cards exactly where v1 puts them);
+  v3 Leaves on the outside; v4 Straight long links (default). New layout
+  changes get a new version here rather than replacing the old one.
+- **v4 Straight long links:** a note whose nearest link skips columns (e.g. a
+  flow root that only points two columns on) gets that link as a straight
+  shot. Its placeholders are placed like cards (¾ row from a card, 0.4 from
+  another link), and `placeStraight` repeatedly moves every column toward the
+  rows of what it links to (a long link's pieces pull 8× on each other), then
+  packs it as close to that as the spacing allows (weighted least squares, so
+  cards move up as well as down and columns stay tight). Ordering adds
+  `untangle`: every card tries every spot with its links' placeholders moved
+  along, keeping moves that cut crossings (skipped above 120 items). Other
+  long links take gaps as in v3, so chains that also link to the next column
+  stay level. Photoshop tree in flow: Pick the best 6 photos tucks under
+  Learn layer masks with a straight line to Edit dating profile photos.
+- **Highlight the cursor's links** (Settings, `h`; on by default; localStorage
+  `treeme.hoverLinks`): the card the cursor is on (h/j/k/l, gg, G, …) lights
+  up its links, blue into it and green out of it, drawn on top; every other
+  link fades to 25%.
+  The legend explains the colours while it's on.
+- Navigation ignores placeholders (they're never in `layers`, `pos` or
+  `trees`); `j`/`k` order is unchanged. Back edges (loops) aren't routed.
+- Checked by `layout.test.ts` (no route point inside a card, both directions,
+  completed shown and hidden), and in the browser by sampling every drawn link:
+  4–6 links crossed a card before, 0 after (also with `zs`).
+- **Fallback (future):** when either end of a link was dragged, the gaps no
+  longer line up, so that link is drawn as a plain curve again and may cross
+  a card. Later: bend it into the gutter between rows instead.
 
 ## 6. Vim navigation
 
@@ -169,6 +209,8 @@ share the cursor's parent.
 | `X` | Delete the note (confirm dialog; `u` undoes) |
 | `g1` / `g2` / `g3` | Tree / Search / Tags tab (`gt`/`gT` cycle) |
 | `.` | Show/hide completed |
+| `Space` | Hide the cursor's note for now (its spot stays empty, nothing moves); `.` never shows these |
+| `(` / `)` | Bring back the last note hidden with Space / hide it again (steps back and forward through them). The header "◌ N hidden ▾" dropdown lists every note hidden this session (newest first, rows stay put): tick / untick to hide / show, click a title to go there; show all, hide all again, clear shown |
 | `/` | Tree tab: focus the filter box (Enter returns to the notes). Search tab: its box. Tags tab: tag search. `Ctrl+K` is the note search |
 | `n` / `N` | Next / previous match of the last search: a `Ctrl+K` pick or a filter confirmed with Enter (Search tab: its query), wrapping, with an "x of y" toast |
 | `gn` | New unlinked note (was `n`) |
@@ -351,7 +393,7 @@ going to the store:
 | 4 ✅ | Focus as root (`f`, and `gf` for the cursor's tree only); goal direction and reverse (`r`) were already in from Phase 1 |
 | 5 | Wikilinks/backlinks, graph view (deps/backlinks toggle) |
 | 6 | OR-dependency variants (cycling, `viaGroup`) |
-| 4b | Edge routing: long edges go around cards, never through them (§5b) |
+| 4b ✅ | Edge routing: long edges go through gaps kept open for them, never through cards (§5b); fallback for dragged ends still to do |
 | 6b | Counted loops: repeat counts on notes in a loop, completing decrements (§11c) |
 | 7 | Context stacks + side panel |
 | 8 | Desktop: Tauri, global-hotkey transparent overlay, file/SQLite storage |

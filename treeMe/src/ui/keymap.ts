@@ -110,6 +110,9 @@ export const BINDINGS: Binding[] = [
   { keys: '/', desc: 'Filter the tree (Enter: back to the notes; n / N step through the matches)', group: 'View', tabs: ['tree'], run: (s) => s.focusFilter() },
   { keys: '<C-k>', desc: 'Search notes, even while typing (Ctrl+J/K move in the list)', group: 'View', global: true, run: (s) => s.openPalette({ kind: 'jump' }) },
   { keys: '.', desc: 'Show / hide completed', group: 'View', run: (s) => s.toggleShowCompleted() },
+  { keys: ' ', desc: 'Hide the cursor’s note for now (its spot stays; . doesn’t bring it back)', group: 'View', tabs: TREE, run: (s) => s.tempHide() },
+  { keys: '(', desc: 'Bring back the last note hidden with Space (again: the one before)', group: 'View', tabs: TREE, run: (s) => s.tempUnhide() },
+  { keys: ')', desc: 'Hide again the last note brought back with (', group: 'View', tabs: TREE, run: (s) => s.tempRehide() },
   { keys: 'r', desc: 'Flip direction (flow ⇄ goal)', group: 'View', tabs: TREE, run: (s) => s.setDirection(s.direction === 'flow' ? 'goal' : 'flow') },
   {
     keys: 'I',
