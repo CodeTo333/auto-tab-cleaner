@@ -11,6 +11,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/lang-markdown": "^6.3.0",
     "@codemirror/state": "^6.4.1",
     "@codemirror/view": "^6.34.1",
@@ -20,6 +21,7 @@
     "dexie": "^4.0.8",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-force-graph-2d": "^1.29.2",
     "react-markdown": "^9.0.1",
     "remark-gfm": "^4.0.0",
     "zustand": "^4.5.5"

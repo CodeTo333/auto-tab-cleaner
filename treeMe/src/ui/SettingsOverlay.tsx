@@ -3,8 +3,8 @@ import type { LayoutVersion, TagMatch } from '../core'
 import { DEFAULT_AVAILABLE_BADGE, DEFAULT_LINK_COLORS, useStore, type SoftLeafLook, type Tab } from '../store/store'
 import { allBindings, keyProblems, prettyKeys, SEQUENCE_TIMEOUT, TAB_ORDER, token, type ActiveBinding, type Binding } from './keymap'
 
-const GROUPS: Binding['group'][] = ['Move', 'Notes', 'View', 'History', 'Search', 'Tags']
-const TAB_NAMES: Record<Tab, string> = { tree: 'Tree', search: 'Search', tags: 'Tags' }
+const GROUPS: Binding['group'][] = ['Move', 'Notes', 'View', 'History', 'Search', 'Tags', 'Graph']
+const TAB_NAMES: Record<Tab, string> = { tree: 'Tree', search: 'Search', tags: 'Tags', graph: 'Graph' }
 
 /** Every way trees have been drawn, oldest first; the user picks one. */
 const LAYOUTS: { v: LayoutVersion; name: string; desc: string }[] = [

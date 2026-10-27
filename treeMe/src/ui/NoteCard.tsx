@@ -17,6 +17,8 @@ export type NoteNodeData = {
   /** Colour of the "available" badge, when it's shown. */
   badge?: string
   marked: boolean
+  /** Notes linked to or from this one with `[[…]]` (gd lists them). */
+  links: number
   onToggleDone(): void
   onTodoChange(todo: string): void
 }
@@ -29,7 +31,7 @@ const BORDER: Record<Availability, string> = {
 }
 
 export const NoteCard = memo(function NoteCard({ data }: NodeProps<NoteNode>) {
-  const { note, availability, tagNames, selected, hub, softLook, badge, marked } = data
+  const { note, availability, tagNames, selected, hub, softLook, badge, marked, links } = data
   const done = availability === 'done'
 
   return (
@@ -83,8 +85,13 @@ export const NoteCard = memo(function NoteCard({ data }: NodeProps<NoteNode>) {
           <Markdown source={note.todo} onChange={data.onTodoChange} />
         </div>
       )}
-      {tagNames.length > 0 && (
+      {(tagNames.length > 0 || links > 0) && (
         <div className="mt-auto flex gap-1 overflow-hidden pt-1 text-[10px]">
+          {links > 0 && (
+            <span className="shrink-0 rounded bg-violet-950 px-1 text-violet-300" title="Notes linked to or from this one with [[…]] · gd to go to one">
+              ⇄ {links}
+            </span>
+          )}
           {tagNames.map((t) => (
             <span key={t} className="shrink-0 rounded bg-sky-950 px-1 text-sky-300">
               #{t}

@@ -6,7 +6,7 @@ export interface Binding {
   /** Key sequence, e.g. "j", "gg", "<C-r>". */
   keys: string
   desc: string
-  group: 'Move' | 'Notes' | 'View' | 'Search' | 'Tags' | 'History'
+  group: 'Move' | 'Notes' | 'View' | 'Search' | 'Tags' | 'Graph' | 'History'
   /** Tabs where the key works (default: all). The first binding that fits wins. */
   tabs?: Tab[]
   /** Works even while typing in a field (a single Ctrl key, like the palette's). */
@@ -16,9 +16,11 @@ export interface Binding {
 
 /** Tabs that show the tree view. */
 const TREE: Tab[] = ['tree', 'search']
-export const TAB_ORDER: Tab[] = ['tree', 'search', 'tags']
+export const TAB_ORDER: Tab[] = ['tree', 'search', 'tags', 'graph']
 /** Tabs where the cursor is a note. */
-const NOTES: Tab[] = TREE
+const NOTES: Tab[] = [...TREE, 'graph']
+/** Tree keys that also work in the graph. */
+const TREE_GRAPH: Tab[] = NOTES
 const tagUnderCursor = (s: State) => getTagRows(s).find((r) => r.key === s.tagCursor)?.tag
 
 const motion = (m: Motion) => (s: State, count: number | undefined) => s.nav(m, count)
@@ -48,12 +50,16 @@ export const BINDINGS: Binding[] = [
     run: (s) => withTag(s, (id) => void s.deleteTag(id)),
   },
 
+  // Graph view.
+  { keys: 'e', desc: 'Lines: dependencies and [[links]] → dependencies only → [[links]] only', group: 'Graph', tabs: ['graph'], run: (s) => s.setGraphEdges() },
+  { keys: 't', desc: 'Open the note in the Tree tab', group: 'Graph', tabs: ['graph'], run: withCursor((s, id) => (s.setTab('tree'), s.jumpTo(id))) },
+
   // Search view.
   { keys: 't', desc: 'Open the note in the full Tree tab', group: 'Search', tabs: ['search'], run: withCursor((s, id) => (s.setTab('tree'), s.jumpTo(id))) },
   { keys: '/', desc: 'Edit the search', group: 'Search', tabs: ['search'], run: (s) => s.focusSearch() },
 
-  { keys: 'h', desc: 'One column left (the note you came from, else a parent)', group: 'Move', tabs: TREE, run: motion('left') },
-  { keys: 'l', desc: 'One column right (a child if one is there)', group: 'Move', tabs: TREE, run: motion('right') },
+  { keys: 'h', desc: 'One column left (the note you came from, else a parent)', group: 'Move', tabs: TREE_GRAPH, run: motion('left') },
+  { keys: 'l', desc: 'One column right (a child if one is there)', group: 'Move', tabs: TREE_GRAPH, run: motion('right') },
   { keys: 'j', desc: 'Down the column (across trees) / tag list', group: 'Move', run: motion('down') },
   { keys: 'k', desc: 'Up the column (across trees) / tag list', group: 'Move', run: motion('up') },
   { keys: 'H', desc: 'Leftmost column of this tree', group: 'Move', tabs: TREE, run: motion('treeStart') },
@@ -88,7 +94,7 @@ export const BINDINGS: Binding[] = [
   },
   { keys: 'n', desc: 'Next match of the last search (filter or Ctrl+K), wrapping', group: 'Move', tabs: TREE, run: (s, count) => s.searchNext(1, count) },
   { keys: 'N', desc: 'Previous match of the last search', group: 'Move', tabs: TREE, run: (s, count) => s.searchNext(-1, count) },
-  { keys: 'zz', desc: 'Center on the cursor', group: 'Move', tabs: TREE, run: (s) => s.centerCursor() },
+  { keys: 'zz', desc: 'Center on the cursor', group: 'Move', tabs: TREE_GRAPH, run: (s) => s.centerCursor() },
 
   { keys: 'Enter', desc: 'Edit the note (focus its title)', group: 'Notes', tabs: NOTES, run: withCursor((s) => s.openPanel(true)) },
   { keys: 'i', desc: 'Edit the note', group: 'Notes', tabs: NOTES, run: withCursor((s) => s.openPanel(true)) },
@@ -126,26 +132,33 @@ export const BINDINGS: Binding[] = [
     tabs: NOTES,
     run: withCursor((s, id) => s.openPalette({ kind: 'link', noteId: id, as: s.direction === 'flow' ? 'dependency' : 'after' })),
   },
+  {
+    keys: 'gd',
+    desc: 'Go to a note linked with [[…]] (ones this note links to, and ones linking to it)',
+    group: 'Notes',
+    tabs: NOTES,
+    run: withCursor((s, id) => s.openPalette({ kind: 'wikilinks', noteId: id })),
+  },
 
-  { keys: '/', desc: 'Filter the tree (Enter: back to the notes; n / N step through the matches)', group: 'View', tabs: ['tree'], run: (s) => s.focusFilter() },
+  { keys: '/', desc: 'Filter the tree (Enter: back to the notes; n / N step through the matches)', group: 'View', tabs: ['tree', 'graph'], run: (s) => s.focusFilter() },
   { keys: '<C-k>', desc: 'Search notes, even while typing (Ctrl+J/K move in the list)', group: 'View', global: true, run: (s) => s.openPalette({ kind: 'jump' }) },
   { keys: '.', desc: 'Show / hide completed', group: 'View', run: (s) => s.toggleShowCompleted() },
   { keys: ' ', desc: 'Hide the cursor’s note for now (its spot stays; . doesn’t bring it back)', group: 'View', tabs: TREE, run: (s) => s.tempHide() },
   { keys: '(', desc: 'Bring back the last note hidden with Space (again: the one before)', group: 'View', tabs: TREE, run: (s) => s.tempUnhide() },
   { keys: ')', desc: 'Hide again the last note brought back with (', group: 'View', tabs: TREE, run: (s) => s.tempRehide() },
-  { keys: 'r', desc: 'Flip direction (flow ⇄ goal)', group: 'View', tabs: TREE, run: (s) => s.setDirection(s.direction === 'flow' ? 'goal' : 'flow') },
+  { keys: 'r', desc: 'Flip direction (flow ⇄ goal)', group: 'View', tabs: TREE_GRAPH, run: (s) => s.setDirection(s.direction === 'flow' ? 'goal' : 'flow') },
   {
     keys: 'I',
     desc: 'Isolate the cursor’s tree / show all',
     group: 'View',
-    tabs: TREE,
+    tabs: TREE_GRAPH,
     run: (s) => s.setIsolate(s.isolateId ? null : s.selectedId),
   },
   {
     keys: 'f',
     desc: 'Focus as root: only the cursor’s note and what it depends on (again on the focused note: show all)',
     group: 'View',
-    tabs: TREE,
+    tabs: TREE_GRAPH,
     run: (s) => s.setFocus(!s.selectedId || (s.focusId === s.selectedId && !s.focusOthers) ? null : s.selectedId),
   },
   {
@@ -155,17 +168,23 @@ export const BINDINGS: Binding[] = [
     tabs: TREE,
     run: (s) => s.setFocus(!s.selectedId || (s.focusId === s.selectedId && s.focusOthers) ? null : s.selectedId, true),
   },
-  { keys: '+', desc: 'Zoom in ([count]+: more)', group: 'View', tabs: TREE, run: (s, count) => s.zoom(count ?? 1) },
-  { keys: '-', desc: 'Zoom out ([count]-: more)', group: 'View', tabs: TREE, run: (s, count) => s.zoom(-(count ?? 1)) },
-  { keys: 'F', desc: 'Fit everything on screen', group: 'View', tabs: TREE, run: (s) => s.fitView() },
+  { keys: '+', desc: 'Zoom in ([count]+: more)', group: 'View', tabs: TREE_GRAPH, run: (s, count) => s.zoom(count ?? 1) },
+  { keys: '-', desc: 'Zoom out ([count]-: more)', group: 'View', tabs: TREE_GRAPH, run: (s, count) => s.zoom(-(count ?? 1)) },
+  { keys: 'F', desc: 'Fit everything on screen', group: 'View', tabs: TREE_GRAPH, run: (s) => s.fitView() },
   { keys: 'zs', desc: 'Ring the other trees around the cursor’s tree / back to the stack', group: 'View', tabs: TREE, run: (s) => s.toggleSurround() },
   { keys: 'zf', desc: 'Fit the cursor’s tree on screen', group: 'View', tabs: TREE, run: (s) => s.fitView(true) },
   { keys: '=', desc: 'Reset layout (undo card dragging)', group: 'View', tabs: TREE, run: (s) => s.resetLayout() },
-  { keys: 'gt', desc: 'Next tab (tree → search → tags)', group: 'View', run: (s) => s.setTab(TAB_ORDER[(TAB_ORDER.indexOf(s.tab) + 1) % 3]) },
-  { keys: 'gT', desc: 'Previous tab', group: 'View', run: (s) => s.setTab(TAB_ORDER[(TAB_ORDER.indexOf(s.tab) + 2) % 3]) },
+  { keys: 'gt', desc: 'Next tab (tree → search → tags → graph)', group: 'View', run: (s) => s.setTab(TAB_ORDER[(TAB_ORDER.indexOf(s.tab) + 1) % TAB_ORDER.length]) },
+  {
+    keys: 'gT',
+    desc: 'Previous tab',
+    group: 'View',
+    run: (s) => s.setTab(TAB_ORDER[(TAB_ORDER.indexOf(s.tab) + TAB_ORDER.length - 1) % TAB_ORDER.length]),
+  },
   { keys: 'g1', desc: 'Tree tab', group: 'View', run: (s) => s.setTab('tree') },
   { keys: 'g2', desc: 'Search tab', group: 'View', run: (s) => s.setTab('search') },
   { keys: 'g3', desc: 'Tags tab', group: 'View', run: (s) => s.setTab('tags') },
+  { keys: 'g4', desc: 'Graph tab', group: 'View', run: (s) => s.setTab('graph') },
   { keys: '?', desc: 'This help', group: 'View', run: (s) => s.toggleHelp() },
   { keys: ',', desc: 'Settings: change any key', group: 'View', run: (s) => s.toggleSettings() },
   {
@@ -182,7 +201,14 @@ export const BINDINGS: Binding[] = [
 ]
 
 /** Stable id for a binding, from its default keys and tabs, used to store rebinds. */
-export const bindingId = (b: Binding) => `${b.tabs?.join('+') ?? 'all'}:${b.keys}`
+export const bindingId = (b: Binding) => `${tabsKey(b.tabs)}:${b.keys}`
+
+/** Tabs as stored in rebind ids. The graph tab came later: keys it shares with the tree keep their old ids. */
+const tabsKey = (tabs?: Tab[]) => {
+  if (!tabs) return 'all'
+  const older = tabs.filter((t) => t !== 'graph')
+  return (older.length ? older : tabs).join('+')
+}
 
 export interface ActiveBinding extends Binding {
   id: string
@@ -207,7 +233,7 @@ export const activeBindings = (overrides: Record<string, string>) => allBindings
 
 /** The current keys for a default binding, for hints in the UI ('' if unbound). */
 export const keysFor = (overrides: Record<string, string>, defaultKeys: string, tabs?: Tab[]) =>
-  overrides[`${tabs?.join('+') ?? 'all'}:${defaultKeys}`] ?? defaultKeys
+  overrides[`${tabsKey(tabs)}:${defaultKeys}`] ?? defaultKeys
 
 const KEY_TOKEN = /<[^>]+>|Arrow\w+|Enter|Escape|Tab|Backspace|Delete|Home|End|PageUp|PageDown|F\d+|./gs
 

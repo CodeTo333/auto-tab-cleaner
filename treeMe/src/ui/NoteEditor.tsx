@@ -19,6 +19,15 @@ export function NoteEditor({ id }: { id: NoteId }) {
   const [preview, setPreview] = useState(false)
   const [tagDraft, setTagDraft] = useState('')
   const titleInput = useRef<HTMLInputElement>(null)
+  /** The title when its box took focus: links follow the rename once it loses focus. */
+  const titleBefore = useRef<string | null>(null)
+  const finishRename = () => {
+    const before = titleBefore.current
+    titleBefore.current = null
+    if (before !== null) void useStore.getState().renameLinks(id, before)
+  }
+  // Also when the panel closes (or moves to another note) mid-rename.
+  useEffect(() => finishRename, [])
 
   // Enter / i in nav mode, or a freshly created note. Moving the cursor never focuses.
   useEffect(() => {
@@ -37,6 +46,9 @@ export function NoteEditor({ id }: { id: NoteId }) {
   const inherited = [...(s.effectiveTags.get(id) ?? [])].filter((t) => !own.has(t))
   const afters = [...s.graph.dependents.get(id)!]
   const avail = availability(s.graph, id)
+  const linksOut = s.links.out.get(id) ?? []
+  const linksIn = s.links.back.get(id) ?? []
+  const missing = s.links.missing.get(id) ?? []
 
   const addTags = async () => {
     const names = tagDraft.split(/\s+/).map((w) => w.replace(/^#/, '')).filter(Boolean)
@@ -97,6 +109,8 @@ export function NoteEditor({ id }: { id: NoteId }) {
             value={note.title}
             placeholder="What is this?"
             onChange={(e) => void s.updateNote(id, { title: e.target.value })}
+            onFocus={() => (titleBefore.current = note.title)}
+            onBlur={finishRename}
             onKeyDown={(e) => (e.key === 'Escape' || e.key === 'Enter') && e.currentTarget.blur()}
           />
         )}
@@ -108,6 +122,7 @@ export function NoteEditor({ id }: { id: NoteId }) {
         ) : (
           <MarkdownEditor
             key={`${id}-todo`}
+            noteId={id}
             value={note.todo}
             vimMode={s.vimEditing}
             placeholder="- [ ] what needs doing"
@@ -122,6 +137,7 @@ export function NoteEditor({ id }: { id: NoteId }) {
         ) : (
           <MarkdownEditor
             key={`${id}-body`}
+            noteId={id}
             value={note.body}
             vimMode={s.vimEditing}
             minHeight="8rem"
@@ -197,6 +213,30 @@ export function NoteEditor({ id }: { id: NoteId }) {
         <LinkButtons onExisting={() => s.openPalette({ kind: 'link', noteId: id, as: 'after' })} onNew={() => void s.newLinkedNote(id, 'after')} />
       </Section>
 
+      <Section label="Links ( [[title]] in the todo or notes )">
+        {linksOut.length + missing.length + linksIn.length === 0 && (
+          <div className="text-zinc-500">
+            None yet. Type <code>[[</code> in the todo or notes to link a note.
+          </div>
+        )}
+        {linksOut.length + missing.length > 0 && <div className="text-xs text-violet-300">Links to</div>}
+        {linksOut.map((n) => (
+          <LinkRow key={n} title={title(n)} done={s.graph.notes.get(n)?.status === 'done'} onOpen={() => s.jumpTo(n)} />
+        ))}
+        {missing.map((t) => (
+          <div key={t} className="flex items-center gap-2 px-1 text-zinc-400">
+            <span className="flex-1 truncate italic">{t}</span>
+            <button className="text-xs text-zinc-500 hover:text-sky-300" title="No note has this title yet" onClick={() => s.openLink(t)}>
+              + make it
+            </button>
+          </div>
+        ))}
+        {linksIn.length > 0 && <div className="mt-1 text-xs text-violet-300">Linked from</div>}
+        {linksIn.map((n) => (
+          <LinkRow key={n} title={title(n)} done={s.graph.notes.get(n)?.status === 'done'} onOpen={() => s.jumpTo(n)} />
+        ))}
+      </Section>
+
       <button
         className="mt-auto self-start rounded px-2 py-1 text-xs text-red-400 hover:bg-red-950"
         title="Delete the note ( Shift+X )"
@@ -217,15 +257,17 @@ function Section({ label, children }: { label: string; children: React.ReactNode
   )
 }
 
-function LinkRow(props: { title: string; done: boolean; onOpen(): void; onRemove(): void }) {
+function LinkRow(props: { title: string; done: boolean; onOpen(): void; onRemove?(): void }) {
   return (
     <div className="group flex items-center gap-2 rounded px-1 hover:bg-zinc-900">
       <button className={`flex-1 truncate text-left ${props.done ? 'text-zinc-500 line-through' : ''}`} onClick={props.onOpen}>
         {props.title}
       </button>
-      <button className="invisible text-zinc-500 hover:text-red-400 group-hover:visible" onClick={props.onRemove} title="Remove link">
-        ×
-      </button>
+      {props.onRemove && (
+        <button className="invisible text-zinc-500 hover:text-red-400 group-hover:visible" onClick={props.onRemove} title="Remove link">
+          ×
+        </button>
+      )}
     </div>
   )
 }

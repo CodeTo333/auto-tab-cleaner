@@ -17,11 +17,26 @@ export function Palette() {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
 
+  /** Wikilinks mode: which way each linked note is linked. */
+  const linked = useMemo(() => {
+    if (mode.kind !== 'wikilinks') return null
+    const way = new Map<NoteId, string>()
+    for (const id of s.links.out.get(mode.noteId) ?? []) way.set(id, '→')
+    for (const id of s.links.back.get(mode.noteId) ?? []) way.set(id, way.has(id) ? '⇄' : '←')
+    return way
+  }, [mode, s.links])
+
   const results = useMemo(() => {
+    if (linked) {
+      const all = [...linked.keys()]
+      if (!query.trim()) return all
+      const hits = new Set(searchNotes(query, ctx))
+      return all.filter((id) => hits.has(id))
+    }
     let ids = searchNotes(query, ctx)
     if (mode.kind === 'link') ids = ids.filter((id) => id !== mode.noteId)
     return ids.slice(0, MAX_RESULTS)
-  }, [query, ctx, mode])
+  }, [query, ctx, mode, linked])
 
   const loopWith = (id: NoteId) => {
     if (mode.kind !== 'link') return null
@@ -30,7 +45,10 @@ export function Palette() {
 
   const choose = (id: NoteId, toggle = false) => {
     s.closePalette()
-    if (mode.kind === 'jump') {
+    if (mode.kind === 'wikilinks') {
+      if (toggle) s.toggleDone(id)
+      else s.jumpTo(id)
+    } else if (mode.kind === 'jump') {
       s.setLastSearch(query)
       if (toggle) s.toggleDone(id)
       else s.jumpTo(id)
@@ -44,6 +62,8 @@ export function Palette() {
   const title =
     mode.kind === 'jump'
       ? 'Search notes'
+      : mode.kind === 'wikilinks'
+      ? `Notes linked with [[…]] to and from “${s.graph.notes.get(mode.noteId)?.title || 'untitled'}” (→ it links to · ← links to it)`
       : `Pick a note ${mode.as === 'dependency' ? 'that' : 'that depends on'} “${s.graph.notes.get(mode.noteId)?.title}”${
           mode.as === 'dependency' ? ' depends on' : ''
         }`
@@ -90,6 +110,7 @@ export function Palette() {
                 onMouseEnter={() => setActive(i)}
                 onClick={() => choose(id)}
               >
+                {linked && <span className="w-4 shrink-0 text-center text-violet-300">{linked.get(id)}</span>}
                 <span className="flex-1 truncate">{note.title || <em className="text-zinc-500">untitled</em>}</span>
                 {loop && <span className="text-xs text-amber-400">⚠ loop</span>}
                 <span className="truncate text-xs text-zinc-500">
@@ -99,11 +120,20 @@ export function Palette() {
               </li>
             )
           })}
-          {results.length === 0 && <li className="px-2 py-3 text-zinc-500">No matches</li>}
+          {results.length === 0 && (
+            <li className="px-2 py-3 text-zinc-500">
+              {linked && linked.size === 0 ? 'No [[links]] to or from this note yet. Type [[ in its todo or notes to add one.' : 'No matches'}
+            </li>
+          )}
         </ul>
-        {mode.kind === 'jump' && (
+        {mode.kind !== 'link' && (
           <div className="mt-2 text-xs text-zinc-500">
-            <kbd>Ctrl+J</kbd>/<kbd>Ctrl+K</kbd> move · <kbd>Enter</kbd> go to · <kbd>Ctrl+Enter</kbd> toggle done · <kbd>Esc</kbd> close · then <kbd>n</kbd>/<kbd>N</kbd> step through the matches
+            <kbd>Ctrl+J</kbd>/<kbd>Ctrl+K</kbd> move · <kbd>Enter</kbd> go to · <kbd>Ctrl+Enter</kbd> toggle done · <kbd>Esc</kbd> close{mode.kind === 'jump' && (
+              <>
+                {' '}
+                · then <kbd>n</kbd>/<kbd>N</kbd> step through the matches
+              </>
+            )}
           </div>
         )}
       </div>

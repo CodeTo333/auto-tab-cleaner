@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useStore, type Tab } from './store/store'
 import { getView } from './store/view'
 import { BlockedDialog, CycleDialog, DeleteDialog } from './ui/Dialogs'
+import { GraphView } from './ui/GraphView'
 import { HelpOverlay } from './ui/HelpOverlay'
 import { HiddenMenu } from './ui/HiddenMenu'
 import { activeBindings, createKeyHandler, keysFor, prettyKeys, token } from './ui/keymap'
@@ -14,7 +15,7 @@ import { TagBrowser } from './ui/TagBrowser'
 import { Toast } from './ui/Toast'
 import { TreeView } from './ui/TreeView'
 
-const TABS: Tab[] = ['tree', 'search', 'tags']
+const TABS: Tab[] = ['tree', 'search', 'tags', 'graph']
 
 const isEditable = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
@@ -30,6 +31,8 @@ export default function App() {
     const handleKey = createKeyHandler()
     const onKey = (e: KeyboardEvent) => {
       const st = useStore.getState()
+      // Already handled where it was typed (e.g. Ctrl+K moving through the editor's [[ suggestions).
+      if (e.defaultPrevented) return
       // Global keys (the palette's) work even while typing.
       const t = token(e)
       const global = !st.settingsOpen && activeBindings(st.keyOverrides).find((b) => b.global && b.keys === t)
@@ -92,7 +95,7 @@ export default function App() {
             </button>
           ))}
         </nav>
-        {s.tab === 'tree' ? (
+        {s.tab === 'tree' || s.tab === 'graph' ? (
           <QueryInput
             key="filter"
             ref={filterInput}
@@ -237,6 +240,8 @@ export default function App() {
         <div className="min-w-0 flex-1 overflow-auto">
           {s.tab === 'tags' ? (
             <TagBrowser />
+          ) : s.tab === 'graph' ? (
+            <GraphView />
           ) : (
             <div className="relative h-full">
               <TreeView />

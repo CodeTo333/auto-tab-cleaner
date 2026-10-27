@@ -224,10 +224,10 @@ const japanNotes: Note[] = [
   note({ id: 'jp-job-offer', title: 'Get a job offer', deps: ['jp-interviews'] }),
   note({ id: 'jp-interviews', title: 'Pass interviews', deps: ['jp-applications', 'jp-mock', 'jp-culture'] }),
   note({ id: 'jp-applications', title: 'Apply to 20 companies', deps: ['jp-resume', 'jp-portfolio', 'jp-companies'] }),
-  note({ id: 'jp-resume', title: 'Write a rirekisho (Japanese resume)', deps: ['jp-kanji'] }),
+  note({ id: 'jp-resume', title: 'Write a rirekisho (Japanese resume)', body: 'Needs a photo: [[Get passport photos|the passport ones]] work. List the projects from [[Update portfolio site]].', deps: ['jp-kanji'] }),
   note({ id: 'jp-portfolio', title: 'Update portfolio site' }),
   note({ id: 'jp-companies', title: 'List companies that sponsor visas', todo: '- [ ] TokyoDev\n- [ ] Japan Dev\n- [ ] LinkedIn' }),
-  note({ id: 'jp-mock', title: 'Do 3 mock interviews in Japanese', deps: ['jp-n4', 'jp-tutor'] }),
+  note({ id: 'jp-mock', title: 'Do 3 mock interviews in Japanese', body: 'Ask the tutor from [[Find a tutor on italki]] to run them. Go over [[Read about Japanese work culture]] first.', deps: ['jp-n4', 'jp-tutor'] }),
   note({ id: 'jp-culture', title: 'Read about Japanese work culture' }),
   // Language
   note({ id: 'jp-language', title: 'Reach conversational Japanese', deps: ['jp-n3', 'jp-tutor-hours', 'jp-immersion'] }),
@@ -250,8 +250,8 @@ const japanNotes: Note[] = [
   // Housing
   note({ id: 'jp-housing', title: 'Sign a lease', deps: ['jp-area', 'jp-guarantor', 'jp-finances'] }),
   note({ id: 'jp-area', title: 'Pick a neighborhood', deps: ['jp-commute', 'jp-budget'] }),
-  note({ id: 'jp-commute', title: 'Map the commute to the office', deps: ['jp-job-offer'] }),
-  note({ id: 'jp-guarantor', title: 'Find a guarantor company' }),
+  note({ id: 'jp-commute', title: 'Map the commute to the office', body: 'Under 45 minutes door to door, and inside [[Make a Tokyo budget|the budget]].', deps: ['jp-job-offer'] }),
+  note({ id: 'jp-guarantor', title: 'Find a guarantor company', body: 'Most want a [[Japanese bank account]] and proof of [[Start the new job|the job]].' }),
   // Leaving
   note({ id: 'jp-pack', title: 'Pack and ship', deps: ['jp-sell-stuff', 'jp-flight', 'jp-end-lease', 'jp-insurance'] }),
   note({ id: 'jp-sell-stuff', title: 'Sell furniture' }),

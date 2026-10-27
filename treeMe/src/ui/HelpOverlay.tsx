@@ -3,7 +3,7 @@ import { useStore } from '../store/store'
 import { activeBindings, keysFor, prettyKeys, type Binding } from './keymap'
 import { useOverlayKeys } from './overlayKeys'
 
-const GROUPS: Binding['group'][] = ['Move', 'Notes', 'View', 'History', 'Search', 'Tags']
+const GROUPS: Binding['group'][] = ['Move', 'Notes', 'View', 'History', 'Search', 'Tags', 'Graph']
 
 /** Key reference, generated from the keymap table. j/k scroll, / searches. */
 export function HelpOverlay() {

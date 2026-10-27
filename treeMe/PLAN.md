@@ -234,7 +234,8 @@ share the cursor's parent.
 | `Enter` | Edit |
 | `x` | Toggle done |
 | `X` | Delete the note (confirm dialog; `u` undoes) |
-| `g1` / `g2` / `g3` | Tree / Search / Tags tab (`gt`/`gT` cycle) |
+| `g1` / `g2` / `g3` / `g4` | Tree / Search / Tags / Graph tab (`gt`/`gT` cycle) |
+| `gd` | Go to a note linked with `[[…]]`: a picker of the notes the cursor's note links to (→) and the ones linking to it (←, ⇄ both), filterable like the palette (§8) |
 | `.` | Show/hide completed |
 | `Space` | Hide the cursor's note for now (its spot stays empty, nothing moves); `.` never shows these |
 | `(` / `)` | Bring back the last note hidden with Space / hide it again (steps back and forward through them). The cursor jumps to the note that came back, or stays put with Settings → "`(` keeps the cursor where it is" (`u`, localStorage `treeme.unhideStays`). The header "◌ N hidden ▾" dropdown lists every note hidden this session (newest first, rows stay put): tick / untick to hide / show, click a title to go there; show all, hide all again, clear shown |
@@ -252,7 +253,8 @@ share the cursor's parent.
 - **Settings (`,`):** every binding in the table can be rebound (a single key, a
   sequence like `gx`, or a Ctrl key), unbound, or reset, one at a time or all.
   Rebinds are stored per binding id (default keys + tabs) in localStorage
-  (`treeme.keys`). Clashes in a shared tab (same keys, or one a prefix of the
+  (`treeme.keys`); a binding that later also works in the Graph tab keeps its
+  old id, so rebinds survive. Clashes in a shared tab (same keys, or one a prefix of the
   other) are flagged; clashes between untouched defaults are by design (a
   tab-specific key listed first wins). Keys inside overlays, dialogs and lists
   stay fixed.
@@ -275,7 +277,18 @@ per direction, in localStorage. "⟲ Reset layout" (or `=`) clears them.
 1. Blank/search: the tree view, but empty until a query (its own query, separate
    from the Tree tab's filter).
 2. Tree: all trees with filters, direction, focus/reverse.
-3. Graph: force-directed; edges = dependencies or backlinks (toggle).
+3. Graph (`g4`, `ui/GraphView.tsx`, react-force-graph-2d): the notes the Tree
+   tab shows (same filter box, `.`, focus, isolate) as dots coloured by
+   availability, pulled together by dependency lines (arrow toward what it
+   unlocks in Flow, toward what it needs in Goal) and dashed violet `[[link]]`
+   lines. `e` cycles lines: both (default) → dependencies only → links only
+   (`treeme.graphEdges`). `h/j/k/l` go to the nearest dot that way on screen
+   (`nearestThatWay` in `core/nav.ts`, within 60° of straight first); Enter /
+   i / x / m / gd / o / a work as in the tree, `t` opens the note in the Tree
+   tab, `zz` / `F` / `+` / `-` center, fit, zoom. Titles show when zoomed in,
+   and always for the cursor's dot and its neighbours; the cursor's lines use
+   the link highlight colours. Click a dot to select it, drag to move it; it
+   fits to screen once the dots settle after the set changes.
 4. Tag browser (hierarchy). Left: tags nested under their parents (a tag with two
    parents shows under both), with open/total counts of the notes `#tag` matches.
    Right: the tag's path, parents (un-nest ✕, "nest under…"), children and notes.
@@ -285,8 +298,35 @@ per direction, in localStorage. "⟲ Reset layout" (or `=`) clears them.
 
 ## 8. Backlinks
 
-`[[Note title]]` in any markdown field, with autocomplete. A link index provides
-a "Linked from" panel. Renames rewrite the links that point to the note.
+`[[Note title]]` or `[[Note title|shown text]]` in a note's title, todo or notes
+(`core/links.ts`). Titles match ignoring case and extra spaces; when two notes
+share a title the oldest wins.
+
+- **Link index** (`buildLinkIndex`, store `links`): out-links, backlinks and
+  missing targets per note, rebuilt with the graph.
+- **Rendering:** a remark plugin turns links in text (not code) into violet
+  links that go to the note; a link to a title no note has is grey and dashed,
+  and clicking it makes that note. Works on cards (title, todo) and in the
+  panel's preview.
+- **Autocomplete:** typing `[[` in the todo / notes editors lists every other
+  note's title; Enter / Tab picks (adds `]]`), Ctrl+J/K or arrows move
+  (Ctrl+K only while the list is open; otherwise it's still the search).
+- **In the editor:** links are violet (grey and dashed when missing);
+  Ctrl+click (Cmd+click) follows one while a plain click places the caret to
+  edit it, and `gd` in vim normal mode with the cursor on it follows it too
+  (otherwise `gd` in the tree uses the note under the cursor).
+- **Going to a hidden note:** a link, the `gd` picker or the search palette
+  shows the note it goes to even when the filter, focus, isolate or Space
+  would hide it (store `revealed`, with a toast); it stays until the view
+  changes.
+- **Panel:** a Links section lists "Links to" (with missing titles and a
+  "+ make it" button) and "Linked from".
+- **Cards:** a violet `⇄ n` chip counts the notes linked to or from it.
+- **Renames:** when the title box loses focus after a rename, `[[Old title]]`
+  links elsewhere become `[[New title]]` (shown text kept), as one undoable
+  step with a toast. Skipped when another note still has the old title, or
+  the new one is empty or taken.
+- `gd` lists a note's links both ways (§6).
 
 ## 9. Context stacks
 
@@ -449,6 +489,25 @@ ones) show a small "available" badge next to the title. Settings: on/off
   app (Phase 8) can open them without that limit, and is the only way to
   open local files.
 
+## 11h. Clearing the view (next)
+
+Two keys to get back to the plain tree fast. `c` for "change", like vim;
+both are free in the Tree and Graph tabs (`c` alone is only the Tags tab's
+rename, `cm` stays clear marks).
+
+- **`cf` clear filters:** back to the normal tree view in one press. Clears
+  the filter text, focus (`f` / `gf`), isolate (`I`), marked-only (`M`),
+  notes hidden with Space and notes shown by a jump (`revealed`). Leaves
+  alone: show completed, flow / goal direction, the marks themselves, zoom.
+  The cursor stays on its note and the view centres on it. One undoable
+  view step would be nice but isn't needed; a toast says what was cleared
+  ("Cleared the filter, focus and 2 hidden notes"), or "Nothing to clear".
+- **`c/` clear and filter:** does everything `cf` does, then puts you in the
+  filter box like `/`, empty, so you can start a new search straight away
+  instead of deleting the old one. In the Search tab it empties the search
+  box and focuses it.
+- Both listed in `?` help and rebindable in Settings (group View).
+
 ## 12. Phases
 
 | # | Deliverable |
@@ -460,7 +519,8 @@ ones) show a small "available" badge next to the title. Settings: on/off
 | 3b ✅ | Marks + marked-only view, fit view (`F`), searchable/scrollable help and syntax guide, Ctrl+J/K in lists, tag search |
 | 3c ✅ | `zf` fits the cursor's tree, `H`/`L` tree's first/last column, Settings overlay to rebind every key |
 | 4 ✅ | Focus as root (`f`, and `gf` for the cursor's tree only); goal direction and reverse (`r`) were already in from Phase 1 |
-| 5 | Wikilinks/backlinks, graph view (deps/backlinks toggle) |
+| 5 ✅ | Wikilinks/backlinks: `[[title]]` links rendered and clickable, `[[` autocomplete, Links panel (links to / linked from / missing), renames follow, `gd` picker, card link count; Graph tab (`g4`) with dependency / link lines (`e`), h/j/k/l to the nearest dot |
+| 5b (next) | `cf` clears every filter back to the plain tree, `c/` clears and opens the filter box empty (§11h) |
 | 6 | OR-dependency variants (cycling, `viaGroup`) |
 | 4b ✅ | Edge routing: long edges go through gaps kept open for them, never through cards (§5b); fallback for dragged ends still to do |
 | 6b | Counted loops: repeat counts on notes in a loop, completing decrements (§11c) |

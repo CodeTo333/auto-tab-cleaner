@@ -8,6 +8,9 @@ export interface View {
   full: Layout
 }
 
+/** Where each dot in the graph view is (graph coordinates, y down), kept up to date by the view for h/j/k/l. */
+export const graphPoints = new Map<NoteId, { x: number; y: number }>()
+
 /** The query the current tab filters by. */
 export const activeQuery = (s: State) => (s.tab === 'search' ? s.searchQuery : s.query)
 
@@ -25,7 +28,8 @@ export function getView(s: State): View {
   const query = activeQuery(s)
   const marksOn = s.markedOnly ? s.marks : null
   const linger = s.lingering.view === viewKey(s) ? s.lingering.ids : null
-  const inputs = [s.graph, s.tagIndex, s.effectiveTags, s.tagMatch, query, s.tab === 'search', s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.focusOthers ? s.marks : null, s.focusKeep, s.direction, marksOn, linger, s.tempHidden, s.layoutVersion]
+  const revealed = s.revealed.view === viewKey(s) ? s.revealed.ids : null
+  const inputs = [revealed, s.graph, s.tagIndex, s.effectiveTags, s.tagMatch, query, s.tab === 'search', s.showCompleted, s.isolateId, s.focusId, s.focusOthers, s.focusOthers ? s.marks : null, s.focusKeep, s.direction, marksOn, linger, s.tempHidden, s.layoutVersion]
   if (cache && cache.inputs.every((v, i) => v === inputs[i])) return cache.view
 
   const match = compileQuery(query, { graph: s.graph, tags: s.tagIndex, effectiveTags: s.effectiveTags, tagMatch: s.tagMatch })
@@ -61,6 +65,9 @@ export function getView(s: State): View {
     return true
   })
 
+  // Notes jumped to that the view would hide show anyway.
+  for (const id of revealed ?? []) if (s.graph.notes.has(id) && !ids.includes(id)) ids.push(id)
+  ghosts.forEach((id) => revealed?.has(id) && ghosts.delete(id))
   const visible = new Set(ids)
   const full = computeLayout(s.graph, new Set([...ids, ...ghosts]), s.direction, s.layoutVersion)
   const view = { visible, layout: withoutGhosts(full, ghosts), full }

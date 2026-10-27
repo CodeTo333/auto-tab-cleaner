@@ -479,3 +479,25 @@ export function softLeaves(graph: Graph, layout: Layout, visible: Set<NoteId>, d
   }
   return out
 }
+
+/**
+ * The nearest point from `from` the way `dir` points (screen coordinates, y
+ * down), preferring ones within 60° of straight that way. For the graph view.
+ */
+export function nearestThatWay(points: Map<NoteId, Point>, from: NoteId, dir: 'left' | 'right' | 'up' | 'down'): NoteId | null {
+  const p = points.get(from)
+  if (!p) return null
+  let best: NoteId | null = null
+  let bestScore = Infinity
+  for (const [id, q] of points) {
+    if (id === from) continue
+    const dx = q.x - p.x
+    const dy = q.y - p.y
+    const [along, side] = dir === 'down' ? [dy, dx] : dir === 'up' ? [-dy, dx] : dir === 'right' ? [dx, dy] : [-dx, dy]
+    if (along <= 0) continue
+    // Off to the side counts double; past 60° from straight, much more.
+    const score = Math.hypot(along, side) + Math.abs(side) + (Math.abs(side) > along * Math.sqrt(3) ? 1e6 : 0)
+    if (score < bestScore) [best, bestScore] = [id, score]
+  }
+  return best
+}

@@ -80,13 +80,14 @@ function Tree() {
             hub: id === cycling,
             softLook: !s.softLeaves && s.softLeafLook !== 'same' && soft.has(id) && availability(s.graph, id) === 'available' ? s.softLeafLook : undefined,
             badge: s.availableBadge.on ? s.availableBadge.color : undefined,
+            links: new Set([...(s.links.out.get(id) ?? []), ...(s.links.back.get(id) ?? [])]).size,
             marked: !!s.marks[id],
             onToggleDone: () => s.toggleDone(id),
             onTodoChange: (todo: string) => void s.updateNote(id, { todo }),
           },
         }
       }),
-    [layout, shift, offsets, s.graph, s.tagIndex, s.selectedId, s.marks, cycling, soft, s.softLeaves, s.softLeafLook, s.availableBadge],
+    [layout, shift, offsets, s.graph, s.tagIndex, s.selectedId, s.marks, cycling, soft, s.softLeaves, s.softLeafLook, s.availableBadge, s.links],
   )
 
   // Links that skip columns go through the gaps the layout kept for them,

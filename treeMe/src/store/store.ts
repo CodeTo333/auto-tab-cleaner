@@ -4,6 +4,7 @@ import {
   addTagParent as addTagParentIn,
   availability,
   buildGraph,
+  buildLinkIndex,
   buildTagIndex,
   completeNote,
   computeEffectiveTags,
@@ -47,6 +48,10 @@ import {
   CARD_W,
   canvasPos,
   type Layout,
+  type LinkIndex,
+  renamedLinks,
+  resolveLink,
+  nearestThatWay,
   type LayoutVersion,
   type TagMatch,
   surroundPos,
@@ -54,11 +59,14 @@ import {
 import { createDexieRepository } from '../data/dexieRepo'
 import type { Repository, Snapshot } from '../data/repository'
 import { seedContexts, seedExtras, seedNotes, seedTags } from '../data/seed'
-import { getSoftLeaves, getSurround, getTagRows, getView, viewKey } from './view'
+import { getSoftLeaves, getSurround, getTagRows, getView, graphPoints, viewKey } from './view'
 
 const repo: Repository = createDexieRepository()
 
-export type Tab = 'tree' | 'search' | 'tags'
+export type Tab = 'tree' | 'search' | 'tags' | 'graph'
+/** Which lines the graph view draws: dependencies, `[[…]]` links, or both. */
+export type GraphEdges = 'deps' | 'links' | 'both'
+export const GRAPH_EDGES: GraphEdges[] = ['both', 'deps', 'links']
 
 /** Asks the tag browser to start an edit on the tag under its cursor. */
 export type TagAction = 'rename' | 'parent' | 'new'
@@ -73,6 +81,8 @@ export type PaletteMode =
   | { kind: 'jump' }
   /** Pick a note to link to `noteId`: as its dependency or as its after. */
   | { kind: 'link'; noteId: NoteId; as: 'dependency' | 'after' }
+  /** Go to a note `noteId` links to with `[[…]]`, or one linking to it. */
+  | { kind: 'wikilinks'; noteId: NoteId }
 
 export type Offsets = Record<Direction, Record<NoteId, { x: number; y: number }>>
 
@@ -80,6 +90,8 @@ interface Derived {
   graph: Graph
   tagIndex: TagIndex
   effectiveTags: Map<NoteId, Set<TagId>>
+  /** `[[Title]]` links between notes, both ways. */
+  links: LinkIndex
 }
 
 export interface State extends Derived {
@@ -162,6 +174,7 @@ export interface State extends Derived {
   layoutVersion: LayoutVersion
   /** Highlight the links into and out of the card the cursor is on. Kept in this browser. */
   hoverLinks: boolean
+  graphEdges: GraphEdges
   /** Colours of the cursor's links: into it, out of it. Kept in this browser. */
   linkColors: LinkColors
   /** `[` / `]` also count cards whose dashed links only pass through completed notes as leaves. Kept in this browser. */
@@ -188,6 +201,11 @@ export interface State extends Derived {
    * `view` is the viewKey they were completed under.
    */
   lingering: { ids: Set<NoteId>; view: string }
+  /**
+   * Notes jumped to (a [[link]], the palette) that the filter, focus or
+   * isolate would hide; they show anyway until the view changes.
+   */
+  revealed: { ids: Set<NoteId>; view: string }
   /** The last search used (palette pick or filter + Enter), which n / N step through. */
   lastSearch: string
   history: History
@@ -259,6 +277,8 @@ export interface State extends Derived {
   setScreenNav(on: boolean): void
   setLayoutVersion(v: LayoutVersion): void
   setHoverLinks(on: boolean): void
+  /** The graph view's lines; with no argument, the next kind. */
+  setGraphEdges(edges?: GraphEdges): void
   /** Change one of the cursor's link colours; null puts both back. */
   setLinkColors(colors: Partial<LinkColors> | null): void
   setUnhideStays(on: boolean): void
@@ -279,6 +299,10 @@ export interface State extends Derived {
   /** New note linked to `anchor` as its dependency or as its after, in one undo step. */
   newLinkedNote(anchor: NoteId, as: 'dependency' | 'after'): Promise<NoteId>
   updateNote(id: NoteId, patch: Partial<Note>): Promise<void>
+  /** After a rename from `oldTitle`: `[[oldTitle]]` links elsewhere follow the note. */
+  renameLinks(id: NoteId, oldTitle: string): Promise<void>
+  /** Follow a `[[title]]` link: go to its note, or make one with that title. */
+  openLink(title: string): void
   deleteNote(id: NoteId): Promise<void>
   /** Asks before deleting; confirmDelete deletes and moves the cursor to a neighbour. */
   requestDelete(id: NoteId): void
@@ -304,7 +328,7 @@ export interface State extends Derived {
 
 function derive(notes: Note[], tags: Tag[]): Derived {
   const graph = buildGraph(notes)
-  return { graph, tagIndex: buildTagIndex(tags), effectiveTags: computeEffectiveTags(graph) }
+  return { graph, tagIndex: buildTagIndex(tags), effectiveTags: computeEffectiveTags(graph), links: buildLinkIndex(notes) }
 }
 
 const seedSnapshot = (): Snapshot => ({ notes: seedNotes, tags: seedTags, contexts: seedContexts })
@@ -361,6 +385,7 @@ const VISUAL_NAV_KEY = 'treeme.visualNav'
 const SCREEN_NAV_KEY = 'treeme.screenNav'
 const LAYOUT_VERSION_KEY = 'treeme.layoutVersion'
 const HOVER_LINKS_KEY = 'treeme.hoverLinks'
+const GRAPH_EDGES_KEY = 'treeme.graphEdges'
 const LINK_COLORS_KEY = 'treeme.linkColors'
 const UNHIDE_STAYS_KEY = 'treeme.unhideStays'
 const TAG_MATCH_KEY = 'treeme.tagMatch'
@@ -524,6 +549,7 @@ export const useStore = create<State>((set, get) => {
     visualNav: readLocal(VISUAL_NAV_KEY, false, (raw) => raw === 'true'),
     screenNav: readLocal(SCREEN_NAV_KEY, false, (raw) => raw === 'true'),
     hoverLinks: readLocal(HOVER_LINKS_KEY, true, (raw) => raw !== 'false'),
+    graphEdges: readLocal(GRAPH_EDGES_KEY, 'both' as GraphEdges, (raw) => (GRAPH_EDGES.includes(raw as GraphEdges) ? (raw as GraphEdges) : 'both')),
     linkColors: readLocal(LINK_COLORS_KEY, DEFAULT_LINK_COLORS, (raw) => ({ ...DEFAULT_LINK_COLORS, ...JSON.parse(raw) })),
     unhideStays: readLocal(UNHIDE_STAYS_KEY, false, (raw) => raw === 'true'),
     softLeaves: readLocal(SOFT_LEAVES_KEY, true, (raw) => raw !== 'false'),
@@ -538,6 +564,7 @@ export const useStore = create<State>((set, get) => {
     pendingCycle: null,
     pendingDelete: null,
     lingering: { ids: new Set(), view: '' },
+    revealed: { ids: new Set(), view: '' },
     lastSearch: '',
     history: emptyHistory(),
     toast: null,
@@ -562,7 +589,7 @@ export const useStore = create<State>((set, get) => {
 
     setTab: (tab) => set({ tab }),
     focusSearch: () => set((s) => ({ tab: 'search', searchFocus: s.searchFocus + 1 })),
-    focusFilter: () => set((s) => ({ tab: 'tree', filterFocus: s.filterFocus + 1 })),
+    focusFilter: () => set((s) => ({ tab: s.tab === 'graph' ? 'graph' : 'tree', filterFocus: s.filterFocus + 1 })),
     setTagCursor: (tagCursor) => set({ tagCursor }),
     requestTagAction: (kind) => set((s) => ({ tagAction: { kind, n: (s.tagAction?.n ?? 0) + 1 } })),
     showTag: (id, where) => {
@@ -631,6 +658,16 @@ export const useStore = create<State>((set, get) => {
       if (s.tab === 'tags') {
         const keys = getTagRows(s).map((r) => r.key)
         set({ tagCursor: listMove(keys, s.tagCursor, motion, count) })
+        return
+      }
+      // The graph: h/j/k/l go to the nearest dot that way; other motions don't apply.
+      if (s.tab === 'graph') {
+        const shown = [...graphPoints.keys()]
+        let at = s.selectedId && graphPoints.has(s.selectedId) ? s.selectedId : null
+        if (!at) at = shown[0] ?? null
+        else if (motion === 'left' || motion === 'right' || motion === 'up' || motion === 'down')
+          for (let i = 0; i < (count ?? 1); i++) at = nearestThatWay(graphPoints, at, motion) ?? at
+        if (at) set({ selectedId: at, trail: [] })
         return
       }
       const { layout } = getView(s)
@@ -742,17 +779,27 @@ export const useStore = create<State>((set, get) => {
       get().showToast(`Stopped cycling links of ${titleOf(s.graph.notes.get(s.linkCycle!.hub))}`)
       return true
     },
-    jumpTo: (id) =>
-      set((s) => ({
+    jumpTo(id) {
+      const s = get()
+      // Make sure the note is actually on screen, even if the filter would hide it.
+      const showCompleted = s.showCompleted || s.graph.notes.get(id)?.status === 'done'
+      const next = { ...s, showCompleted, tempHidden: s.tempHidden.includes(id) ? s.tempHidden.filter((t) => t !== id) : s.tempHidden }
+      const view = viewKey(next)
+      const kept = s.revealed.view === view ? s.revealed.ids : new Set<NoteId>()
+      const hidden = s.graph.notes.has(id) && !getView({ ...next, revealed: { ids: kept, view } }).visible.has(id)
+      set({
         linkCycle: null,
         leafCycle: null,
         selectedId: id,
         trail: [],
         panelOpen: true,
         centerRequest: { id, n: (s.centerRequest?.n ?? 0) + 1 },
-        // Make sure the note is actually on screen.
-        showCompleted: s.showCompleted || s.graph.notes.get(id)?.status === 'done',
-      })),
+        showCompleted,
+        tempHidden: next.tempHidden,
+        revealed: { ids: hidden ? new Set([...kept, id]) : kept, view },
+      })
+      if (hidden) get().showToast(`Showing ${titleOf(s.graph.notes.get(id))} though the current view hides it`)
+    },
     setLastSearch: (lastSearch) => set({ lastSearch: lastSearch.trim() }),
     searchNext(dir, count = 1) {
       const s = get()
@@ -833,6 +880,11 @@ export const useStore = create<State>((set, get) => {
     setVisualNav: (visualNav) => {
       writeLocal(VISUAL_NAV_KEY, String(visualNav))
       set({ visualNav })
+    },
+    setGraphEdges(edges) {
+      const graphEdges = edges ?? GRAPH_EDGES[(GRAPH_EDGES.indexOf(get().graphEdges) + 1) % GRAPH_EDGES.length]
+      writeLocal(GRAPH_EDGES_KEY, graphEdges)
+      set({ graphEdges })
     },
     setHoverLinks: (hoverLinks) => {
       writeLocal(HOVER_LINKS_KEY, String(hoverLinks))
@@ -943,6 +995,23 @@ export const useStore = create<State>((set, get) => {
       const fields = Object.keys(patch).sort().join(',')
       const label = patch.tags ? `Edit tags of ${titleOf(note)}` : `Edit ${titleOf(note)}`
       await commitNotes([updateNote(note, patch, Date.now())], [], label, `edit:${id}:${fields}`)
+    },
+    async renameLinks(id, oldTitle) {
+      const rewrites = renamedLinks(get().notes, id, oldTitle)
+      if (!rewrites.length) return
+      const now = Date.now()
+      const g = get().graph
+      await commitNotes(
+        rewrites.map((r) => updateNote(g.notes.get(r.id)!, r.patch, now)),
+        [],
+        `Point links to ${titleOf(g.notes.get(id))} (was “${oldTitle}”)`,
+      )
+      get().showToast(`Updated ${rewrites.length} note${rewrites.length > 1 ? 's' : ''} linking to “${oldTitle}” · u to undo`)
+    },
+    openLink(title) {
+      const id = resolveLink(get().links, title)
+      if (id) get().jumpTo(id)
+      else void get().newNote({ title: title.trim() })
     },
     async deleteNote(id) {
       const { graph } = get()
@@ -1068,6 +1137,7 @@ export const selectQueryContext = (s: State): QueryContext => ({
 let lastView = ''
 useStore.subscribe((s) => {
   if (s.lingering.ids.size && s.lingering.view !== viewKey(s)) useStore.setState({ lingering: { ids: new Set(), view: '' } })
+  if (s.revealed.ids.size && s.revealed.view !== viewKey(s)) useStore.setState({ revealed: { ids: new Set(), view: '' } })
   const view = viewKey({ ...s, showCompleted: false })
   if (view !== lastView) {
     lastView = view
