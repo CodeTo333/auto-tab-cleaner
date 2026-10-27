@@ -31,6 +31,10 @@ subdirectories — no nested `.git`, no submodules. `auto-tab-cleaner/` and
 `pay2win/` follow this pattern; treat any new project the same way unless
 told otherwise.
 
+**Exception: `treeMe/`** is its own git repo (private, `CodeTo333/treeMe` on
+GitHub), kept in this folder but listed in `.gitignore`. Run git for it inside
+`treeMe/`; commits here never include it.
+
 ---
 
 ## Wiki Conventions
