@@ -215,6 +215,8 @@ share the cursor's parent.
 | `gg` / `G` | Top/bottom of the column |
 | `H` / `L` | Leftmost / rightmost column of the cursor's tree (nearest note in height) |
 | `]` / `[` | Next/previous leaf (note with no children) in the cursor's tree, top to bottom, wrapping |
+| `}` / `{` | Cycle through the cards linked to the cursor's card, in a ring around it: `}` clockwise from the top right (right side top to bottom, then left side bottom to top), `{` counter-clockwise from the top left; after the last one it comes back to the card itself, then round again; takes a count. While cycling, the card it started on keeps a violet outline and its links stay lit (even with the highlight setting off), the link to the current card drawn thicker; a toast shows "Links of X: 3 / 7". While cycling, the first movement key (h/j/k/l, gg, G, H/L, n/N, …) or `Esc` only ends the cycle and leaves the cursor on the card it's on; the next press moves as usual. A click or search jump also ends it (`linkRing` / `stepRing` in `core/nav.ts`) |
+| `gj` / `gk` | Next/previous tree (were `}` / `{`) |
 | `Enter` | Edit |
 | `x` | Toggle done |
 | `X` | Delete the note (confirm dialog; `u` undoes) |
@@ -310,7 +312,7 @@ treeMe/
   re-centers there. View state only. Navigation while it's on
   (`navigateSurround` in `core/nav.ts`): inside a tree every key works exactly as
   usual but stays in that tree; `h`/`j`/`k`/`l` off a tree's edge go to the nearest
-  card in that direction on screen (lined-up cards preferred); `}`/`{` walk the
+  card in that direction on screen (lined-up cards preferred); `gj`/`gk` walk the
   trees from the middle outward. Those on-screen steps use where cards really
   are, dragged cards included.
 - **Completing doesn't reshuffle:** with completed notes hidden, a note you

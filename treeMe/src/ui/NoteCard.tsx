@@ -10,6 +10,8 @@ export type NoteNodeData = {
   availability: Availability
   tagNames: string[]
   selected: boolean
+  /** `{` / `}` are cycling through this card's links. */
+  hub?: boolean
   marked: boolean
   onToggleDone(): void
   onTodoChange(todo: string): void
@@ -23,7 +25,7 @@ const BORDER: Record<Availability, string> = {
 }
 
 export const NoteCard = memo(function NoteCard({ data }: NodeProps<NoteNode>) {
-  const { note, availability, tagNames, selected, marked } = data
+  const { note, availability, tagNames, selected, hub, marked } = data
   const done = availability === 'done'
 
   return (
@@ -32,7 +34,7 @@ export const NoteCard = memo(function NoteCard({ data }: NodeProps<NoteNode>) {
       className={`flex flex-col overflow-hidden rounded-md border bg-zinc-900 px-2.5 py-2 text-left shadow ${
         marked ? 'border-amber-400' : BORDER[availability]
       } ${
-        selected ? 'ring-2 ring-sky-400' : ''
+        selected ? 'ring-2 ring-sky-400' : hub ? 'ring-[3px] ring-violet-400 ring-offset-2 ring-offset-zinc-950' : ''
       } ${availability === 'blocked' ? 'opacity-70' : ''}`}
     >
       <Handle type="target" position={Position.Left} className="!h-2 !w-2 !border-0 !bg-zinc-500" />

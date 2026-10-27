@@ -331,3 +331,35 @@ export function navigateVisual(layout: Layout, state: NavState, motion: Motion, 
   }
   return st
 }
+
+/**
+ * `{` / `}`: every card linked to `hub`, in a ring around it, clockwise: the
+ * ones to its right top to bottom, then the ones to its left bottom to top.
+ */
+export function linkRing(layout: Layout, hub: NoteId): NoteId[] {
+  const at = layout.pos.get(hub)
+  if (!at) return []
+  const linked = new Set<NoteId>()
+  for (const e of layout.edges) {
+    if (e.from === hub && e.to !== hub) linked.add(e.to)
+    if (e.to === hub && e.from !== hub) linked.add(e.from)
+  }
+  const byY = (a: NoteId, b: NoteId) => layout.pos.get(a)!.y - layout.pos.get(b)!.y
+  const shown = [...linked].filter((id) => layout.pos.has(id))
+  const right = shown.filter((id) => layout.pos.get(id)!.layer > at.layer).sort(byY)
+  const left = shown.filter((id) => layout.pos.get(id)!.layer <= at.layer).sort(byY)
+  return [...right, ...left.reverse()]
+}
+
+/**
+ * `steps` on from `at` around the ring `[hub, ...linkRing]` (backward if
+ * negative), wrapping. The hub is part of it, so `}` from the hub goes to the
+ * top right, `{` to the top left, and going all the way round comes back to
+ * the hub. Null if nothing is linked.
+ */
+export function stepRing(hub: NoteId, ring: NoteId[], at: NoteId, steps: number): NoteId | null {
+  if (!ring.length) return null
+  const all = [hub, ...ring]
+  const i = Math.max(0, all.indexOf(at))
+  return all[(((i + steps) % all.length) + all.length) % all.length]
+}

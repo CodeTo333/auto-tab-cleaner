@@ -12,7 +12,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import { useEffect, useMemo, useRef } from 'react'
 import { availability, canvasPos, GAP_X, GAP_Y, type NoteId } from '../core'
-import { useStore, type LinkColors } from '../store/store'
+import { cycleHub, useStore, type LinkColors } from '../store/store'
 import { activeQuery, getSurround, getView } from '../store/view'
 import { CARD_H, CARD_W, NoteCard, type NoteNode } from './NoteCard'
 import { RoutedEdge } from './RoutedEdge'
@@ -39,8 +39,11 @@ function Tree() {
   const flow = useReactFlow()
   const pane = useRef<HTMLDivElement>(null)
   const hovered = useRef<string | null>(null)
-  // The card the cursor is on, for highlighting its links.
-  const lit = s.hoverLinks && s.selectedId && layout.pos.has(s.selectedId) ? s.selectedId : null
+  // While { / } cycle through a card's links, that card stays lit (whatever
+  // the setting); otherwise the card the cursor is on, for highlighting its links.
+  const hub = cycleHub(s)
+  const cycling = hub && layout.pos.has(hub) ? hub : null
+  const lit = cycling ?? (s.hoverLinks && s.selectedId && layout.pos.has(s.selectedId) ? s.selectedId : null)
 
   // zs: whole trees move so the surrounded one sits in the middle and the rest ring it.
   const sur = useStore(getSurround)
@@ -73,13 +76,14 @@ function Tree() {
             availability: availability(s.graph, id),
             tagNames: note.tags.map((t) => s.tagIndex.byId.get(t)?.name ?? t),
             selected: id === s.selectedId,
+            hub: id === cycling,
             marked: !!s.marks[id],
             onToggleDone: () => s.toggleDone(id),
             onTodoChange: (todo: string) => void s.updateNote(id, { todo }),
           },
         }
       }),
-    [layout, shift, offsets, s.graph, s.tagIndex, s.selectedId, s.marks],
+    [layout, shift, offsets, s.graph, s.tagIndex, s.selectedId, s.marks, cycling],
   )
 
   // Links that skip columns go through the gaps the layout kept for them,
@@ -97,8 +101,14 @@ function Tree() {
         const points = routeOf(e.from, e.to)
         // The cursor's card lights up its links and fades the rest.
         const glow = !lit ? null : e.to === lit ? s.linkColors.in : e.from === lit ? s.linkColors.out : undefined
+        // Cycling with { / }: the link to the card the cursor is on is drawn thicker.
+        const current = cycling && s.selectedId !== cycling && (e.from === s.selectedId || e.to === s.selectedId)
         const style =
-          glow === null ? EDGE_STYLE[e.kind] : glow ? { ...EDGE_STYLE[e.kind], stroke: glow, strokeWidth: 2.5 } : { ...EDGE_STYLE[e.kind], opacity: 0.25 }
+          glow === null
+            ? EDGE_STYLE[e.kind]
+            : glow
+              ? { ...EDGE_STYLE[e.kind], stroke: glow, strokeWidth: current ? 4.5 : 2.5 }
+              : { ...EDGE_STYLE[e.kind], opacity: 0.25 }
         return {
           id: `${e.from}->${e.to}`,
           source: e.from,
@@ -113,7 +123,7 @@ function Tree() {
           labelBgStyle: { fill: 'rgb(24 24 27)' },
         }
       }),
-    [layout, shift, offsets, lit, s.linkColors],
+    [layout, shift, offsets, lit, s.linkColors, cycling, s.selectedId],
   )
 
   const centerOn = (id: NoteId, minZoom: number) => {

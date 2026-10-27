@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { seedNotes } from '../data/seed'
-import { buildGraph, CARD_H, CARD_W, computeLayout, emptyNav, navigate, navigateVisual, surroundLayout, surroundPos, withoutGhosts, type Motion, type NavState, type NoteId } from './index'
+import { buildGraph, CARD_H, CARD_W, computeLayout, emptyNav, linkRing, navigate, stepRing, navigateVisual, surroundLayout, surroundPos, withoutGhosts, type Motion, type NavState, type NoteId } from './index'
 
 const graph = buildGraph(seedNotes)
 const open = new Set(seedNotes.filter((n) => n.status === 'open').map((n) => n.id))
@@ -206,5 +206,29 @@ describe('vim navigation', () => {
       expect(g.edges.some((e) => e.from === 'get-job' && after.includes(e.to) && e.kind === 'indirect')).toBe(true)
       expect(after).toContain(navigate(g, at('get-job'), 'right').cursor)
     })
+  })
+})
+
+describe('{ / } link ring', () => {
+  const layout = computeLayout(graph, open, 'goal')
+  it('goes clockwise: right side top to bottom, then left side bottom to top', () => {
+    // Goal view: Edit dating profile photos has Photoshop editing on its left and three notes on its right.
+    const ring = linkRing(layout, 'ps-dating-photos')
+    const right = ring.filter((id) => layout.pos.get(id)!.layer > layout.pos.get('ps-dating-photos')!.layer)
+    expect(new Set(right)).toEqual(new Set(['ps-skin', 'ps-lighting', 'ps-pick-photos']))
+    expect(ring.slice(0, 3)).toEqual(right)
+    expect(right.map((id) => layout.pos.get(id)!.y)).toEqual([...right.map((id) => layout.pos.get(id)!.y)].sort((a, b) => a - b))
+    expect(ring.slice(3)).toEqual(['photoshop'])
+  })
+  it('} starts at the top right, { at the top left, and going round comes back to the card itself', () => {
+    const ring = ['r1', 'r2', 'l2', 'l1']
+    expect(stepRing('hub', ring, 'hub', 1)).toBe('r1')
+    expect(stepRing('hub', ring, 'hub', -1)).toBe('l1')
+    expect(stepRing('hub', ring, 'hub', 2)).toBe('r2')
+    expect(stepRing('hub', ring, 'l1', 1)).toBe('hub')
+    expect(stepRing('hub', ring, 'r1', -1)).toBe('hub')
+    expect(stepRing('hub', ring, 'hub', 5)).toBe('hub')
+    expect(stepRing('hub', ring, 'r2', 5)).toBe('r2')
+    expect(stepRing('hub', [], 'hub', 1)).toBeNull()
   })
 })

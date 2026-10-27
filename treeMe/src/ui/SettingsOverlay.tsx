@@ -177,7 +177,7 @@ export function SettingsOverlay() {
               <span className="block text-xs text-zinc-500">
                 h/j/k/l always go to the nearest card that way on screen, whichever tree it’s in, dragged cards included, instead of
                 following columns and links; gg / G go to the top / bottom of that column on screen, across trees. Other motions (H/L,
-                {'{'} / {'}'}, …) work as usual. Takes over from the setting above while on.
+                gj / gk, …) work as usual. Takes over from the setting above while on.
               </span>
             </span>
           </label>

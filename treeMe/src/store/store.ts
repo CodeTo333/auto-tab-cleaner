@@ -40,6 +40,8 @@ import {
   type TagId,
   searchNotes,
   navigateVisual,
+  linkRing,
+  stepRing,
   CARD_H,
   CARD_W,
   canvasPos,
@@ -162,6 +164,8 @@ export interface State extends Derived {
   linkColors: LinkColors
   /** `(` shows the note again but leaves the cursor where it is. Kept in this browser. */
   unhideStays: boolean
+  /** `{` / `}`: cycling through the links of `hub`; the cursor is on `at`. */
+  linkCycle: { hub: NoteId; at: NoteId } | null
   pendingComplete: NoteId | null
   pendingCycle: PendingCycle | null
   /** Note waiting on the delete confirmation (Shift+X). */
@@ -210,6 +214,10 @@ export interface State extends Derived {
   /** Forget the notes shown again, so the list only has what's hidden. */
   forgetTempShown(): void
   jumpTo(id: NoteId): void
+  /** `}` / `{`: the next / previous card linked to the cursor's card (the one cycling started on). */
+  cycleLinks(steps: number): void
+  /** Ends a `{` / `}` cycle where the cursor is; false if none was going. */
+  endLinkCycle(): boolean
   setLastSearch(query: string): void
   /** n / N: the next / previous match of the last search (in the Search tab, its query). */
   searchNext(dir: 1 | -1, count?: number): void
@@ -326,6 +334,10 @@ const forget = (mem: State['dotMemory'], id: NoteId): State['dotMemory'] => {
   }
   return { shown: drop(mem.shown), hidden: drop(mem.hidden) }
 }
+/** The card `{` / `}` are cycling around, while the cursor is still where they put it. */
+export const cycleHub = (s: Pick<State, 'linkCycle' | 'selectedId'>) =>
+  s.linkCycle && s.linkCycle.at === s.selectedId ? s.linkCycle.hub : null
+
 const KEYS_KEY = 'treeme.keys'
 const VISUAL_NAV_KEY = 'treeme.visualNav'
 const SCREEN_NAV_KEY = 'treeme.screenNav'
@@ -491,6 +503,7 @@ export const useStore = create<State>((set, get) => {
     unhideStays: readLocal(UNHIDE_STAYS_KEY, false, (raw) => raw === 'true'),
     layoutVersion: readLocal(LAYOUT_VERSION_KEY, 4 as LayoutVersion, (raw) => ([1, 2, 3, 3.1, 4].includes(Number(raw)) ? (Number(raw) as LayoutVersion) : 4)),
     keyOverrides: readLocal(KEYS_KEY, {}, (raw) => JSON.parse(raw) as Record<string, string>),
+    linkCycle: null,
     pendingComplete: null,
     pendingCycle: null,
     pendingDelete: null,
@@ -579,10 +592,12 @@ export const useStore = create<State>((set, get) => {
       get().persistOffsets()
     },
     setDirection: (direction) => set({ direction, trail: [], navMemory: {} }),
-    select: (id) => set({ selectedId: id, trail: [], panelOpen: id !== null }),
+    select: (id) => set({ selectedId: id, trail: [], panelOpen: id !== null, linkCycle: null }),
 
     nav(motion, count) {
       const s = get()
+      // While cycling with { / }, a movement key only ends the cycle, on the card you're on.
+      if (s.tab !== 'tags' && get().endLinkCycle()) return
       if (s.tab === 'tags') {
         const keys = getTagRows(s).map((r) => r.key)
         set({ tagCursor: listMove(keys, s.tagCursor, motion, count) })
@@ -603,7 +618,7 @@ export const useStore = create<State>((set, get) => {
         }
         next = navigateVisual(layout, from, motion, count, { posOf, order: sur ? sur.order : layout.trees, everywhere: s.screenNav })
       } else next = navigate(layout, from, motion, count)
-      set({ selectedId: next.cursor, trail: next.trail, navMemory: next.memory })
+      set({ selectedId: next.cursor, trail: next.trail, navMemory: next.memory, linkCycle: null })
     },
     openPanel: (focusTitle) =>
       set((s) => (s.selectedId ? { panelOpen: true, editFocus: focusTitle ? s.editFocus + 1 : s.editFocus } : {})),
@@ -665,8 +680,29 @@ export const useStore = create<State>((set, get) => {
       const tree = trees.find((t) => t.includes(s.selectedId!))
       set({ surroundId: s.surroundId && tree?.includes(s.surroundId) ? null : s.selectedId, surroundPrev: null, dotMemory: {} })
     },
+    cycleLinks(steps) {
+      const s = get()
+      const { layout } = getView(s)
+      const on = cycleHub(s)
+      const hub = on ?? s.selectedId
+      if (!hub || !layout.pos.has(hub)) return s.nav('down')
+      const ring = linkRing(layout, hub)
+      const next = stepRing(hub, ring, on ? s.selectedId! : hub, steps)
+      if (!next) return get().showToast('No links to or from this note')
+      set({ selectedId: next, trail: [], linkCycle: { hub, at: next } })
+      const name = titleOf(s.graph.notes.get(hub))
+      get().showToast(next === hub ? `Back on ${name} (${ring.length} links)` : `Links of ${name}: ${ring.indexOf(next) + 1} / ${ring.length}`)
+    },
+    endLinkCycle() {
+      const s = get()
+      if (!cycleHub(s)) return false
+      set({ linkCycle: null, trail: [] })
+      get().showToast(`Stopped cycling links of ${titleOf(s.graph.notes.get(s.linkCycle!.hub))}`)
+      return true
+    },
     jumpTo: (id) =>
       set((s) => ({
+        linkCycle: null,
         selectedId: id,
         trail: [],
         panelOpen: true,
@@ -677,6 +713,7 @@ export const useStore = create<State>((set, get) => {
     setLastSearch: (lastSearch) => set({ lastSearch: lastSearch.trim() }),
     searchNext(dir, count = 1) {
       const s = get()
+      if (get().endLinkCycle()) return
       const query = s.tab === 'search' ? s.searchQuery.trim() : s.lastSearch
       if (!query) return s.showToast('Filter with / or search with Ctrl+K first; then n / N step through the matches')
       const ids = searchNotes(query, selectQueryContext(s))
