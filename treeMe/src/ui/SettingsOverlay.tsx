@@ -162,7 +162,11 @@ export function SettingsOverlay() {
     }
   }, [all])
 
+  // not on open, so the settings at the top stay in view until you pick a key
+  const shown = useRef({ at, text })
   useEffect(() => {
+    if (shown.current.at === at && shown.current.text === text) return
+    shown.current = { at, text }
     scroller.current?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest' })
   }, [at, text])
 
@@ -171,13 +175,15 @@ export function SettingsOverlay() {
   return (
     <div className="fixed inset-0 z-40 grid place-items-center bg-black/60" onMouseDown={s.toggleSettings}>
       <div className="flex max-h-[85vh] w-[52rem] flex-col rounded-lg bg-zinc-900 text-sm ring-1 ring-zinc-700" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="space-y-2 border-b border-zinc-800 p-4 pb-3">
+        <div className="border-b border-zinc-800 p-4 pb-3">
           <div className="flex items-baseline justify-between gap-4">
             <h2 className="text-base font-semibold">Settings</h2>
             <span className="text-xs text-zinc-500">
               <kbd>j</kbd>/<kbd>k</kbd> pick · <kbd>Enter</kbd> rebind · <kbd>x</kbd> unbind · <kbd>r</kbd> default · <kbd>v</kbd>/<kbd>V</kbd> navigation · <kbd>l</kbd> layout · <kbd>t</kbd> tag matching · <kbd>e</kbd> leaves · <kbd>a</kbd> available badge · <kbd>h</kbd> cursor links · <kbd>u</kbd> ( keeps cursor · <kbd>/</kbd> search · <kbd>Esc</kbd> close
             </span>
           </div>
+        </div>
+        <div ref={scroller} className="min-h-0 space-y-2 overflow-y-auto p-4 pt-3">
           <label className="flex cursor-pointer items-start gap-2 rounded bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
             <input type="checkbox" className="mt-1" checked={s.visualNav} onChange={(e) => s.setVisualNav(e.target.checked)} />
             <span>
@@ -337,7 +343,8 @@ export function SettingsOverlay() {
             </button>
             <span className="basis-full text-zinc-500">On every card you can do now (everything it depends on is done).</span>
           </div>
-          <h3 className="pt-1 text-xs uppercase tracking-wide text-zinc-500">Keys</h3>
+          <div className="sticky -top-3 z-10 space-y-2 bg-zinc-900 pb-2 pt-3">
+          <h3 className="text-xs uppercase tracking-wide text-zinc-500">Keys</h3>
           <div className="flex gap-2">
             <input
               ref={search}
@@ -354,12 +361,11 @@ export function SettingsOverlay() {
               Reset all{changed ? ` (${changed} changed)` : ''}
             </button>
           </div>
+          </div>
           <p className="text-xs text-zinc-500">
             To rebind, press the new keys one after another (a sequence like <kbd>gx</kbd> works); they’re saved after a pause or on{' '}
             <kbd>Enter</kbd>. <kbd>Esc</kbd> before any key cancels. Keys inside lists and dialogs (Ctrl+J/K, j/k in help) stay fixed.
           </p>
-        </div>
-        <div ref={scroller} className="min-h-0 overflow-y-auto p-4 pt-2">
           {rows.length === 0 && <div className="text-zinc-500">No keys match “{text}”.</div>}
           {GROUPS.filter((g) => rows.some((r) => r.group === g)).map((g) => (
             <section key={g} className="mb-3">
@@ -374,7 +380,7 @@ export function SettingsOverlay() {
                     <div
                       key={b.id}
                       data-active={active || undefined}
-                      className={`flex items-start gap-3 rounded px-2 py-1 ${active ? 'bg-zinc-800 ring-1 ring-sky-600' : ''}`}
+                      className={`flex scroll-mt-24 items-start gap-3 rounded px-2 py-1 ${active ? 'bg-zinc-800 ring-1 ring-sky-600' : ''}`}
                       onMouseDown={() => setCursor(rows.indexOf(b))}
                     >
                       <button
