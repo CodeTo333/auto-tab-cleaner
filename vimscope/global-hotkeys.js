@@ -106,7 +106,7 @@
   });
 
   // Per-site on/off for the bare-key triggers below (keybindings.html's
-  // "Sites" section) — for sites with their own
+  // "Sites" section, or the toolbar popup) — for sites with their own
   // single-key shortcuts that these would otherwise steal (capture phase +
   // stopPropagation wins against the page every time, by design, so there's
   // no milder fallback than just not listening there). Pattern matching and

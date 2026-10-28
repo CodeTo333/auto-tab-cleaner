@@ -1,10 +1,11 @@
 (function () {
   // Per-site on/off list for global-hotkeys.js's bare-key triggers, shared
   // by everything that reads or edits it: global-hotkeys.js (the content
-  // script that actually gates on it) and keybindings.html's "Sites"
-  // textarea. Loaded both as a content script (manifest + background.js's
-  // executeScript backstop, so it can run twice in one tab — hence the
-  // guard) and as a plain <script> on keybindings.html.
+  // script that actually gates on it), keybindings.html's "Sites" textarea,
+  // and the toolbar popup's quick add/remove (action-popup.html). Loaded
+  // both as a content script (manifest + background.js's executeScript
+  // backstop, so it can run twice in one tab — hence the guard) and as a
+  // plain <script> on those two extension pages.
   if (globalThis.VimscopeSiteMatch) return;
 
   // "blocklist" (default): active everywhere except the listed sites.
@@ -51,8 +52,8 @@
   }
 
   // loc: anything with hostname/pathname — location, or a URL object.
-  // Returns the compiled patterns that match, not just a boolean, so a
-  // caller can tell exactly which entries cover a page.
+  // Returns the compiled patterns that match, not just a boolean, so the
+  // popup can show (and remove) exactly which entries cover a page.
   function matchingPatterns(compiled, loc) {
     const host = loc.hostname.toLowerCase();
     const path = loc.pathname.toLowerCase();

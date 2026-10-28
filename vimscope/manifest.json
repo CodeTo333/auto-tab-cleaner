@@ -25,7 +25,7 @@
   },
   "options_page": "options.html",
   "chrome_url_overrides": { "newtab": "blank.html" },
-  "action": { "default_title": "Vimscope" },
+  "action": { "default_title": "Vimscope", "default_popup": "action-popup.html" },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],

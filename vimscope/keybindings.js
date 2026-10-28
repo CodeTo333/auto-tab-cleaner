@@ -77,8 +77,8 @@ for (const key of Object.keys(DEFAULTS)) {
 }
 
 // Sites section — see site-match.js for the storage format and how the
-// list is matched. Picks up changes made elsewhere (another open copy of
-// this page) live too, unless you're mid-edit here.
+// list is matched. The toolbar popup (action-popup.html) edits the same
+// list, so pick up its changes live too, unless you're mid-edit here.
 const siteMatch = globalThis.VimscopeSiteMatch;
 const siteListTextarea = document.getElementById("site-list");
 const siteListStatus = document.getElementById("site-list-status");

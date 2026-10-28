@@ -1,0 +1,204 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Vimscope</title>
+  <style>
+    /* The toolbar icon's popup (manifest "action".default_popup) — not to
+       be confused with popup.html, the picker's own popup-window fallback.
+       Same Catppuccin Mocha palette as options.html/keybindings.html. */
+    html {
+      background: #1e1e2e;
+    }
+    body {
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 13px;
+      width: 320px;
+      margin: 0;
+      padding: 12px 14px 14px;
+      color: #cdd6f4;
+      background: #1e1e2e;
+    }
+    h1 {
+      font-size: 15px;
+      margin: 0;
+    }
+    code {
+      background: #313244;
+      color: #f9e2af;
+      border-radius: 3px;
+      padding: 1px 5px;
+      font-family: inherit;
+      font-size: 0.92em;
+    }
+    button {
+      font-family: inherit;
+      font-size: inherit;
+      color: #cdd6f4;
+      background: #313244;
+      border: 1px solid #45475a;
+      border-radius: 4px;
+      padding: 4px 8px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #45475a;
+    }
+    button:focus-visible,
+    input[type="text"]:focus {
+      outline: 2px solid #89b4fa;
+      outline-offset: 1px;
+    }
+    input[type="text"] {
+      flex: 1;
+      min-width: 0;
+      font-family: inherit;
+      font-size: inherit;
+      color: #cdd6f4;
+      background: #313244;
+      border: 1px solid #45475a;
+      border-radius: 4px;
+      padding: 4px 6px;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #45475a;
+      margin: 12px 0;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .pill {
+      font-size: 11px;
+      border-radius: 999px;
+      padding: 2px 8px;
+      background: #313244;
+    }
+    .pill.on {
+      color: #a6e3a1;
+    }
+    .pill.off {
+      color: #f38ba8;
+    }
+    .host {
+      color: #f9e2af;
+      word-break: break-all;
+    }
+    .muted {
+      opacity: 0.65;
+      font-size: 11px;
+    }
+    #toggle-site {
+      display: block;
+      width: 100%;
+      margin-top: 8px;
+      padding: 6px 8px;
+    }
+    #toggle-site.enable {
+      border-color: #a6e3a1;
+    }
+    #toggle-site.disable {
+      border-color: #f38ba8;
+    }
+    .segmented {
+      display: flex;
+      margin: 6px 0 8px;
+    }
+    .segmented button {
+      flex: 1;
+      border-radius: 0;
+    }
+    .segmented button:first-child {
+      border-radius: 4px 0 0 4px;
+    }
+    .segmented button:last-child {
+      border-radius: 0 4px 4px 0;
+      border-left: none;
+    }
+    .segmented button[aria-pressed="true"] {
+      background: #cba6f7;
+      border-color: #cba6f7;
+      color: #1e1e2e;
+    }
+    ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+    li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 3px 0 3px 6px;
+      border-radius: 4px;
+    }
+    li.current {
+      background: #313244;
+    }
+    li span {
+      word-break: break-all;
+    }
+    li button {
+      padding: 0 6px;
+      line-height: 1.5;
+      flex: none;
+    }
+    .add-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .nav {
+      display: flex;
+      gap: 8px;
+    }
+    .nav button {
+      flex: 1;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>Vimscope</h1>
+    <span id="status-pill" class="pill"></span>
+  </div>
+
+  <div id="site-section">
+    <div>Page keys on <span id="current-host" class="host"></span></div>
+    <button id="toggle-site"></button>
+    <div id="toggle-note" class="muted" style="margin-top: 4px"></div>
+  </div>
+
+  <hr />
+
+  <div class="muted">Site list mode</div>
+  <div class="segmented" role="group">
+    <button data-mode="blocklist" title="Page keys active everywhere except listed sites">Blocklist</button>
+    <button data-mode="allowlist" title="Page keys active only on listed sites">Allowlist</button>
+  </div>
+
+  <ul id="site-list"></ul>
+  <div id="empty-list" class="muted">No sites listed.</div>
+
+  <div class="add-row">
+    <input type="text" id="add-input" placeholder="youtube.com, github.com/*/pull" spellcheck="false" autocomplete="off" />
+    <button id="add-button">Add</button>
+  </div>
+
+  <hr />
+
+  <div class="nav">
+    <button id="open-settings">Settings</button>
+    <button id="open-keybindings">Keybindings</button>
+  </div>
+
+  <script src="site-match.js"></script>
+  <script src="action-popup.js"></script>
+</body>
+</html>
