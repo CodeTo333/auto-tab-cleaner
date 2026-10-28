@@ -474,3 +474,14 @@ chrome.storage.local.get(BOOKMARK_TABS_MODE_KEY).then((result) => {
 bookmarkTabsModeSelect.addEventListener("change", () => {
   chrome.storage.local.set({ [BOOKMARK_TABS_MODE_KEY]: bookmarkTabsModeSelect.value });
 });
+
+// Bookmarks mode's Save / Discard / Keep editing dialog on q/Esc/:q — see
+// picker.js's own copy of this key.
+const BOOKMARKS_CONFIRM_UNSAVED_KEY = "vimscopeBookmarksConfirmUnsaved";
+const bookmarksConfirmUnsavedCheckbox = document.getElementById("bookmarks-confirm-unsaved");
+chrome.storage.local.get(BOOKMARKS_CONFIRM_UNSAVED_KEY).then((result) => {
+  bookmarksConfirmUnsavedCheckbox.checked = !!result[BOOKMARKS_CONFIRM_UNSAVED_KEY];
+});
+bookmarksConfirmUnsavedCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [BOOKMARKS_CONFIRM_UNSAVED_KEY]: bookmarksConfirmUnsavedCheckbox.checked });
+});

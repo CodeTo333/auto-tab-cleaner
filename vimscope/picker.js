@@ -92,6 +92,11 @@ window.VimscopePicker = (function () {
   // directly, no relay needed (chrome.storage is available to content
   // scripts, unlike chrome.bookmarks itself).
   const START_FOLDER_KEY = "vimscopeStartFolderId";
+  // Bookmarks mode: q/Esc/:q with unsaved changes opens a Save / Discard /
+  // Keep editing dialog instead of the vim-style behavior (auto-save on
+  // quit, or a second q/Esc to discard pending deletions). For people who
+  // don't think in :w. Default off.
+  const CONFIRM_UNSAVED_KEY = "vimscopeBookmarksConfirmUnsaved";
   // Bookmarks mode's / and ? search — how far the search reaches from the
   // current folder (never parent folders either way). Default "recursive"
   // (current folder + all subfolders); "folder" limits it to the current
@@ -713,6 +718,13 @@ window.VimscopePicker = (function () {
     let statusOverride = null;
     let pendingQuitConfirm = false;
     let pendingQuitConfirmTimer = null;
+    let confirmUnsaved = false;
+    chrome.storage.local.get(CONFIRM_UNSAVED_KEY).then((result) => {
+      confirmUnsaved = !!result[CONFIRM_UNSAVED_KEY];
+    });
+    // { el, buttons: [{ el, action }], index } while the unsaved-changes
+    // dialog is open (see openSaveDialog()), else null.
+    let saveDialog = null;
 
     // Which kind of input the shared cmd-bar text field is currently
     // collecting — "command" for the original `:w`/`:wq`/`:q`/`:q!` flow,
@@ -2846,7 +2858,7 @@ window.VimscopePicker = (function () {
       } else if (cmd === "wq") {
         saveChanges(() => onRequestClose());
       } else if (cmd === "q") {
-        requestClose();
+        requestClose({ fromQuit: true });
       } else if (cmd === "q!") {
         onRequestClose();
       } else if (cmd) {
@@ -2946,14 +2958,137 @@ window.VimscopePicker = (function () {
     // still-pending-delete pre-save state and show a confirmation warning
     // for a delete that's actually already been saved for real by the time
     // the message arrives, requiring an unnecessary second press.
-    function requestClose() {
+    // The confirmUnsaved dialog — drawn over the whole picker (container
+    // is position: relative in both overlay.js and popup.html). Keyboard:
+    // ←/→/h/l/Tab move between buttons, Enter picks, s/d are shortcuts
+    // for Save/Discard, Esc/q go back to editing. Clicking works too.
+    // Focus deliberately stays on the picker itself (buttons are never
+    // focused), so every key arrives through handleKey/handleGlobalKeydown
+    // whichever embedder this is, with no native button activation to
+    // double up with.
+    function openSaveDialog(ops) {
+      const count = (kind) => ops.filter((op) => op.kind === kind).length;
+      const parts = [
+        [count("create"), "added"],
+        [count("move"), "moved"],
+        [count("delete"), "deleted"]
+      ]
+        .filter(([n]) => n > 0)
+        .map(([n, what]) => `${n} ${what}`);
+
+      const el = document.createElement("div");
+      el.style.cssText =
+        "position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; " +
+        "justify-content: center; background: rgba(17, 17, 27, 0.75); border-radius: inherit;";
+      const box = document.createElement("div");
+      box.style.cssText =
+        "background: #1e1e2e; border: 1px solid #45475a; border-radius: 8px; padding: 18px 22px; " +
+        "min-width: 280px; max-width: 80%; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); text-align: center;";
+      const title = document.createElement("div");
+      title.textContent = "Save your bookmark changes?";
+      title.style.cssText = "font-weight: bold; color: #cdd6f4; margin-bottom: 6px;";
+      const detail = document.createElement("div");
+      detail.textContent = `Unsaved: ${parts.join(", ")}`;
+      detail.style.cssText = "opacity: 0.7; font-size: 0.9em; margin-bottom: 14px;";
+      const row = document.createElement("div");
+      row.style.cssText = "display: flex; gap: 8px; justify-content: center;";
+      const hint = document.createElement("div");
+      hint.textContent = "Enter to choose · s save · d discard · Esc keep editing";
+      hint.style.cssText = "opacity: 0.5; font-size: 0.8em; margin-top: 12px;";
+
+      const buttons = [
+        { label: "Save", action: "save" },
+        { label: "Discard", action: "discard" },
+        { label: "Keep editing", action: "cancel" }
+      ].map(({ label, action }, i) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.tabIndex = -1;
+        button.textContent = label;
+        button.addEventListener("mousedown", (event) => event.preventDefault());
+        button.addEventListener("click", () => resolveSaveDialog(action));
+        button.addEventListener("mouseenter", () => {
+          saveDialog.index = i;
+          paintSaveDialog();
+        });
+        row.append(button);
+        return { el: button, action };
+      });
+
+      box.append(title, detail, row, hint);
+      el.append(box);
+      container.append(el);
+      saveDialog = { el, buttons, index: 0 };
+      paintSaveDialog();
+    }
+
+    function paintSaveDialog() {
+      saveDialog.buttons.forEach(({ el, action }, i) => {
+        const selected = i === saveDialog.index;
+        const accent = action === "discard" ? "#f38ba8" : action === "save" ? "#a6e3a1" : "#89b4fa";
+        el.style.cssText =
+          "font: inherit; cursor: pointer; border-radius: 4px; padding: 5px 14px; " +
+          `border: 1px solid ${selected ? accent : "#45475a"}; ` +
+          `background: ${selected ? accent : "#313244"}; color: ${selected ? "#1e1e2e" : "#cdd6f4"};`;
+      });
+    }
+
+    function resolveSaveDialog(action) {
+      if (!saveDialog) return;
+      saveDialog.el.remove();
+      saveDialog = null;
+      if (action === "save") saveChanges(() => onRequestClose());
+      else if (action === "discard") onRequestClose();
+      else render();
+    }
+
+    function handleSaveDialogKey(event) {
+      event.stopPropagation();
+      event.preventDefault();
+      const n = saveDialog.buttons.length;
+      switch (event.key) {
+        case "ArrowLeft":
+        case "h":
+          saveDialog.index = (saveDialog.index + n - 1) % n;
+          paintSaveDialog();
+          break;
+        case "ArrowRight":
+        case "l":
+        case "Tab":
+          saveDialog.index = (saveDialog.index + (event.shiftKey && event.key === "Tab" ? n - 1 : 1)) % n;
+          paintSaveDialog();
+          break;
+        case "Enter":
+          resolveSaveDialog(saveDialog.buttons[saveDialog.index].action);
+          break;
+        case "s":
+          resolveSaveDialog("save");
+          break;
+        case "d":
+          resolveSaveDialog("discard");
+          break;
+        case "Escape":
+        case "q":
+          resolveSaveDialog("cancel");
+          break;
+      }
+    }
+
+    // fromQuit: an explicit q/Esc/:q, as opposed to the picker closing
+    // itself after opening a bookmark or placing Ctrl+D's — only an
+    // explicit quit gets the unsaved-changes dialog (confirmUnsaved).
+    function requestClose({ fromQuit = false } = {}) {
       if (saveInFlight) {
         saveInFlight.then(() => {
-          if (!destroyed) requestClose();
+          if (!destroyed) requestClose({ fromQuit });
         });
         return;
       }
       const ops = computeSaveOps();
+      if (fromQuit && confirmUnsaved && ops.length) {
+        openSaveDialog(ops);
+        return;
+      }
       const deleteCount = ops.filter((op) => op.kind === "delete").length;
       if (!deleteCount) {
         if (ops.length) {
@@ -2983,6 +3118,10 @@ window.VimscopePicker = (function () {
     }
 
     function handleKey(event) {
+      if (saveDialog) {
+        handleSaveDialogKey(event);
+        return;
+      }
       event.stopPropagation();
       scheduleIdleFill();
 
@@ -3310,7 +3449,7 @@ window.VimscopePicker = (function () {
             render();
             break;
           }
-          requestClose();
+          requestClose({ fromQuit: true });
           break;
       }
     }
@@ -3379,7 +3518,8 @@ window.VimscopePicker = (function () {
       // delivered: the cmd bar (`:`, `i`, `/`/`?`, the Ctrl+D rename
       // prompt) when it's open, container's vim-modal handling otherwise.
       handleGlobalKeydown(event) {
-        if (cmdBarEl.style.display !== "none") handleCommandInputKey(event);
+        if (saveDialog) handleSaveDialogKey(event);
+        else if (cmdBarEl.style.display !== "none") handleCommandInputKey(event);
         else handleKey(event);
       },
       destroy() {

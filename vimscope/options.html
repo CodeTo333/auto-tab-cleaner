@@ -380,6 +380,19 @@
     turn it off if you'd rather that pane stick to just the url/children preview.
   </p>
 
+  <label>
+    <input type="checkbox" id="bookmarks-confirm-unsaved" />
+    <span>Ask to save or discard bookmark changes when closing bookmarks mode</span>
+  </label>
+  <p class="hint">
+    Off by default (the vim way: <code>:w</code> saves, <code>q</code>/<code>Esc</code> saves
+    automatically on the way out, and pending deletions need a second <code>q</code>/<code>Esc</code>
+    to discard). On: if you've made changes, <code>q</code>/<code>Esc</code>/<code>:q</code>
+    opens a popup instead — <strong>Save</strong>, <strong>Discard</strong>, or
+    <strong>Keep editing</strong>. <code>:w</code>, <code>:wq</code> and <code>:q!</code> still
+    work as usual.
+  </p>
+
   <hr />
 
   <label class="row">
