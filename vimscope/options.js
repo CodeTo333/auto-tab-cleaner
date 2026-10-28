@@ -462,3 +462,14 @@ pageNavHintCharsInput.addEventListener("change", () => {
   pageNavHintCharsInput.value = value;
   chrome.storage.local.set({ [pageNavKeymap.HINT_CHARS_KEY]: value });
 });
+
+// Tabs mode's B — see picker.js's own copy of this key for both
+// behaviors.
+const BOOKMARK_TABS_MODE_KEY = "vimscopeBookmarkTabsMode";
+const bookmarkTabsModeSelect = document.getElementById("bookmark-tabs-mode");
+chrome.storage.local.get(BOOKMARK_TABS_MODE_KEY).then((result) => {
+  bookmarkTabsModeSelect.value = result[BOOKMARK_TABS_MODE_KEY] === "folderPicker" ? "folderPicker" : "bookmarksBar";
+});
+bookmarkTabsModeSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [BOOKMARK_TABS_MODE_KEY]: bookmarkTabsModeSelect.value });
+});

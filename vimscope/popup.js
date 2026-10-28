@@ -12,15 +12,24 @@ const bookmarkPage = bookmarkUrl ? { title: params.get("bookmarkTitle") || "", u
 
 const container = document.getElementById("root");
 
-const picker = window.VimscopePicker.createPicker({
-  container,
-  mode,
-  windowId,
-  onRequestClose: () => window.close(),
-  displayType: "popup",
-  startInSearch,
-  startInInsert,
-  bookmarkPage
-});
+// Rebuilt in place by onOpenMode (tabs mode's B, in its "folderPicker"
+// setting → bookmarks folder picker), the same swap overlay.js's own
+// open() does.
+let picker = null;
+function openPicker(pickerMode, opts) {
+  picker?.destroy();
+  picker = window.VimscopePicker.createPicker({
+    container,
+    mode: pickerMode,
+    windowId,
+    onRequestClose: () => window.close(),
+    displayType: "popup",
+    startInSearch: opts.startInSearch,
+    startInInsert: opts.startInInsert,
+    bookmarkPage: opts.bookmarkPage,
+    onOpenMode: (nextMode, nextOpts) => openPicker(nextMode, nextOpts)
+  });
+  picker.focus();
+}
 
-picker.focus();
+openPicker(mode, { startInSearch, startInInsert, bookmarkPage });

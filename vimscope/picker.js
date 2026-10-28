@@ -133,6 +133,12 @@ window.VimscopePicker = (function () {
   // a special case — see computeScrolloffScrollTop() below for why it
   // naturally degrades into "always centered" on its own.
   const SCROLLOFF_KEY = "vimscopeScrolloff";
+  // Tabs mode's B — "bookmarksBar" (default): folder-name prompt (or, with
+  // no selection, an immediate bookmark) appended to the end of the
+  // Bookmarks bar, without leaving tabs mode. "folderPicker": hands the
+  // tabs to bookmarks mode's Ctrl+D folder picker instead, to choose where
+  // they go. See startBookmarkTabs().
+  const BOOKMARK_TABS_MODE_KEY = "vimscopeBookmarkTabsMode";
   const DEFAULT_SCROLLOFF = 0;
 
   // Some sites (LeetCode, ChatGPT, etc.) enforce a Trusted Types CSP
@@ -604,14 +610,35 @@ window.VimscopePicker = (function () {
     // (Escape/q, or the whole overlay dismissed), computeSaveOps() never
     // even sees it, so nothing gets bookmarked at all — a plain, correct
     // cancel, for free, with no special-casing needed anywhere else.
-    const pendingPlacementNode = bookmarkPage
-      ? {
-          title: bookmarkPage.title || bookmarkPage.url,
-          url: bookmarkPage.url,
-          __pendingCreate: true,
-          __tempId: "pending:" + ++pendingTempCounter
-        }
-      : null;
+    //
+    // Tabs mode's B, in its "folderPicker" setting, reuses this same flow
+    // for its selected tabs: bookmarkPage then carries { pages: [{title,
+    // url}, ...], folderTitle } instead of a single {title, url}, and with
+    // more than one page the staged node is a new folder holding all of
+    // them (the same nested __pendingCreate shape cloneForYank() gives a
+    // yanked folder, so computeSaveOps() creates the folder and then its
+    // bookmarks inside it with no changes). The rename prompt then names
+    // the folder rather than a single bookmark.
+    const placementPages = bookmarkPage ? bookmarkPage.pages || [bookmarkPage] : [];
+    const placingFolder = placementPages.length > 1;
+    function newPlacementBookmark(page) {
+      return {
+        title: page.title || page.url,
+        url: page.url,
+        __pendingCreate: true,
+        __tempId: "pending:" + ++pendingTempCounter
+      };
+    }
+    const pendingPlacementNode = !bookmarkPage
+      ? null
+      : placingFolder
+        ? {
+            title: bookmarkPage.folderTitle || "New folder",
+            children: placementPages.map(newPlacementBookmark),
+            __pendingCreate: true,
+            __tempId: "pending:" + ++pendingTempCounter
+          }
+        : newPlacementBookmark(placementPages[0]);
     // "." toggle (below) — whether currentChildren() hides non-folder rows
     // while picking a destination. Default on: the whole point of this
     // mode is choosing a folder, so decluttering to just folders first is
@@ -875,6 +902,21 @@ window.VimscopePicker = (function () {
     `
     );
     const statusEl = container.querySelector(".status");
+    // Placement mode's banner (Ctrl+D, its bare page-key alternative, or
+    // tabs mode's B in its "folderPicker" setting):
+    // without it this mode looked exactly like a plain bookmarks open —
+    // the only tell was the end of the one-line status, which gets
+    // ellipsized at normal picker widths. Inline-styled rather than in overlay.js's/popup.html's own
+    // stylesheets so both embedders get it from this one place. Text is
+    // filled in by updateStatus(), since "." changes its hint.
+    const placementBannerEl = bookmarkPage ? document.createElement("div") : null;
+    if (placementBannerEl) {
+      placementBannerEl.style.cssText =
+        "flex: none; margin: 0 0 8px; padding: 6px 10px; border-radius: 4px; " +
+        "background: #f9e2af; color: #1e1e2e; font-weight: bold; " +
+        "overflow: hidden; text-overflow: ellipsis; white-space: nowrap;";
+      statusEl.after(placementBannerEl);
+    }
     const cmdBarEl = container.querySelector(".cmd-bar");
     const cmdPrefixEl = container.querySelector(".cmd-bar .search-prefix");
     const cmdInputEl = container.querySelector(".search-input");
@@ -1296,14 +1338,18 @@ window.VimscopePicker = (function () {
       // Ctrl+D placement mode (see its own declarations above) — replaces
       // the usual "N items" framing with what's actually happening here:
       // choosing a folder for a not-yet-real bookmark, not just browsing.
-      const placementLabel = bookmarkPage
-        ? ` — bookmarking "${pendingPlacementNode.title}": Enter on a folder to place it${
-            hidePlacementBookmarks ? ", . to show bookmarks too" : ", . to hide bookmarks"
-          }`
-        : "";
-      statusEl.textContent = `Vimscope — bookmarks — ${pathLabel} — ${children.length} item${
-        children.length === 1 ? "" : "s"
-      }${placementLabel}${filterLabel}${selectionLabel}${bufferLabel}`;
+      if (placementBannerEl) {
+        placementBannerEl.textContent = `${
+          placingFolder
+            ? `Bookmark ${placementPages.length} tabs into a new folder`
+            : `Bookmark "${pendingPlacementNode.title}"`
+        } — Enter on a folder to place ${placingFolder ? "them" : "it"} · ${
+          hidePlacementBookmarks ? ". shows bookmarks" : ". hides bookmarks"
+        } · Esc cancels`;
+      }
+      statusEl.textContent = `Vimscope — ${bookmarkPage ? "choose a folder" : "bookmarks"} — ${pathLabel} — ${
+        children.length
+      } item${children.length === 1 ? "" : "s"}${filterLabel}${selectionLabel}${bufferLabel}`;
     }
 
     // Shows a message in place of the normal path/count status line until
@@ -1916,7 +1962,7 @@ window.VimscopePicker = (function () {
     function confirmPlacement() {
       const node = currentChildren()[cursor];
       if (!node || !node.children) {
-        setStatusOverride("Hover a folder, then press Enter to place the bookmark there");
+        setStatusOverride(`Hover a folder, then press Enter to place ${placingFolder ? "the new folder" : "the bookmark"} there`);
         return;
       }
       pendingPlacementFolder = node;
@@ -1935,7 +1981,7 @@ window.VimscopePicker = (function () {
     function enterRenamePlacementMode() {
       visualModeActive = false;
       cmdMode = "renamePlacement";
-      cmdPrefixEl.textContent = "Bookmark title:";
+      cmdPrefixEl.textContent = placingFolder ? "New folder name:" : "Bookmark title:";
       cmdInputEl.value = pendingPlacementNode.title;
       cmdBarEl.style.display = "flex";
       cmdInputEl.focus();
@@ -2067,8 +2113,15 @@ window.VimscopePicker = (function () {
       // put its id in originalIds with no way for it to ever land in
       // computeSaveOps()'s seenIds, so it was reported as a permanently
       // "deleted" id on every single diff — a phantom pending-delete that
-      // had nothing to do with any real edit.
-      (root.children || []).forEach(walk);
+      // had nothing to do with any real edit. Root's direct children
+      // (Bookmarks bar, Other/Mobile bookmarks) still get their index
+      // recorded, though — without it originalIndexOf has no entry for
+      // them, so every save reported them as reordered and sent a move
+      // Chrome always rejects ("Can't modify the root bookmark folders").
+      (root.children || []).forEach((child, index) => {
+        if (child.id != null) originalIndexOf.set(child.id, index);
+        walk(child);
+      });
     }
 
     // Recursively deep-clones a node for pasting a yank — every descendant
@@ -3352,7 +3405,13 @@ window.VimscopePicker = (function () {
     displayType,
     startInSearch,
     startInInsert,
-    bookmarkPage
+    bookmarkPage,
+    // (mode, { bookmarkPage }) → swaps this picker for a fresh one in
+    // another mode, in the same container — supplied by the embedder
+    // (overlay.js, popup.js), since only it owns the container and the
+    // close callback. Tabs mode's B uses it, in its "folderPicker"
+    // setting, to hand its tabs to bookmarks mode's folder picker.
+    onOpenMode
   }) {
     // "bookmark-page" (Ctrl+D — bookmark the current page, choose a
     // folder) is really just createBookmarksPicker() with bookmarkPage
@@ -3564,6 +3623,25 @@ window.VimscopePicker = (function () {
     const searchInputEl = container.querySelector(".search-input");
     const suggestionsPanelEl = container.querySelector(".suggestions-panel");
     const listEl = container.querySelector(".list");
+
+    // B's folder-name prompt (see startBookmarkTabs()) — a second bar
+    // reusing .search-bar/.search-prefix/.search-input's existing styling,
+    // built here (after the querySelector()s above, so none of them can
+    // pick it up instead of the real search bar) and placed right under
+    // the status line.
+    const folderNameBarEl = document.createElement("div");
+    folderNameBarEl.className = "search-bar";
+    folderNameBarEl.style.display = "none";
+    const folderNamePrefixEl = document.createElement("span");
+    folderNamePrefixEl.className = "search-prefix";
+    folderNamePrefixEl.textContent = "New folder name:";
+    const folderNameInputEl = document.createElement("input");
+    folderNameInputEl.className = "search-input";
+    folderNameInputEl.type = "text";
+    folderNameInputEl.autocomplete = "off";
+    folderNameInputEl.spellcheck = false;
+    folderNameBarEl.append(folderNamePrefixEl, folderNameInputEl);
+    statusEl.after(folderNameBarEl);
 
     // Click (not per-row listeners, which render() would tear down and
     // rebuild every keystroke) — event delegation on the one panel element,
@@ -4218,15 +4296,17 @@ window.VimscopePicker = (function () {
     // left alone — it was successfully relocated, not abandoned. The
     // active-tab-of-launch-window exception resolves its own buffer entry
     // explicitly before ever reaching this (see activateCursor/
-    // closeOrClearState), so this never double-handles it.
-    function finalizeAndClose() {
+    // closeOrClearState), so this never double-handles it. `then` is what
+    // runs once that's done — closing the picker, normally, or B's switch
+    // to bookmarks mode's folder picker (leaving tabs mode either way).
+    function finalizeAndClose(then = onRequestClose) {
       if (buffer?.kind === "cut" && !buffer.pasted && buffer.items.length) {
         const tabIds = buffer.items.map((i) => i.tabId);
         buffer = null;
-        chrome.runtime.sendMessage({ type: "vimscope:close_tabs", tabIds }, () => onRequestClose());
+        chrome.runtime.sendMessage({ type: "vimscope:close_tabs", tabIds }, () => then());
         return;
       }
-      onRequestClose();
+      then();
     }
 
     function clearCommittedFilter() {
@@ -4535,6 +4615,114 @@ window.VimscopePicker = (function () {
       const tabIds = targets.map((t) => t.id);
       clearSelection();
       flashRows(tabIds);
+    }
+
+    // B (at request, 2026-10-28), two behaviors, picked on the options
+    // page (BOOKMARK_TABS_MODE_KEY):
+    // - "bookmarksBar" (default): straight onto the end of the Bookmarks
+    //   bar, without leaving tabs mode. With a bulk selection, prompts for
+    //   a folder name first and puts every selected tab in that new
+    //   folder; with no selection, bookmarks just the cursor row as a
+    //   plain bookmark, immediately, no prompt. Chromium's Bookmarks bar is
+    //   always id "1".
+    // - "folderPicker": opens bookmarks mode's Ctrl+D folder picker with
+    //   the tabs staged — one tab places as a single bookmark (title
+    //   prompt), several as a new folder named at the second Enter.
+    const BOOKMARKS_BAR_ID = "1";
+    let bookmarkTabsMode = "bookmarksBar";
+    chrome.storage.local.get(BOOKMARK_TABS_MODE_KEY).then((result) => {
+      if (result[BOOKMARK_TABS_MODE_KEY] === "folderPicker") bookmarkTabsMode = "folderPicker";
+    });
+    let folderNameMode = false;
+    let folderNameTargets = [];
+
+    function startBookmarkTabs() {
+      const targets = getActionTargets().filter((t) => t.url);
+      if (!targets.length) return;
+      // Without an embedder-supplied onOpenMode there's no way to switch
+      // modes in place, so the Bookmarks-bar behavior is the fallback.
+      if (bookmarkTabsMode === "folderPicker" && onOpenMode) {
+        const pages = targets.map((t) => ({ title: t.title || t.url, url: t.url }));
+        const bookmarkPage =
+          pages.length === 1 ? pages[0] : { pages, folderTitle: `Tabs ${new Date().toLocaleDateString()}` };
+        finalizeAndClose(() => onOpenMode("bookmark-page", { bookmarkPage }));
+        return;
+      }
+      if (selectedIds.size === 0) {
+        bookmarkTabs(targets, null);
+        return;
+      }
+      folderNameTargets = targets;
+      folderNameMode = true;
+      folderNameInputEl.value = "";
+      // The bar sits over the status line (same as every other prompt
+      // here), so what's about to happen goes in the placeholder instead.
+      folderNameInputEl.placeholder = `${targets.length} tab${
+        targets.length === 1 ? "" : "s"
+      } → new folder at the end of the Bookmarks bar · Enter saves · Esc cancels`;
+      folderNameBarEl.style.display = "flex";
+      folderNameInputEl.focus();
+    }
+
+    function exitFolderNameMode() {
+      folderNameMode = false;
+      folderNameTargets = [];
+      folderNameBarEl.style.display = "none";
+      container.focus();
+    }
+
+    function handleFolderNameKey(event) {
+      event.stopPropagation();
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const name = folderNameInputEl.value.trim();
+        if (!name) return;
+        const targets = folderNameTargets;
+        exitFolderNameMode();
+        bookmarkTabs(targets, name);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        exitFolderNameMode();
+        renderList();
+      }
+    }
+
+    // Same apply_bookmark_ops message bookmarks mode's :w uses — a
+    // "pending:" tempId on the folder is what lets the bookmarks inside it
+    // name it as their parent before it has a real id. No index on the
+    // top-level create, so Chrome appends it at the end.
+    function bookmarkTabs(targets, folderName) {
+      const pages = targets.map((t) => ({ title: t.title || t.url, url: t.url }));
+      const ops = folderName
+        ? [
+            { kind: "create", tempId: "pending:folder", parentId: BOOKMARKS_BAR_ID, title: folderName },
+            ...pages.map((p, i) => ({
+              kind: "create",
+              tempId: `pending:${i}`,
+              parentId: "pending:folder",
+              index: i,
+              title: p.title,
+              url: p.url
+            }))
+          ]
+        : [{ kind: "create", tempId: "pending:0", parentId: BOOKMARKS_BAR_ID, title: pages[0].title, url: pages[0].url }];
+      chrome.runtime.sendMessage({ type: "vimscope:apply_bookmark_ops", ops }, (response) => {
+        if (destroyed) return;
+        const error = !response ? "no response" : response.errors?.[0]?.error;
+        if (!error) {
+          // Insert-mode bookmark suggestions should see the new ones.
+          bookmarksFlatCache = null;
+          if (folderName) clearSelection();
+          flashRows(targets.map((t) => t.id));
+        } else {
+          renderList();
+        }
+        statusEl.textContent = error
+          ? `Vimscope — bookmarking failed: ${error}`
+          : folderName
+            ? `Vimscope — bookmarked ${pages.length} tab${pages.length === 1 ? "" : "s"} into "${folderName}" on the Bookmarks bar`
+            : `Vimscope — bookmarked "${pages[0].title}" on the Bookmarks bar`;
+      });
     }
 
     // Shared by dd, d{n}j/k, dgg, and bulk-selection dd — cuts a set of
@@ -5323,6 +5511,10 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           handlePaste("before");
           break;
+        case "B":
+          event.preventDefault();
+          startBookmarkTabs();
+          break;
         case "i":
           event.preventDefault();
           enterInsert("i");
@@ -5448,6 +5640,7 @@ window.VimscopePicker = (function () {
 
     container.addEventListener("keydown", handleKey);
     searchInputEl.addEventListener("keydown", handleSearchInputKey);
+    folderNameInputEl.addEventListener("keydown", handleFolderNameKey);
     searchInputEl.addEventListener("input", onSearchInput);
     const cleanupLiveTabsRefresh = setUpLiveTabsRefresh(() => scheduleLiveRefresh(LIVE_REFRESH_DEBOUNCE_MS));
     load();
@@ -5461,7 +5654,8 @@ window.VimscopePicker = (function () {
         // blank.html's repeated post-load refocus attempts (see there),
         // which race against Brave's own "focus the address bar on a
         // fresh new tab" behavior.
-        if (insertMode || searchMode) searchInputEl.focus();
+        if (folderNameMode) folderNameInputEl.focus();
+        else if (insertMode || searchMode) searchInputEl.focus();
         else container.focus();
       },
       // Called directly (not via native dispatch) by global-hotkeys.js's
@@ -5472,7 +5666,8 @@ window.VimscopePicker = (function () {
       // DOM focus state, to decide which of this mode's two listeners
       // would otherwise have received the event.
       handleGlobalKeydown(event) {
-        if (insertMode || searchMode) handleSearchInputKey(event);
+        if (folderNameMode) handleFolderNameKey(event);
+        else if (insertMode || searchMode) handleSearchInputKey(event);
         else handleKey(event);
       },
       destroy() {
@@ -5486,6 +5681,7 @@ window.VimscopePicker = (function () {
         container.removeEventListener("keydown", handleKey);
         searchInputEl.removeEventListener("keydown", handleSearchInputKey);
         searchInputEl.removeEventListener("input", onSearchInput);
+        folderNameInputEl.removeEventListener("keydown", handleFolderNameKey);
       }
     };
   }

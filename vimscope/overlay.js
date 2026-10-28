@@ -434,7 +434,8 @@
         displayType: "overlay",
         startInSearch,
         startInInsert,
-        bookmarkPage
+        bookmarkPage,
+        onOpenMode: (nextMode, opts) => open(nextMode, windowId, false, false, opts.bookmarkPage)
       });
       host.style.display = "block";
       card.focus();

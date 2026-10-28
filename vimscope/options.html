@@ -185,6 +185,23 @@
     characters, held with Ctrl. Single character only, case-sensitive.
   </p>
 
+  <label class="row">
+    <span>Tabs mode <code>B</code> (bookmark tabs):</span>
+    <select id="bookmark-tabs-mode">
+      <option value="bookmarksBar">Name a folder, add to end of Bookmarks bar</option>
+      <option value="folderPicker">Choose a folder in the bookmarks picker</option>
+    </select>
+  </label>
+  <p class="hint">
+    Default: <strong>end of Bookmarks bar</strong> — with tabs selected, <code>B</code> asks for
+    a folder name at the top of the panel and saves every selected tab into that new folder at
+    the end of the Bookmarks bar; with nothing selected, it bookmarks the cursor tab there right
+    away, no prompt. You stay in tabs mode. <strong>Folder picker</strong> — <code>B</code>
+    opens bookmarks mode's folder picker instead (the same one <code>Ctrl+D</code> uses): pick
+    where they go with <code>Enter</code>, then name the new folder (several tabs) or confirm
+    the bookmark's title (one tab).
+  </p>
+
   <hr />
 
   <label>
