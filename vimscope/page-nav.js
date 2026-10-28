@@ -206,22 +206,127 @@
     return axis === "y" ? target.clientHeight : target.clientWidth;
   }
 
-  // Held-down keys (event.repeat) scroll instantly: queuing a smooth
-  // scroll per repeat event, ~30 a second, stutters instead of gliding.
-  function behaviorFor(event) {
-    return smoothScroll && !event.repeat ? "smooth" : "instant";
+  // Two scrolling styles (options page, SMOOTH_SCROLL_KEY):
+  //
+  // Smooth (default) — a port of Vimium's own scroller
+  // (content_scripts/scroller.js), constants and all, so it moves at the
+  // same speed Vimium does: each press animates its distance linearly
+  // over max(100, 20·ln(distance)) ms via requestAnimationFrame; while
+  // the key is still held it keeps going past that, with a per-frame
+  // "calibration" multiplier nudging a held scroll toward ~150px per
+  // step's worth of time (so a held j/k speeds up to ~1.6×, a held d/u
+  // eases back toward 0.5×); on release it finishes the step it was on
+  // and stops. Auto-repeat keydowns never start a new animation (the
+  // original one is already handling the hold) — firing a fresh one per
+  // repeat is what made the old native-"smooth" approach stutter. Each
+  // press is its own independent animation, so quick taps simply add up.
+  //
+  // Instant — every press and every auto-repeat jumps straight there.
+  const MIN_CALIBRATION = 0.5;
+  const MAX_CALIBRATION = 1.6;
+  const CALIBRATION_BOUNDARY = 150;
+
+  // Vimium's "is my key still down" bookkeeping: `time` ticks on every
+  // fresh keydown, every matching keyup, window blur, and every new
+  // animation, so an animation's key counts as held only while nothing
+  // else has happened since it started.
+  let keyTime = 0;
+  let keyDownCode = null;
+  // Bumped to cancel every running animation (wheel, mousedown) —
+  // handing control back to the user.
+  let cancelGeneration = 0;
+
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      keyDownCode = event.code;
+      if (!event.repeat) keyTime++;
+    },
+    true
+  );
+  window.addEventListener(
+    "keyup",
+    (event) => {
+      if (event.code === keyDownCode) {
+        keyDownCode = null;
+        keyTime++;
+      }
+    },
+    true
+  );
+  window.addEventListener("blur", (event) => {
+    if (event.target === window) keyTime++;
+  });
+  const cancelAnimations = () => cancelGeneration++;
+  window.addEventListener("wheel", cancelAnimations, { capture: true, passive: true });
+  window.addEventListener("mousedown", cancelAnimations, true);
+
+  // continuous: whether holding the key keeps scrolling past `distance`
+  // (j/k/h/l/d/u); off for jumps to an edge (gg/G/zH/zL).
+  function animateScroll(target, axis, distance, continuous) {
+    const key = axis === "y" ? "top" : "left";
+    const prop = scrollProp(axis);
+    const sign = Math.sign(distance);
+    const amount = Math.abs(distance);
+    if (!amount) return;
+    const duration = Math.max(100, 20 * Math.log(amount));
+    const activationTime = ++keyTime;
+    const generation = cancelGeneration;
+    const keyStillDown = () => continuous && keyTime === activationTime && keyDownCode !== null;
+
+    let calibration = 1.0;
+    let totalDelta = 0;
+    let totalElapsed = 0;
+    let previousTimestamp = null;
+
+    function frame(timestamp) {
+      if (generation !== cancelGeneration) return;
+      if (previousTimestamp === null) {
+        previousTimestamp = timestamp;
+        requestAnimationFrame(frame);
+        return;
+      }
+      const elapsed = timestamp - previousTimestamp;
+      totalElapsed += elapsed;
+      previousTimestamp = timestamp;
+
+      if (
+        keyStillDown() &&
+        totalElapsed >= 75 &&
+        calibration >= MIN_CALIBRATION &&
+        calibration <= MAX_CALIBRATION
+      ) {
+        if (1.05 * calibration * amount < CALIBRATION_BOUNDARY) calibration *= 1.05;
+        if (CALIBRATION_BOUNDARY < 0.95 * calibration * amount) calibration *= 0.95;
+      }
+
+      let delta = Math.ceil(amount * (elapsed / duration) * calibration);
+      if (!keyStillDown()) delta = Math.max(0, Math.min(delta, amount - totalDelta));
+      if (!delta) return;
+      const before = target[prop];
+      target.scrollBy({ [key]: sign * delta, behavior: "instant" });
+      // Stops once the element can't scroll any further.
+      if (target[prop] === before) return;
+      totalDelta += delta;
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
   }
 
   function scrollByAmount(axis, amountFn, event) {
+    if (smoothScroll && event.repeat) return;
     const target = findScrollTarget(axis);
     const amount = amountFn(target);
-    target.scrollBy({ [axis === "y" ? "top" : "left"]: amount, behavior: behaviorFor(event) });
+    if (smoothScroll) animateScroll(target, axis, amount, true);
+    else target.scrollBy({ [axis === "y" ? "top" : "left"]: amount, behavior: "instant" });
   }
 
   function scrollToEdge(axis, toEnd, event) {
     const target = findScrollTarget(axis);
-    const max = axis === "y" ? target.scrollHeight : target.scrollWidth;
-    target.scrollTo({ [axis === "y" ? "top" : "left"]: toEnd ? max : 0, behavior: behaviorFor(event) });
+    const max = axis === "y" ? target.scrollHeight - target.clientHeight : target.scrollWidth - target.clientWidth;
+    const destination = toEnd ? Math.max(0, max) : 0;
+    if (smoothScroll) animateScroll(target, axis, destination - target[scrollProp(axis)], false);
+    else target.scrollTo({ [axis === "y" ? "top" : "left"]: destination, behavior: "instant" });
   }
 
   // ---------------------------------------------------------------------

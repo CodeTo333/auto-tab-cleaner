@@ -418,7 +418,7 @@ openModeFallbackThresholdInput.addEventListener("change", () => {
 const pageNavKeymap = globalThis.VimscopePageNavKeymap;
 const pageNavEnabledCheckbox = document.getElementById("page-nav-enabled");
 const pageNavScrollStepInput = document.getElementById("page-nav-scroll-step");
-const pageNavSmoothScrollCheckbox = document.getElementById("page-nav-smooth-scroll");
+const pageNavScrollStyleSelect = document.getElementById("page-nav-scroll-style");
 const pageNavHintCharsInput = document.getElementById("page-nav-hint-chars");
 
 chrome.storage.local
@@ -434,7 +434,7 @@ chrome.storage.local
       Number.isFinite(result[pageNavKeymap.SCROLL_STEP_KEY]) && result[pageNavKeymap.SCROLL_STEP_KEY] > 0
         ? result[pageNavKeymap.SCROLL_STEP_KEY]
         : pageNavKeymap.DEFAULT_SCROLL_STEP;
-    pageNavSmoothScrollCheckbox.checked = result[pageNavKeymap.SMOOTH_SCROLL_KEY] !== false;
+    pageNavScrollStyleSelect.value = result[pageNavKeymap.SMOOTH_SCROLL_KEY] === false ? "instant" : "smooth";
     pageNavHintCharsInput.value = result[pageNavKeymap.HINT_CHARS_KEY] || pageNavKeymap.DEFAULT_HINT_CHARS;
   });
 
@@ -452,8 +452,9 @@ pageNavScrollStepInput.addEventListener("change", () => {
   }
 });
 
-pageNavSmoothScrollCheckbox.addEventListener("change", () => {
-  chrome.storage.local.set({ [pageNavKeymap.SMOOTH_SCROLL_KEY]: pageNavSmoothScrollCheckbox.checked });
+// Stored as a boolean (true = smooth) — page-nav.js reads it that way.
+pageNavScrollStyleSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.SMOOTH_SCROLL_KEY]: pageNavScrollStyleSelect.value === "smooth" });
 });
 
 pageNavHintCharsInput.addEventListener("change", () => {

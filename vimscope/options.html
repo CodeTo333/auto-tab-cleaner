@@ -512,9 +512,17 @@
   </label>
 
   <label class="row">
-    <input type="checkbox" id="page-nav-smooth-scroll" />
-    <span>Smooth scrolling</span>
+    <span>Scrolling style:</span>
+    <select id="page-nav-scroll-style">
+      <option value="smooth">Smooth (Vimium-style)</option>
+      <option value="instant">Instant (jumps)</option>
+    </select>
   </label>
+  <p class="hint">
+    Default Smooth: each press glides, and holding a key keeps scrolling at a steady speed
+    until you let go, the way Vimium does it. Instant jumps straight there on every press and
+    every key-repeat — choppier, but nothing animates.
+  </p>
 
   <label class="row">
     <span>Link hint characters:</span>
