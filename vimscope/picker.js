@@ -400,23 +400,32 @@ window.VimscopePicker = (function () {
   //    chrome.tabs.onCreated/onRemoved/onUpdated/onMoved/onAttached/
   //    onDetached/onActivated listeners (already debounced once there
   //    too — a single page load fires onUpdated many times in a row) —
-  //    arrives whether or not this tab is the visible one, since message
-  //    delivery doesn't care about tab visibility.
+  //    arrives whether or not this tab is the visible one. Delivered over
+  //    a long-lived port opened just for the life of this picker:
+  //    background.js only listens to tab events at all while at least one
+  //    such port is connected, and only messages those ports, rather than
+  //    waking every tab's renderer on every tab event in the browser (the
+  //    original broadcast-to-all design).
   //  - the Page Visibility API firing when this tab regains focus — a
   //    redundant local safety net for the same "switched back to this
   //    tab" case, independent of whether the relay message made it
   //    through (e.g. a momentarily-asleep service worker).
   function setUpLiveTabsRefresh(onLiveChangeSignal) {
-    function onMessage(message) {
-      if (message && message.type === "vimscope:tabs_changed") onLiveChangeSignal();
+    let port = null;
+    try {
+      port = chrome.runtime.connect({ name: "vimscope:live-tabs" });
+      port.onMessage.addListener((message) => {
+        if (message && message.type === "vimscope:tabs_changed") onLiveChangeSignal();
+      });
+    } catch (err) {
+      // Extension reloaded under this tab — the visibility fallback still works.
     }
     function onVisibilityChange() {
       if (document.visibilityState === "visible") onLiveChangeSignal();
     }
-    chrome.runtime.onMessage.addListener(onMessage);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return function cleanup() {
-      chrome.runtime.onMessage.removeListener(onMessage);
+      if (port) port.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }

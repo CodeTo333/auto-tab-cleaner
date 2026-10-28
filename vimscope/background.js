@@ -86,38 +86,55 @@ chrome.tabs.onZoomChange.addListener((zoomChangeInfo) => {
 });
 
 // Live tab-list refresh relay (picker.js's setUpLiveTabsRefresh(), tabs mode
-// only) — requested outright: a tabs-mode picker left open in a background
-// tab, or just sitting there while another tab opens/closes/updates
-// elsewhere, previously only ever showed a stale snapshot from whenever it
-// last fetched, until some unrelated internal action (a paste, an undo)
-// happened to trigger its own refresh(). Broadcasts to every open tab
-// (chrome.tabs.query({}), not just the one that changed) rather than
-// tracking which tab(s) currently have a picker open, since background.js
-// doesn't otherwise need that state — content scripts with nothing open
-// just ignore the message. Debounced here (not just on the content-script
-// side) since a single page load alone can fire onUpdated many times in a
-// row (status, favIconUrl, title, audible... each a separate event) and
-// opening several tabs at once fires onCreated repeatedly — no reason to
-// broadcast once per event when they'll all land within one short window.
+// only): a tabs-mode picker left open shows the tab strip changing live.
+// Each open tabs-mode picker holds a "vimscope:live-tabs" port for as
+// long as it's open; these tab-event listeners are registered only while
+// at least one such port exists, and only those ports are messaged.
+// Originally the listeners were top-level and every event broadcast to
+// every open tab — so with no picker open anywhere, every page load,
+// title/favicon/audio change and tab switch still woke this service
+// worker and then every tab's renderer. Registering them dynamically
+// (rather than top-level) also means they don't wake a sleeping service
+// worker at all; an open port keeps it awake for as long as it's needed.
+// Debounced since a single page load alone fires onUpdated many times in
+// a row (status, favIconUrl, title, audible...).
+const liveTabsPorts = new Set();
 let tabsChangedBroadcastTimer = null;
 const TABS_CHANGED_BROADCAST_DEBOUNCE_MS = 250;
+const LIVE_TAB_EVENTS = ["onCreated", "onRemoved", "onUpdated", "onMoved", "onAttached", "onDetached", "onActivated"];
+
 function scheduleTabsChangedBroadcast() {
   clearTimeout(tabsChangedBroadcastTimer);
-  tabsChangedBroadcastTimer = setTimeout(async () => {
-    const tabs = await chrome.tabs.query({});
-    for (const tab of tabs) {
-      if (tab.id == null) continue;
-      chrome.tabs.sendMessage(tab.id, { type: "vimscope:tabs_changed" }).catch(() => {});
+  tabsChangedBroadcastTimer = setTimeout(() => {
+    for (const port of liveTabsPorts) {
+      try {
+        port.postMessage({ type: "vimscope:tabs_changed" });
+      } catch (err) {
+        liveTabsPorts.delete(port);
+      }
     }
   }, TABS_CHANGED_BROADCAST_DEBOUNCE_MS);
 }
-chrome.tabs.onCreated.addListener(scheduleTabsChangedBroadcast);
-chrome.tabs.onRemoved.addListener(scheduleTabsChangedBroadcast);
-chrome.tabs.onUpdated.addListener(scheduleTabsChangedBroadcast);
-chrome.tabs.onMoved.addListener(scheduleTabsChangedBroadcast);
-chrome.tabs.onAttached.addListener(scheduleTabsChangedBroadcast);
-chrome.tabs.onDetached.addListener(scheduleTabsChangedBroadcast);
-chrome.tabs.onActivated.addListener(scheduleTabsChangedBroadcast);
+
+function setLiveTabListeners(on) {
+  for (const name of LIVE_TAB_EVENTS) {
+    if (on) chrome.tabs[name].addListener(scheduleTabsChangedBroadcast);
+    else chrome.tabs[name].removeListener(scheduleTabsChangedBroadcast);
+  }
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "vimscope:live-tabs") return;
+  if (!liveTabsPorts.size) setLiveTabListeners(true);
+  liveTabsPorts.add(port);
+  port.onDisconnect.addListener(() => {
+    liveTabsPorts.delete(port);
+    if (!liveTabsPorts.size) {
+      setLiveTabListeners(false);
+      clearTimeout(tabsChangedBroadcastTimer);
+    }
+  });
+});
 
 // §8's "cached" bulk-open strategy: a bookmark opened this way lands on
 // lazy.html (a passive placeholder — see there) instead of loading the real

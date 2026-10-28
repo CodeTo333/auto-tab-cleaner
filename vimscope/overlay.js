@@ -483,7 +483,21 @@
     return { toggle, isOpen, focus, handleKeydown };
   }
 
-  window.__vimscopeOverlay = build();
+  // Built on first open, not at load: this script runs in every tab (the
+  // content_scripts entry), and most tabs never open the picker — no
+  // reason for each of them to carry a hidden shadow-DOM host and its
+  // stylesheet around. Same interface either way; isOpen()/focus()/
+  // handleKeydown() are no-ops until the first toggle().
+  let overlay = null;
+  window.__vimscopeOverlay = {
+    toggle(...args) {
+      if (!overlay) overlay = build();
+      overlay.toggle(...args);
+    },
+    isOpen: () => !!overlay && overlay.isOpen(),
+    focus: () => overlay?.focus(),
+    handleKeydown: (event) => overlay?.handleKeydown(event)
+  };
 
   chrome.runtime.onMessage.addListener((message) => {
     if (message && message.type === "vimscope:toggle") {
