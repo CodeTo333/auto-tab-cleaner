@@ -475,12 +475,48 @@
 
   <hr />
 
+  <label>
+    <input type="checkbox" id="page-nav-enabled" />
+    <span>Vimium-style page navigation (when the picker isn't open)</span>
+  </label>
+  <p class="hint">
+    On by default. <code>j</code>/<code>k</code>/<code>h</code>/<code>l</code> scroll,
+    <code>d</code>/<code>u</code> half a page, <code>gg</code>/<code>G</code> top/bottom,
+    <code>f</code>/<code>F</code> link hints, <code>H</code>/<code>L</code> back/forward,
+    <code>yy</code> copy URL, <code>i</code> insert mode, and the rest of Vimium's page keys —
+    all rebindable on the <a href="keybindings.html#page-nav">keybindings page</a>. Respects
+    the same site blocklist/allowlist as the picker's own page keys. If you still have Vimium
+    installed, turn one of the two off, or both will act on every key.
+  </p>
+
+  <label class="row">
+    <span>Scroll step (<code>j</code>/<code>k</code>/<code>h</code>/<code>l</code>), px:</span>
+    <input type="number" id="page-nav-scroll-step" min="1" max="2000" />
+  </label>
+
+  <label class="row">
+    <input type="checkbox" id="page-nav-smooth-scroll" />
+    <span>Smooth scrolling</span>
+  </label>
+
+  <label class="row">
+    <span>Link hint characters:</span>
+    <input type="text" id="page-nav-hint-chars" style="width: 14em; text-align: left" spellcheck="false" autocomplete="off" />
+  </label>
+  <p class="hint">
+    The letters <code>f</code>/<code>F</code>/<code>yf</code> label links with, home-row first.
+    Default <code>sadfjklewcmpgh</code> (Vimium's). At least two different characters.
+  </p>
+
+  <hr />
+
   <p><a href="recently-deleted.html">View recently deleted bookmarks (7-day safety net) →</a></p>
 
   <hr />
 
   <p><a href="keybindings.html">Configure global bare-key bindings (open tabs/search/bookmarks/bookmark-current-page from any page), and the sites they're turned off on →</a></p>
 
+  <script src="page-nav-keymap.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

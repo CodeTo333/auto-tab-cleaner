@@ -76,7 +76,11 @@
       // modifier of any kind held — "O" (Shift+o) was always a distinct
       // binding from "o" this way, never needing an explicit "Shift+"
       // prefix, and that stays true here.
-      return !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key === spec.key;
+      // Shift itself isn't checked: it's already folded into event.key's
+      // case ("B" can only arrive with Shift held, "b" only without), and
+      // requiring it to be up made every uppercase or shifted-symbol
+      // binding ("B", "?") unmatchable.
+      return !event.ctrlKey && !event.altKey && !event.metaKey && event.key === spec.key;
     }
     return (
       event.ctrlKey === spec.ctrl &&
@@ -96,7 +100,10 @@
   let keyTabsSpec = parseBinding("o");
   let keySearchSpec = parseBinding("/");
   let keyBookmarksSpec = parseBinding("b");
-  let keyBookmarkPageSpec = parseBinding("d");
+  // "B", not "d": "d" is page-nav.js's Vimium-style half-page-down. A
+  // binding the user explicitly recorded as "d" is still honored (and wins
+  // over page-nav, see the listener below).
+  let keyBookmarkPageSpec = parseBinding("B");
 
   chrome.storage.local.get([KEY_TABS, KEY_SEARCH, KEY_BOOKMARKS, KEY_BOOKMARK_PAGE]).then((result) => {
     if (result[KEY_TABS]) keyTabsSpec = parseBinding(result[KEY_TABS]);
@@ -105,7 +112,8 @@
     if (result[KEY_BOOKMARK_PAGE]) keyBookmarkPageSpec = parseBinding(result[KEY_BOOKMARK_PAGE]);
   });
 
-  // Per-site on/off for the bare-key triggers below (keybindings.html's
+  // Per-site on/off for the bare-key triggers and page-nav.js's Vimium-style
+  // keys below (keybindings.html's
   // "Sites" section, or the toolbar popup) — for sites with their own
   // single-key shortcuts that these would otherwise steal (capture phase +
   // stopPropagation wins against the page every time, by design, so there's
@@ -138,6 +146,15 @@
     if (changes[siteMatch.SITE_LIST_KEY]) sitePatterns = siteMatch.compileSiteList(changes[siteMatch.SITE_LIST_KEY].newValue);
     if (changes[siteMatch.SITE_LIST_MODE_KEY]) siteListMode = siteMatch.normalizeMode(changes[siteMatch.SITE_LIST_MODE_KEY].newValue);
   });
+
+  // document.activeElement stops at a shadow host, so a focused <input>
+  // inside a web component would otherwise look like "nothing focused" —
+  // and bare j/k/d typed into it would scroll the page.
+  function deepActiveElement() {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    return el;
+  }
 
   function isEditable(el) {
     if (!el) return false;
@@ -206,8 +223,23 @@
         return;
       }
 
-      if (isEditable(document.activeElement)) return;
+      // Order from here on: page-nav's own modes (link hints, insert mode)
+      // own the keyboard outright once entered; then the editable-field
+      // and site-list bail-outs; then a multi-key page-nav sequence
+      // already in progress ("g" waiting for its second "g"); then the
+      // picker triggers; then page-nav's normal keys. Triggers ahead of
+      // page-nav means a collision between the two (e.g. a trigger rebound
+      // to "j") resolves in the picker's favor.
+      const pageNav = globalThis.VimscopePageNav;
+      if (pageNav && pageNav.handleModalKey(event)) return;
+
+      if (isEditable(deepActiveElement())) {
+        if (pageNav) pageNav.handleEditableEscape(event);
+        return;
+      }
       if (!siteEnabled()) return;
+
+      if (pageNav && pageNav.hasPending() && pageNav.handleKey(event)) return;
 
       // No more blanket "any modifier held → bail" gate here — that used
       // to be correct when every binding was necessarily a bare key, but
@@ -230,6 +262,8 @@
         event.preventDefault();
         event.stopPropagation();
         openVimscope("bookmark-page", false);
+      } else if (pageNav) {
+        pageNav.handleKey(event);
       }
     },
     true

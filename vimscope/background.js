@@ -257,6 +257,19 @@ async function handleMessage(message, sender) {
       }
       return { ok: true };
     }
+    // page-nav.js's F link hints — opened right after the sender tab, in
+    // the background, same as Vimium's F (and a middle-click).
+    case "vimscope:open_background_tab": {
+      if (!sender.tab || !message.url) return { ok: false };
+      await chrome.tabs.create({
+        url: message.url,
+        active: false,
+        index: sender.tab.index + 1,
+        windowId: sender.tab.windowId,
+        openerTabId: sender.tab.id
+      });
+      return { ok: true };
+    }
     case "vimscope:get_tabs": {
       // All-windows view (§4, step 13): one round-trip for every window's
       // tabs at once, grouped client-side (picker.js builds the header
@@ -851,7 +864,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["picker.js", "overlay.js", "site-match.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
   try {
     await chrome.tabs.sendMessage(tabId, message);

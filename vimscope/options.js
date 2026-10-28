@@ -411,3 +411,54 @@ openModeFallbackThresholdInput.addEventListener("change", () => {
   }
 });
 
+
+// Vimium-style page navigation (page-nav.js) — storage keys/defaults live
+// in page-nav-keymap.js, shared with the content script and
+// keybindings.html (which has its own copy of the on/off checkbox).
+const pageNavKeymap = globalThis.VimscopePageNavKeymap;
+const pageNavEnabledCheckbox = document.getElementById("page-nav-enabled");
+const pageNavScrollStepInput = document.getElementById("page-nav-scroll-step");
+const pageNavSmoothScrollCheckbox = document.getElementById("page-nav-smooth-scroll");
+const pageNavHintCharsInput = document.getElementById("page-nav-hint-chars");
+
+chrome.storage.local
+  .get([
+    pageNavKeymap.ENABLED_KEY,
+    pageNavKeymap.SCROLL_STEP_KEY,
+    pageNavKeymap.SMOOTH_SCROLL_KEY,
+    pageNavKeymap.HINT_CHARS_KEY
+  ])
+  .then((result) => {
+    pageNavEnabledCheckbox.checked = result[pageNavKeymap.ENABLED_KEY] !== false;
+    pageNavScrollStepInput.value =
+      Number.isFinite(result[pageNavKeymap.SCROLL_STEP_KEY]) && result[pageNavKeymap.SCROLL_STEP_KEY] > 0
+        ? result[pageNavKeymap.SCROLL_STEP_KEY]
+        : pageNavKeymap.DEFAULT_SCROLL_STEP;
+    pageNavSmoothScrollCheckbox.checked = result[pageNavKeymap.SMOOTH_SCROLL_KEY] !== false;
+    pageNavHintCharsInput.value = result[pageNavKeymap.HINT_CHARS_KEY] || pageNavKeymap.DEFAULT_HINT_CHARS;
+  });
+
+pageNavEnabledCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.ENABLED_KEY]: pageNavEnabledCheckbox.checked });
+});
+
+pageNavScrollStepInput.addEventListener("change", () => {
+  const n = parseInt(pageNavScrollStepInput.value, 10);
+  if (Number.isFinite(n) && n > 0) {
+    chrome.storage.local.set({ [pageNavKeymap.SCROLL_STEP_KEY]: n });
+  } else {
+    pageNavScrollStepInput.value = pageNavKeymap.DEFAULT_SCROLL_STEP;
+    chrome.storage.local.set({ [pageNavKeymap.SCROLL_STEP_KEY]: pageNavKeymap.DEFAULT_SCROLL_STEP });
+  }
+});
+
+pageNavSmoothScrollCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.SMOOTH_SCROLL_KEY]: pageNavSmoothScrollCheckbox.checked });
+});
+
+pageNavHintCharsInput.addEventListener("change", () => {
+  const chars = [...new Set(pageNavHintCharsInput.value.toLowerCase().replace(/\s/g, ""))].join("");
+  const value = chars.length >= 2 ? chars : pageNavKeymap.DEFAULT_HINT_CHARS;
+  pageNavHintCharsInput.value = value;
+  chrome.storage.local.set({ [pageNavKeymap.HINT_CHARS_KEY]: value });
+});

@@ -71,6 +71,42 @@
       font-size: 12px;
       margin: 4px 0 16px 0;
     }
+    h2 {
+      font-size: 16px;
+      margin: 0 0 4px;
+    }
+    h3 {
+      font-size: 13px;
+      color: #a6adc8;
+      margin: 18px 0 4px;
+    }
+    label.row input[type="checkbox"] {
+      accent-color: #cba6f7;
+    }
+    label.row span.checkbox-label {
+      flex: 1;
+    }
+    button {
+      font-family: inherit;
+      font-size: inherit;
+      color: #cdd6f4;
+      background: #313244;
+      border: 1px solid #45475a;
+      border-radius: 4px;
+      padding: 3px 8px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #45475a;
+    }
+    .warning {
+      color: #f9e2af;
+      font-size: 12px;
+      margin: 4px 0;
+    }
+    .warning::before {
+      content: "⚠ ";
+    }
     textarea {
       display: block;
       width: 100%;
@@ -110,6 +146,7 @@
 <body>
   <p><a href="options.html">← Back to settings</a></p>
   <h1>Vimscope Keybindings</h1>
+  <h2 style="margin-top: 16px">Opening the picker</h2>
 
   <p class="hint">
     These open Vimscope directly on any page — no hotkey needed (experimental content-script
@@ -159,9 +196,35 @@
 
   <hr />
 
-  <h2 style="font-size: 16px; margin: 0 0 4px">Sites</h2>
+  <h2 id="page-nav">Page navigation (Vimium-style)</h2>
   <p class="hint">
-    Turn the bindings above off on sites with their own single-key shortcuts (YouTube's
+    Vimium's page keys, built in — active whenever the picker isn't open (and you're not
+    typing in a field). <strong>Click a field, then type the key or key sequence</strong>:
+    each key you press is added, and it saves once you pause (or press <code>Enter</code>), so
+    <code>g</code> then <code>g</code> records <code>g g</code>. <code>Backspace</code> as the
+    first key unbinds the action, <code>Escape</code> cancels, <code>↺</code> resets one, the
+    button at the bottom resets them all. A number typed first repeats the action
+    (<code>5j</code>, <code>3H</code>), Vimium-style. In link-hint mode, type the label shown
+    on a link; <code>Escape</code> cancels. In insert mode, every key goes to the page until
+    <code>Escape</code>. <code>Escape</code> in a text field leaves the field. Changes apply
+    immediately in open tabs. Scroll step, smooth scrolling and hint characters are on the
+    <a href="options.html">settings page</a>.
+  </p>
+
+  <label class="row">
+    <input type="checkbox" id="page-nav-enabled" />
+    <span class="checkbox-label">Enable Vimium-style page navigation</span>
+  </label>
+
+  <div id="page-nav-bindings"></div>
+  <div id="page-nav-warnings"></div>
+  <p><button type="button" id="page-nav-reset-all">Reset all page-navigation keys to defaults</button></p>
+
+  <hr />
+
+  <h2>Sites</h2>
+  <p class="hint">
+    Turn the page keys (the picker bindings and page navigation above) off on sites with their own single-key shortcuts (YouTube's
     <code>/</code>, Gmail's <code>o</code>, etc.) so Vimscope doesn't steal them. Only these
     page-level bindings are affected — the <code>Ctrl+Shift+K</code>/<code>B</code>/<code>F</code>
     and <code>Ctrl+D</code> hotkeys still open Vimscope everywhere, and an open picker still
@@ -190,6 +253,7 @@
   </p>
 
   <script src="site-match.js"></script>
+  <script src="page-nav-keymap.js"></script>
   <script src="keybindings.js"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@ const DEFAULTS = {
   [KEY_TABS]: "o",
   [KEY_SEARCH]: "/",
   [KEY_BOOKMARKS]: "b",
-  [KEY_BOOKMARK_PAGE]: "d"
+  [KEY_BOOKMARK_PAGE]: "B"
 };
 
 const inputs = {
@@ -47,7 +47,10 @@ function formatBinding(event) {
   const parts = [];
   if (event.ctrlKey) parts.push("Ctrl");
   if (event.altKey) parts.push("Alt");
-  if (event.shiftKey) parts.push("Shift");
+  // Shift only counts as a modifier alongside another one — on its own
+  // it's already in event.key's case ("O", "?"), which is what
+  // global-hotkeys.js's bare-key path matches on.
+  if (event.shiftKey && (parts.length || event.metaKey)) parts.push("Shift");
   if (event.metaKey) parts.push("Meta");
   // No modifier at all: keep the character exactly as reported (preserves
   // the original case-sensitive bare-key behavior — Shift+o is recorded
@@ -73,6 +76,7 @@ for (const key of Object.keys(DEFAULTS)) {
     const value = formatBinding(event);
     input.value = value;
     chrome.storage.local.set({ [key]: value });
+    renderPageNavWarnings();
   });
 }
 
@@ -115,4 +119,181 @@ siteListTextarea.addEventListener("input", () => {
       siteListStatus.textContent = `Saved — ${list.length} site${list.length === 1 ? "" : "s"}`;
     });
   }, 300);
+});
+
+// Page navigation section — page-nav-keymap.js has the action list,
+// defaults and storage format; page-nav.js is what acts on them. Unlike
+// the four bindings above, these can be multi-key sequences ("g g"), so
+// recording works differently: each keypress appends to the sequence, and
+// it's saved once you stop typing for a moment (or press Enter).
+const pageNavKeymap = globalThis.VimscopePageNavKeymap;
+const pageNavEnabledCheckbox = document.getElementById("page-nav-enabled");
+const pageNavBindingsEl = document.getElementById("page-nav-bindings");
+const pageNavWarningsEl = document.getElementById("page-nav-warnings");
+const PAGE_NAV_COMMIT_DELAY_MS = 800;
+
+let pageNavKeymapState = pageNavKeymap.defaultKeymap();
+const pageNavInputs = {};
+
+function displayBinding(binding) {
+  return binding ? binding : "(unbound)";
+}
+
+function savePageNavKeymap() {
+  const defaults = pageNavKeymap.defaultKeymap();
+  const overrides = {};
+  for (const [name, binding] of Object.entries(pageNavKeymapState)) {
+    if (binding !== defaults[name]) overrides[name] = binding;
+  }
+  chrome.storage.local.set({ [pageNavKeymap.KEYMAP_KEY]: overrides });
+  renderPageNavWarnings();
+}
+
+// Bindings that can never fire as things stand: an exact duplicate, one
+// shadowed by a shorter binding it starts with (page-nav.js runs the
+// shorter one the moment it's typed — there's no timeout), or one whose
+// first key is already one of the picker triggers above (those are
+// checked first).
+function renderPageNavWarnings() {
+  const warnings = [];
+  const labelOf = Object.fromEntries(pageNavKeymap.ACTIONS.map((a) => [a.name, a.label]));
+  const entries = Object.entries(pageNavKeymapState)
+    .map(([name, binding]) => ({ name, binding, tokens: pageNavKeymap.splitBinding(binding) }))
+    .filter((e) => e.tokens.length);
+  const triggerValues = new Set(Object.values(inputs).map((input) => input.value).filter(Boolean));
+
+  for (const a of entries) {
+    if (triggerValues.has(a.tokens[0])) {
+      warnings.push(`"${labelOf[a.name]}" (${a.binding}) starts with ${a.tokens[0]}, which opens the picker instead.`);
+    }
+    for (const b of entries) {
+      if (a === b || b.tokens.length > a.tokens.length) continue;
+      const prefix = b.tokens.every((t, i) => t === a.tokens[i]);
+      if (!prefix) continue;
+      if (b.tokens.length === a.tokens.length) {
+        if (a.name < b.name) warnings.push(`"${labelOf[a.name]}" and "${labelOf[b.name]}" are both bound to ${a.binding}.`);
+      } else {
+        warnings.push(`"${labelOf[a.name]}" (${a.binding}) can't be reached — ${b.binding} ("${labelOf[b.name]}") fires first.`);
+      }
+    }
+  }
+  pageNavWarningsEl.replaceChildren(
+    ...warnings.map((text) => {
+      const p = document.createElement("p");
+      p.className = "warning";
+      p.textContent = text;
+      return p;
+    })
+  );
+}
+
+function buildPageNavRows() {
+  let currentGroup = null;
+  for (const action of pageNavKeymap.ACTIONS) {
+    if (action.group !== currentGroup) {
+      currentGroup = action.group;
+      const heading = document.createElement("h3");
+      heading.textContent = currentGroup;
+      pageNavBindingsEl.append(heading);
+    }
+    const row = document.createElement("label");
+    row.className = "row";
+    const label = document.createElement("span");
+    label.textContent = `${action.label}:`;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.readOnly = true;
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.textContent = "↺";
+    reset.title = `Reset to default (${action.key})`;
+    reset.addEventListener("click", (event) => {
+      event.preventDefault();
+      pageNavKeymapState[action.name] = action.key;
+      input.value = displayBinding(action.key);
+      savePageNavKeymap();
+    });
+    row.append(label, input, reset);
+    pageNavBindingsEl.append(row);
+    pageNavInputs[action.name] = input;
+    attachSequenceRecorder(action.name, input);
+  }
+}
+
+// Escape cancels (keeps the old binding); Backspace/Delete as the first
+// key unbinds the action; Tab is left alone for keyboard navigation;
+// bare modifier keydowns are ignored, same as the four bindings above.
+function attachSequenceRecorder(name, input) {
+  let recorded = [];
+  let commitTimer = null;
+
+  function commit() {
+    clearTimeout(commitTimer);
+    if (!recorded.length) return;
+    pageNavKeymapState[name] = recorded.join(" ");
+    recorded = [];
+    input.value = displayBinding(pageNavKeymapState[name]);
+    savePageNavKeymap();
+  }
+
+  function cancel() {
+    clearTimeout(commitTimer);
+    recorded = [];
+    input.value = displayBinding(pageNavKeymapState[name]);
+  }
+
+  input.addEventListener("focus", () => {
+    recorded = [];
+    input.placeholder = "press keys…";
+  });
+  input.addEventListener("blur", () => {
+    if (recorded.length) commit();
+    else cancel();
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      cancel();
+      input.blur();
+      return;
+    }
+    if (IGNORED_KEYS.has(event.key)) return;
+    if (event.key === "Enter" && recorded.length) {
+      commit();
+      return;
+    }
+    if ((event.key === "Backspace" || event.key === "Delete") && !recorded.length) {
+      pageNavKeymapState[name] = "";
+      input.value = displayBinding("");
+      savePageNavKeymap();
+      return;
+    }
+    recorded.push(pageNavKeymap.tokenFromEvent(event));
+    input.value = recorded.join(" ") + " …";
+    clearTimeout(commitTimer);
+    commitTimer = setTimeout(commit, PAGE_NAV_COMMIT_DELAY_MS);
+  });
+}
+
+buildPageNavRows();
+
+chrome.storage.local.get([pageNavKeymap.ENABLED_KEY, pageNavKeymap.KEYMAP_KEY, ...Object.keys(DEFAULTS)]).then((result) => {
+  pageNavEnabledCheckbox.checked = result[pageNavKeymap.ENABLED_KEY] !== false;
+  pageNavKeymapState = pageNavKeymap.resolveKeymap(result[pageNavKeymap.KEYMAP_KEY]);
+  for (const [name, input] of Object.entries(pageNavInputs)) input.value = displayBinding(pageNavKeymapState[name]);
+  renderPageNavWarnings();
+});
+
+pageNavEnabledCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.ENABLED_KEY]: pageNavEnabledCheckbox.checked });
+});
+
+document.getElementById("page-nav-reset-all").addEventListener("click", () => {
+  pageNavKeymapState = pageNavKeymap.defaultKeymap();
+  for (const [name, input] of Object.entries(pageNavInputs)) input.value = displayBinding(pageNavKeymapState[name]);
+  savePageNavKeymap();
 });
