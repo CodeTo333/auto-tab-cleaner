@@ -75,3 +75,44 @@ for (const key of Object.keys(DEFAULTS)) {
     chrome.storage.local.set({ [key]: value });
   });
 }
+
+// Sites section — see site-match.js for the storage format and how the
+// list is matched. Picks up changes made elsewhere (another open copy of
+// this page) live too, unless you're mid-edit here.
+const siteMatch = globalThis.VimscopeSiteMatch;
+const siteListTextarea = document.getElementById("site-list");
+const siteListStatus = document.getElementById("site-list-status");
+const siteListModeRadios = document.querySelectorAll('input[name="site-list-mode"]');
+
+function showSiteSettings({ raw, mode }) {
+  if (document.activeElement !== siteListTextarea) siteListTextarea.value = raw;
+  for (const radio of siteListModeRadios) radio.checked = radio.value === mode;
+}
+
+siteMatch.loadSiteSettings().then(showSiteSettings);
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (changes[siteMatch.SITE_LIST_RAW_KEY] || changes[siteMatch.SITE_LIST_MODE_KEY]) {
+    siteMatch.loadSiteSettings().then(showSiteSettings);
+  }
+});
+
+for (const radio of siteListModeRadios) {
+  radio.addEventListener("change", () => {
+    if (radio.checked) siteMatch.saveSiteListMode(radio.value);
+  });
+}
+
+// Debounced save-as-you-type, same no-Save-button feel as every other
+// field on these settings pages.
+let siteListSaveTimer = null;
+siteListTextarea.addEventListener("input", () => {
+  siteListStatus.textContent = "";
+  clearTimeout(siteListSaveTimer);
+  siteListSaveTimer = setTimeout(() => {
+    siteMatch.saveSiteListRaw(siteListTextarea.value).then((list) => {
+      siteListStatus.textContent = `Saved — ${list.length} site${list.length === 1 ? "" : "s"}`;
+    });
+  }, 300);
+});

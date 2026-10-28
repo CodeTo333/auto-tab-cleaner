@@ -105,6 +105,40 @@
     if (result[KEY_BOOKMARK_PAGE]) keyBookmarkPageSpec = parseBinding(result[KEY_BOOKMARK_PAGE]);
   });
 
+  // Per-site on/off for the bare-key triggers below (keybindings.html's
+  // "Sites" section) — for sites with their own
+  // single-key shortcuts that these would otherwise steal (capture phase +
+  // stopPropagation wins against the page every time, by design, so there's
+  // no milder fallback than just not listening there). Pattern matching and
+  // storage keys live in site-match.js. Only the bare-key triggers are
+  // gated — the chrome.commands hotkeys (Ctrl+Shift+K/B/F, Ctrl+D) are
+  // browser-level, can't collide with a page's own bindings, and stay as
+  // the way in on a disabled site; and once the panel is open, it still
+  // claims keys as usual, since you opened it on purpose.
+  const siteMatch = globalThis.VimscopeSiteMatch;
+  let siteListMode = "blocklist";
+  let sitePatterns = [];
+
+  // Checked per keystroke (not once at load) so in-app navigation on
+  // single-page sites — YouTube, GitHub — is accounted for without having
+  // to hook their routing.
+  function siteEnabled() {
+    return siteMatch.isSiteEnabled(sitePatterns, siteListMode, location);
+  }
+
+  chrome.storage.local.get([siteMatch.SITE_LIST_KEY, siteMatch.SITE_LIST_MODE_KEY]).then((result) => {
+    sitePatterns = siteMatch.compileSiteList(result[siteMatch.SITE_LIST_KEY]);
+    siteListMode = siteMatch.normalizeMode(result[siteMatch.SITE_LIST_MODE_KEY]);
+  });
+
+  // Live, unlike the bindings above — adding a site you're currently
+  // fighting with should take effect in that tab without a refresh.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    if (changes[siteMatch.SITE_LIST_KEY]) sitePatterns = siteMatch.compileSiteList(changes[siteMatch.SITE_LIST_KEY].newValue);
+    if (changes[siteMatch.SITE_LIST_MODE_KEY]) siteListMode = siteMatch.normalizeMode(changes[siteMatch.SITE_LIST_MODE_KEY].newValue);
+  });
+
   function isEditable(el) {
     if (!el) return false;
     const tag = el.tagName;
@@ -173,6 +207,7 @@
       }
 
       if (isEditable(document.activeElement)) return;
+      if (!siteEnabled()) return;
 
       // No more blanket "any modifier held → bail" gate here — that used
       // to be correct when every binding was necessarily a bare key, but

@@ -71,6 +71,35 @@
       font-size: 12px;
       margin: 4px 0 16px 0;
     }
+    textarea {
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
+      min-height: 8em;
+      resize: vertical;
+      font-family: inherit;
+      font-size: inherit;
+      color: #cdd6f4;
+      background: #313244;
+      border: 1px solid #45475a;
+      border-radius: 4px;
+      padding: 6px 8px;
+    }
+    textarea:focus {
+      outline: 2px solid #89b4fa;
+      outline-offset: 1px;
+    }
+    label.radio {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 8px 0;
+    }
+    #site-list-status {
+      opacity: 0.65;
+      font-size: 12px;
+      min-height: 1.2em;
+    }
     hr {
       border: none;
       border-top: 1px solid #45475a;
@@ -128,6 +157,39 @@
     bookmarks, then bookmark-current-page) wins if they collide.
   </p>
 
+  <hr />
+
+  <h2 style="font-size: 16px; margin: 0 0 4px">Sites</h2>
+  <p class="hint">
+    Turn the bindings above off on sites with their own single-key shortcuts (YouTube's
+    <code>/</code>, Gmail's <code>o</code>, etc.) so Vimscope doesn't steal them. Only these
+    page-level bindings are affected — the <code>Ctrl+Shift+K</code>/<code>B</code>/<code>F</code>
+    and <code>Ctrl+D</code> hotkeys still open Vimscope everywhere, and an open picker still
+    handles its own keys normally. Takes effect immediately, including in already-open tabs.
+  </p>
+
+  <label class="radio">
+    <input type="radio" name="site-list-mode" value="blocklist" />
+    <span><strong>Blocklist</strong> — active everywhere except the sites below</span>
+  </label>
+  <label class="radio">
+    <input type="radio" name="site-list-mode" value="allowlist" />
+    <span><strong>Allowlist</strong> — active only on the sites below</span>
+  </label>
+
+  <textarea id="site-list" spellcheck="false" autocomplete="off"
+    placeholder="youtube.com&#10;mail.google.com&#10;github.com/*/pull"></textarea>
+  <div id="site-list-status"></div>
+
+  <p class="hint">
+    One site per line. A bare host also covers its subdomains — <code>youtube.com</code> matches
+    <code>www.youtube.com</code> and <code>m.youtube.com</code>. Add a path to narrow it down:
+    <code>github.com/*/pull</code> only matches pull-request pages. <code>*</code> matches
+    anything. <code>https://</code> is ignored if pasted in. Lines starting with <code>#</code>
+    are comments.
+  </p>
+
+  <script src="site-match.js"></script>
   <script src="keybindings.js"></script>
 </body>
 </html>
