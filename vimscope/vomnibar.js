@@ -29,6 +29,7 @@
   let inputEl = null;
   let listEl = null;
   let promptEl = null;
+  let helpEl = null;
   let state = null; // { mode, newTab, items, cursor, seq, tabs, bookmarks }
 
   function picker() {
@@ -108,10 +109,9 @@
     bar.append(promptEl, inputEl);
     listEl = document.createElement("div");
     listEl.className = "list";
-    const help = document.createElement("div");
-    help.className = "help";
-    help.textContent = "Tab / Ctrl+j next · Shift+Tab / Ctrl+k previous · Enter open · Shift+Enter other tab · Esc close";
-    box.append(bar, listEl, help);
+    helpEl = document.createElement("div");
+    helpEl.className = "help";
+    box.append(bar, listEl, helpEl);
     backdrop.append(box);
     shadow.append(style, backdrop);
     document.documentElement.append(host);
@@ -123,6 +123,15 @@
     host.style.display = "block";
     state = { mode, newTab, items: [], cursor: 0, seq: 0, tabs: null, bookmarks: null };
     promptEl.textContent = `${PROMPTS[mode] || "Open"}${mode !== "tabs" && newTab ? " (new tab)" : ""} ›`;
+    // Says what Enter and Shift+Enter actually do in this mode: newTab
+    // flips which of the two opens a new tab.
+    const enterHelp =
+      mode === "tabs"
+        ? "Enter switch to it"
+        : newTab
+          ? "Enter open in a new tab · Shift+Enter open in this tab"
+          : "Enter open in this tab · Shift+Enter open in a new tab";
+    helpEl.textContent = `Tab / Ctrl+j next · Shift+Tab / Ctrl+k previous · ${enterHelp} · Esc close`;
     inputEl.value = query;
     inputEl.focus();
     inputEl.select();

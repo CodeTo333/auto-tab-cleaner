@@ -61,7 +61,7 @@
     { group: "Tabs", name: "searchTabs", label: "Search open tabs (vomnibar)", key: "T" },
     { group: "Vomnibar", name: "openUrlNewTab", label: "Open a URL, bookmark or history entry in a new tab", key: "O" },
     { group: "Vomnibar", name: "openBookmarkNewTab", label: "Open a bookmark in a new tab", key: "B" },
-    { group: "Vomnibar", name: "searchHistory", label: "Search browsing history", key: "S" },
+    { group: "Vomnibar", name: "searchHistory", label: "Search browsing history (opens in a new tab)", key: "S" },
     { group: "Vomnibar", name: "editUrl", label: "Edit this page's URL", key: "g e" },
     { group: "Vomnibar", name: "editUrlNewTab", label: "Edit this page's URL, open in a new tab", key: "g E" },
     { group: "Find & visual", name: "find", label: "Find on the page", key: "s" },

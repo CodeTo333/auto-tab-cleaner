@@ -1154,7 +1154,7 @@
     searchTabs: () => vomnibar({ mode: "tabs" }),
     openUrlNewTab: () => vomnibar({ mode: "omni", newTab: true }),
     openBookmarkNewTab: () => vomnibar({ mode: "bookmarks", newTab: true }),
-    searchHistory: () => vomnibar({ mode: "history" }),
+    searchHistory: () => vomnibar({ mode: "history", newTab: true }),
     editUrl: () => vomnibar({ mode: "omni", query: location.href }),
     editUrlNewTab: () => vomnibar({ mode: "omni", newTab: true, query: location.href }),
     openClipboard: () => openClipboard(false),
