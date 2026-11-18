@@ -56,6 +56,7 @@ const DEFAULT_BOOKMARKS_SEARCH_SCOPE = "recursive";
 // path — see picker.js's own copy of this key for the full rationale.
 // Default on.
 const SHOW_PREVIEW_PATH_KEY = "vimscopeBookmarksPreviewPath";
+const FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY = "vimscopeFoldersOnlyPreviewBookmarks";
 // Per-insert-family-key toggle (tabs mode) — see picker.js's own comment on
 // its copy of this key for the full rationale (independently configurable
 // per key, all six default on).
@@ -98,6 +99,7 @@ const openModeFallbackThresholdInput = document.getElementById("open-mode-fallba
 const startFolderSelect = document.getElementById("start-folder");
 const bookmarksSearchScopeSelect = document.getElementById("bookmarks-search-scope");
 const bookmarksPreviewPathCheckbox = document.getElementById("bookmarks-preview-path");
+const foldersOnlyPreviewBookmarksCheckbox = document.getElementById("folders-only-preview-bookmarks");
 const ntpOverrideCheckbox = document.getElementById("ntp-override");
 
 chrome.storage.local
@@ -292,6 +294,21 @@ chrome.storage.local.get(SHOW_PREVIEW_PATH_KEY).then((result) => {
 
 bookmarksPreviewPathCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [SHOW_PREVIEW_PATH_KEY]: bookmarksPreviewPathCheckbox.checked });
+});
+
+// Bookmarks mode's F flips the same key, so follow it live.
+function showFoldersOnlyPreviewBookmarks(result) {
+  foldersOnlyPreviewBookmarksCheckbox.checked = result[FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY] !== false;
+}
+chrome.storage.local.get(FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY).then(showFoldersOnlyPreviewBookmarks);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY in changes) {
+    showFoldersOnlyPreviewBookmarks({ [FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY]: changes[FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY].newValue });
+  }
+});
+
+foldersOnlyPreviewBookmarksCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY]: foldersOnlyPreviewBookmarksCheckbox.checked });
 });
 
 relativeNumbersCheckbox.addEventListener("change", () => {

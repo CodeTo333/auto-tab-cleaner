@@ -110,6 +110,11 @@ window.VimscopePicker = (function () {
   // renderFolderPreview(); the same breadcrumb inline on each matching row
   // itself is untouched either way, this only gates the preview pane copy.
   const SHOW_PREVIEW_PATH_KEY = "vimscopeBookmarksPreviewPath";
+  // Options-page setting, also flipped by bookmarks mode's F — whether the
+  // preview pane keeps listing a folder's bookmarks while the list itself
+  // is folders-only (f). Default on; off makes the preview folders-only
+  // too.
+  const FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY = "vimscopeFoldersOnlyPreviewBookmarks";
   // Per-insert-family-key toggle (tabs mode) — whether submitting that key's
   // text field jumps straight to the resulting tab (activate + close the
   // picker, like Enter/l on an existing row) or just stays in the list with
@@ -1338,6 +1343,7 @@ window.VimscopePicker = (function () {
     // Options-page setting — whether renderFolderPreview() prepends a
     // nested match's folder path. Default on.
     let showPreviewPath = true;
+    let foldersOnlyPreviewBookmarks = true;
     // Recursive-scope search needs every descendant of the current folder
     // flattened into one array, built once per folder-entry and reused
     // across keystrokes (matching tabs mode's own bookmarksFlatCache for
@@ -1410,6 +1416,12 @@ window.VimscopePicker = (function () {
     });
     chrome.storage.local.get(SHOW_PREVIEW_PATH_KEY).then((result) => {
       showPreviewPath = SHOW_PREVIEW_PATH_KEY in result ? !!result[SHOW_PREVIEW_PATH_KEY] : true;
+    });
+    chrome.storage.local.get(FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY).then((result) => {
+      if (FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY in result) {
+        foldersOnlyPreviewBookmarks = result[FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY] !== false;
+        if (!destroyed) renderFolderPreview();
+      }
     });
     chrome.storage.local.get(BULK_OPEN_CONFIRM_THRESHOLD_KEY).then((result) => {
       bulkOpenConfirmThreshold =
@@ -1511,6 +1523,19 @@ window.VimscopePicker = (function () {
         foldersOnlyMemo = { source: base, length: base.length, result: folders.length !== base.length ? folders : base };
       }
       return foldersOnlyMemo.result;
+    }
+
+    // F: whether the preview pane lists bookmarks while the list is
+    // folders-only. Saved, so it's the options-page setting too.
+    function toggleFoldersOnlyPreview() {
+      foldersOnlyPreviewBookmarks = !foldersOnlyPreviewBookmarks;
+      chrome.storage.local.set({ [FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY]: foldersOnlyPreviewBookmarks });
+      render();
+      setStatusOverride(
+        foldersOnlyPreviewBookmarks
+          ? "Folders-only preview now shows bookmarks too (F to show only folders)"
+          : "Folders-only preview now shows only folders (F to show bookmarks too)"
+      );
     }
 
     // f, or Ctrl+F while typing a search: flips foldersOnly, keeping the
@@ -1855,8 +1880,20 @@ window.VimscopePicker = (function () {
         setHTML(previewEl, `${pathHtml}<div class="empty">Empty folder</div>`);
         return;
       }
-      const shown = node.children.slice(0, FOLDER_PREVIEW_MAX_ITEMS);
-      const remaining = node.children.length - shown.length;
+      // F / the options page: while the list is folders-only, the preview
+      // can be too.
+      const previewChildren =
+        hidingBookmarks() && !foldersOnlyPreviewBookmarks ? node.children.filter((n) => n.children) : node.children;
+      if (!previewChildren.length) {
+        const hidden = node.children.length;
+        setHTML(
+          previewEl,
+          `${pathHtml}<div class="empty">No subfolders (${hidden} bookmark${hidden === 1 ? "" : "s"} hidden — F shows them)</div>`
+        );
+        return;
+      }
+      const shown = previewChildren.slice(0, FOLDER_PREVIEW_MAX_ITEMS);
+      const remaining = previewChildren.length - shown.length;
       const rowsHtml = shown
         .map(
           (child) =>
@@ -4027,6 +4064,10 @@ window.VimscopePicker = (function () {
         case "f":
           event.preventDefault();
           toggleFoldersOnly();
+          break;
+        case "F":
+          event.preventDefault();
+          toggleFoldersOnlyPreview();
           break;
         case ".":
           // Only meaningful in Ctrl+D's placement mode — no key binds
