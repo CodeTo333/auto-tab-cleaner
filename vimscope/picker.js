@@ -679,280 +679,39 @@ window.VimscopePicker = (function () {
     });
   }
 
-  // ? — this mode's keys, drawn over the picker, with the cursor-driven
-  // rebinding keybindings.html's "Inside the picker" section offers with
-  // the mouse. Same rules as there (picker-keymap.js's bindingError(),
-  // last-bound-wins conflicts) and the same storage, via saveModeKeymap();
-  // onChange() hands the new keymap back so the open picker uses it
-  // straight away. Moving uses the picker's own (possibly remapped) j/k/
-  // gg/G/Ctrl-d/Ctrl-u through translate(), plus the arrow keys; the
-  // panel's own keys are fixed: Enter rebind, Backspace/Delete unbind,
-  // r reset to default, Escape (or the quit key) close. Inline-styled
-  // like the save dialog, for the same overlay.js/popup.html reason.
-  function openKeymapPanel({ container, mode, keymap, order, translate, onChange, onClose }) {
-    const keymaps = globalThis.VimscopePickerKeymap;
-    const actions = keymaps.MODES[mode];
-    const defaults = keymaps.defaultKeymap(mode);
-    keymap = { ...keymap };
-    order = [...order];
-    let cursor = 0;
-    let recording = false;
+  // ? — keys-panel.js's panel, opened over the picker on this mode's keys
+  // (h inside it switches to any other set). Moving through it uses the
+  // picker's own, possibly remapped, j/k/gg/G/Ctrl-d/Ctrl-u, so this hands
+  // it a resolveMove() that runs each keydown through the translator; ?
+  // (the panel key) or the quit key closes it.
+  function openKeysPanelOver(container, mode, keyTranslator, onClose) {
+    const panels = globalThis.VimscopeKeysPanel;
+    if (!panels) return null;
     let pendingG = false;
-    let notice = "";
-    // "/" search: typed by hand into `query` (no real <input>, so focus
-    // never leaves wherever the picker keeps it). While `searching`,
-    // printable keys go into the query; Enter keeps the filter and goes
-    // back to moving/rebinding, Esc drops it. `visible` is the indices of
-    // the rows that match, in order — movement only walks those.
-    let query = "";
-    let searching = false;
-    let visible = actions.map((_, i) => i);
-
-    const el = document.createElement("div");
-    el.style.cssText =
-      "position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; " +
-      "justify-content: center; background: rgba(17, 17, 27, 0.75); border-radius: inherit;";
-    const box = document.createElement("div");
-    box.style.cssText =
-      "background: #1e1e2e; border: 1px solid #45475a; border-radius: 8px; padding: 12px 14px; " +
-      "width: min(620px, 94%); max-height: 88%; display: flex; flex-direction: column; " +
-      "box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);";
-    const title = document.createElement("div");
-    title.textContent = `${mode === "tabs" ? "Tabs" : "Bookmarks"} mode keys`;
-    title.style.cssText = "font-weight: bold; color: #cdd6f4; flex: none;";
-    const help = document.createElement("div");
-    help.textContent = "j/k or ↑/↓ move · / search · Enter rebind · Backspace unbind · r reset · q/Esc close";
-    help.style.cssText = "opacity: 0.55; font-size: 0.85em; margin: 2px 0 8px; flex: none;";
-    const searchEl = document.createElement("div");
-    searchEl.style.cssText =
-      "display: none; flex: none; margin: 0 0 6px; padding: 3px 6px; border: 1px solid #45475a; border-radius: 4px; " +
-      "color: #cdd6f4; white-space: pre; overflow: hidden; text-overflow: ellipsis;";
-    const emptyEl = document.createElement("div");
-    emptyEl.textContent = "No matching keys";
-    emptyEl.style.cssText = "display: none; padding: 3px 6px; opacity: 0.5;";
-    const list = document.createElement("div");
-    list.style.cssText = "overflow-y: auto; flex: 1; min-height: 0; scrollbar-width: thin; scrollbar-color: #45475a transparent;";
-    const noticeEl = document.createElement("div");
-    noticeEl.style.cssText = "flex: none; font-size: 0.85em; margin-top: 8px; min-height: 1.2em; color: #f9e2af; white-space: normal;";
-
-    let group = null;
-    let heading = null;
-    const rowEls = actions.map((action, i) => {
-      if (action.group !== group) {
-        group = action.group;
-        heading = document.createElement("div");
-        heading.textContent = group;
-        heading.style.cssText = "font-size: 0.8em; opacity: 0.55; margin: 8px 0 2px; padding: 0 6px;";
-        list.append(heading);
-      }
-      const row = document.createElement("div");
-      row.style.cssText =
-        "display: flex; gap: 12px; align-items: center; padding: 3px 6px; border-radius: 4px; cursor: pointer;";
-      const label = document.createElement("span");
-      label.textContent = action.label;
-      label.style.cssText = "flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;";
-      const key = document.createElement("span");
-      key.style.cssText = "flex: none; min-width: 7em; text-align: right;";
-      row.append(label, key);
-      row.addEventListener("mousedown", (event) => event.preventDefault());
-      row.addEventListener("click", () => {
-        cursor = i;
-        recording = false;
-        paint();
-      });
-      row.addEventListener("dblclick", () => {
-        cursor = i;
-        recording = true;
-        paint();
-      });
-      list.append(row);
-      return { row, key, heading };
-    });
-    list.append(emptyEl);
-
-    box.append(title, help, searchEl, list, noticeEl);
-    el.append(box);
-    container.append(el);
-
-    // Every whitespace-separated word of the query has to appear somewhere
-    // in the action's label, group or current key (case-insensitive).
-    function applyQuery() {
-      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-      visible = [];
-      actions.forEach((action, i) => {
-        const haystack = `${action.label} ${action.group} ${keymap[action.name] || ""}`.toLowerCase();
-        if (words.every((w) => haystack.includes(w))) visible.push(i);
-      });
-      if (!visible.includes(cursor)) cursor = visible.length ? visible[0] : cursor;
-    }
-
-    function paint() {
-      const conflicts = keymaps.findConflicts(mode, keymap, order);
-      const conflicted = new Set(conflicts.flatMap((c) => c.names));
-      const shown = new Set(visible);
-      const shownHeadings = new Set(visible.map((i) => rowEls[i].heading));
-      rowEls.forEach(({ row, heading }, i) => {
-        row.style.display = shown.has(i) ? "flex" : "none";
-        heading.style.display = shownHeadings.has(heading) ? "block" : "none";
-      });
-      emptyEl.style.display = visible.length ? "none" : "block";
-      searchEl.style.display = searching || query ? "block" : "none";
-      searchEl.style.borderColor = searching ? "#89b4fa" : "#45475a";
-      searchEl.textContent = searching
-        ? `/${query}▏  ${visible.length} of ${actions.length} · Enter keep · Esc clear`
-        : `/${query}  ${visible.length} of ${actions.length} · / edit · Esc clear`;
-      actions.forEach((action, i) => {
-        const { row, key } = rowEls[i];
-        const binding = keymap[action.name];
-        const active = i === cursor;
-        row.style.background = active ? "#313244" : "transparent";
-        if (active && recording) {
-          key.textContent = "press a key… (Esc cancels)";
-          key.style.color = "#89b4fa";
-          return;
-        }
-        const changed = binding !== defaults[action.name];
-        key.textContent = (binding || "(unbound)") + (changed ? `  (default ${defaults[action.name]})` : "");
-        key.style.color = conflicted.has(action.name) ? "#f38ba8" : binding ? "#f9e2af" : "#6c7086";
-      });
-      const active = visible.includes(cursor);
-      const lines = notice
-        ? [notice]
-        : conflicts.map(({ token, names, winner }) => {
-            const label = (name) => actions.find((a) => a.name === name).label;
-            const others = names.filter((n) => n !== winner).map((n) => `"${label(n)}"`);
-            return `⚠ ${token} is bound to "${label(winner)}" and ${others.join(", ")} — "${label(winner)}" (bound last) runs.`;
-          });
-      noticeEl.textContent = lines.join("\n");
-      noticeEl.style.whiteSpace = "pre-line";
-      if (active) rowEls[cursor].row.scrollIntoView({ block: "nearest" });
-    }
-
-    function setBinding(name, token) {
-      const others = actions.filter((a) => a.name !== name && token && keymap[a.name] === token);
-      keymap[name] = token;
-      order = [...order.filter((n) => n !== name), name];
-      notice = others.length
-        ? `${token} is also bound to ${others.map((a) => `"${a.label}"`).join(", ")} — this one wins for now, since it was bound last.`
-        : "";
-      keymaps.saveModeKeymap(mode, keymap, order);
-      onChange(keymap, order);
-      paint();
-    }
-
-    // Moves through the rows the search leaves showing.
-    function move(delta) {
-      if (!visible.length) return;
-      const at = Math.max(0, visible.indexOf(cursor));
-      cursor = visible[Math.max(0, Math.min(visible.length - 1, at + delta))];
-      notice = "";
-      paint();
-    }
-
-    function setQuery(text) {
-      query = text;
-      applyQuery();
-      notice = "";
-      paint();
-    }
-
-    function handleSearchKey(event) {
-      const k = event.key;
-      if (k === "Escape") {
-        searching = false;
-        return setQuery("");
-      }
-      if (k === "Enter") {
-        searching = false;
-        return paint();
-      }
-      if (k === "ArrowDown" || (event.ctrlKey && (k === "j" || k === "n"))) return move(1);
-      if (k === "ArrowUp" || (event.ctrlKey && (k === "k" || k === "p"))) return move(-1);
-      if (k === "Backspace") {
-        if (!query) {
-          searching = false;
-          return paint();
-        }
-        return setQuery(event.ctrlKey ? query.replace(/\S*\s*$/, "") : query.slice(0, -1));
-      }
-      if (event.ctrlKey && k === "u") return setQuery("");
-      if (event.ctrlKey && k === "w") return setQuery(query.replace(/\S*\s*$/, ""));
-      if (k.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) setQuery(query + k);
-    }
-
-    function close() {
-      el.remove();
-      onClose();
-    }
-
-    paint();
-    return {
-      close,
-      handleKey(event) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
-        if (searching) return handleSearchKey(event);
-        const name = actions[cursor].name;
-        const hasRow = visible.includes(cursor);
-        if (recording) {
-          if (event.key === "Escape") {
-            recording = false;
-            paint();
-            return;
-          }
-          recording = false;
-          if (event.key === "Backspace" || event.key === "Delete") {
-            setBinding(name, "");
-            return;
-          }
-          const error = keymaps.bindingError(event);
-          if (error) {
-            recording = true;
-            notice = error;
-            paint();
-            return;
-          }
-          setBinding(name, keymaps.tokenFromEvent(event));
-          return;
-        }
-
-        const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
-        if (event.key === "Escape") return query ? setQuery("") : close();
-        if (plain && event.key === "/") {
-          searching = true;
-          pendingG = false;
-          notice = "";
-          return paint();
-        }
-        if (event.key === "Enter") {
-          if (!hasRow) return;
-          recording = true;
-          notice = "";
-          paint();
-          return;
-        }
-        if (event.key === "Backspace" || event.key === "Delete") return hasRow && setBinding(name, "");
-        if (plain && event.key === "r") return hasRow && setBinding(name, defaults[name]);
-        if (event.key === "ArrowDown") return move(1);
-        if (event.key === "ArrowUp") return move(-1);
-
-        const t = translate(event);
+    return panels.open({
+      parent: container,
+      mode,
+      onClose,
+      resolveMove(event) {
+        const t = keyTranslator.translate(event);
         if (pendingG) {
           pendingG = false;
-          if (t.key === "g") move(-actions.length);
-          return;
+          return t.key === "g" ? { to: "top" } : null;
         }
-        if (t.ctrlKey && t.key === "d") return move(10);
-        if (t.ctrlKey && t.key === "u") return move(-10);
-        if (t.ctrlKey) return;
-        if (t.key === "j") move(1);
-        else if (t.key === "k") move(-1);
-        else if (t.key === "G") move(actions.length);
-        else if (t.key === "g") pendingG = true;
-        else if (t.key === "q") close();
+        if (t.ctrlKey && t.key === "d") return { delta: 10 };
+        if (t.ctrlKey && t.key === "u") return { delta: -10 };
+        if (t.ctrlKey) return null;
+        if (t.key === "j") return { delta: 1 };
+        if (t.key === "k") return { delta: -1 };
+        if (t.key === "G") return { to: "bottom" };
+        if (t.key === "g") {
+          pendingG = true;
+          return { pending: true };
+        }
+        if (t.key === "?" || t.key === "q") return { close: true };
+        return null;
       }
-    };
+    });
   }
 
   // Mode tags at the front of the status line, shared by both modes —
@@ -1005,7 +764,7 @@ window.VimscopePicker = (function () {
 
   function setUpKeyTranslator(mode) {
     const keymaps = globalThis.VimscopePickerKeymap;
-    if (!keymaps) return { translate: (event) => event, keymap: null };
+    if (!keymaps) return { translate: (event) => event, keymap: null, dispose() {} };
     const holder = {
       keymap: keymaps.defaultKeymap(mode),
       order: [],
@@ -1016,7 +775,15 @@ window.VimscopePicker = (function () {
         holder.translate = keymaps.createTranslator(mode, keymap, order);
       }
     };
-    keymaps.loadKeymap(mode).then(({ keymap, order }) => holder.update(keymap, order));
+    const reload = () => keymaps.loadKeymap(mode).then(({ keymap, order }) => holder.update(keymap, order));
+    reload();
+    // The ? panel (any picker, any tab) and keybindings.html save through
+    // storage; follow them so a rebind applies to this open picker at once.
+    const onChanged = (changes, area) => {
+      if (area === "local" && (changes[keymaps.KEYMAP_KEY] || changes[keymaps.LEGACY_ALL_WINDOWS_KEY])) reload();
+    };
+    chrome.storage.onChanged.addListener(onChanged);
+    holder.dispose = () => chrome.storage.onChanged.removeListener(onChanged);
     return holder;
   }
 
@@ -2474,17 +2241,8 @@ window.VimscopePicker = (function () {
 
     // ? — see openKeymapPanel().
     function openKeysPanel() {
-      if (!keyTranslator.keymap) return;
-      keymapPanel = openKeymapPanel({
-        container,
-        mode: "bookmarks",
-        keymap: keyTranslator.keymap,
-        order: keyTranslator.order,
-        translate: (event) => keyTranslator.translate(event),
-        onChange: (keymap, order) => keyTranslator.update(keymap, order),
-        onClose: () => {
-          keymapPanel = null;
-        }
+      keymapPanel = openKeysPanelOver(container, "bookmarks", keyTranslator, () => {
+        keymapPanel = null;
       });
     }
 
@@ -4219,6 +3977,7 @@ window.VimscopePicker = (function () {
       destroy() {
         destroyed = true;
         if (keymapPanel) keymapPanel.close();
+        keyTranslator.dispose();
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingQuitConfirmTimer);
@@ -5261,17 +5020,8 @@ window.VimscopePicker = (function () {
 
     // ? — see openKeymapPanel().
     function openKeysPanel() {
-      if (!keyTranslator.keymap) return;
-      keymapPanel = openKeymapPanel({
-        container,
-        mode: "tabs",
-        keymap: keyTranslator.keymap,
-        order: keyTranslator.order,
-        translate: (event) => keyTranslator.translate(event),
-        onChange: (keymap, order) => keyTranslator.update(keymap, order),
-        onClose: () => {
-          keymapPanel = null;
-        }
+      keymapPanel = openKeysPanelOver(container, "tabs", keyTranslator, () => {
+        keymapPanel = null;
       });
     }
 
@@ -6586,6 +6336,7 @@ window.VimscopePicker = (function () {
       destroy() {
         destroyed = true;
         if (keymapPanel) keymapPanel.close();
+        keyTranslator.dispose();
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingBulkCloseConfirmTimer);

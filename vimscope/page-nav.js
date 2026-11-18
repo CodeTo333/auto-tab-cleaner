@@ -705,344 +705,44 @@
   }
 
   // ---------------------------------------------------------------------
-  // ? — the page-navigation keys, listed over the page, rebindable from
-  // the keyboard: the picker's own ? panel (picker.js's openKeymapPanel()),
-  // adapted to these multi-key bindings. Recording works like
-  // keybindings.html's: each key appends to the sequence, which saves once
-  // you pause (or press Enter). Same warnings as there (keymapWarnings()),
-  // same storage — saving goes through chrome.storage, whose onChanged
-  // listener above updates `bindings` for this tab and every other one.
-  // Moving uses the bindings themselves (so a remapped j/k/gg/G/d/u moves
-  // the cursor), plus the arrow keys, which always work. q closes, like
-  // the picker's panel (page navigation has no quit action of its own to
-  // go through). Owns the keyboard until closed, via handleModalKey().
+  // ? — keys-panel.js's panel over the page, opened on the page-navigation
+  // keys (h inside it switches to any other set). Saving goes through
+  // chrome.storage, whose onChanged listener above updates `bindings` for
+  // this tab and every other one. Moving uses the page bindings themselves
+  // (so a remapped j/k/gg/G/d/u moves the cursor, sequences included);
+  // the panel key closes it. Owns the keyboard until closed, via
+  // handleModalKey().
 
-  const PANEL_COMMIT_DELAY_MS = 800;
-  let panelHost = null;
   let panel = null;
+  let panelPending = [];
 
   function openKeymapPanel() {
-    const triggerKeys = Object.keys(km.PICKER_TRIGGER_DEFAULTS);
-    chrome.storage.local.get([km.KEYMAP_KEY, ...triggerKeys]).then((result) => {
-      if (panel) return;
-      const triggerValues = triggerKeys.map((k) => result[k] || km.PICKER_TRIGGER_DEFAULTS[k]);
-      buildKeymapPanel(km.resolveKeymap(result[km.KEYMAP_KEY]), triggerValues);
+    const panels = globalThis.VimscopeKeysPanel;
+    if (panel || !panels) return;
+    panelPending = [];
+    panel = panels.open({
+      parent: document.documentElement,
+      fixed: true,
+      mode: "page",
+      onClose: () => {
+        panel = null;
+      },
+      resolveMove(event) {
+        const seq = [...panelPending, km.tokenFromEvent(event)];
+        const match = lookup(seq);
+        if (match === "prefix") {
+          panelPending = seq;
+          return { pending: true };
+        }
+        panelPending = [];
+        const moves = { scrollDown: 1, scrollUp: -1, scrollHalfDown: 10, scrollHalfUp: -10 };
+        if (match in moves) return { delta: moves[match] };
+        if (match === "scrollToTop") return { to: "top" };
+        if (match === "scrollToBottom") return { to: "bottom" };
+        if (match === "keymapPanel") return { close: true };
+        return null;
+      }
     });
-  }
-
-  function buildKeymapPanel(keymap, triggerValues) {
-    const defaults = km.defaultKeymap();
-    panelHost = document.createElement("div");
-    panelHost.style.all = "initial";
-    panelHost.style.position = "fixed";
-    panelHost.style.inset = "0";
-    panelHost.style.zIndex = "2147483647";
-    const shadow = panelHost.attachShadow({ mode: "open" });
-    const style = document.createElement("style");
-    style.textContent = `
-      .backdrop {
-        position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-        background: rgba(17, 17, 27, 0.6);
-        font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-        color: #cdd6f4;
-      }
-      .box {
-        background: #1e1e2e; border: 1px solid #45475a; border-radius: 8px; padding: 12px 14px;
-        width: min(640px, 92vw); max-height: 80vh; display: flex; flex-direction: column;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-      }
-      .title, .help, .search, .notice { flex: none; }
-      .title { font-weight: bold; }
-      .help { opacity: 0.55; font-size: 0.85em; margin: 2px 0 8px; }
-      .list {
-        overflow-y: auto; flex: 1; min-height: 0;
-        scrollbar-width: thin; scrollbar-color: #45475a transparent;
-      }
-      .group { font-size: 0.8em; opacity: 0.55; margin: 8px 0 2px; padding: 0 6px; }
-      .row { display: flex; gap: 12px; align-items: center; padding: 3px 6px; border-radius: 4px; cursor: pointer; }
-      .row.active { background: #313244; }
-      .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .key { flex: none; min-width: 7em; text-align: right; color: #f9e2af; white-space: pre; }
-      .key.unbound { color: #6c7086; }
-      .key.warn { color: #f38ba8; }
-      .key.recording { color: #89b4fa; }
-      .notice { font-size: 0.85em; margin-top: 8px; min-height: 1.2em; color: #f9e2af; white-space: pre-line; }
-      .search {
-        margin: 0 0 6px; padding: 3px 6px; border: 1px solid #45475a; border-radius: 4px;
-        white-space: pre; overflow: hidden; text-overflow: ellipsis;
-      }
-      .search.editing { border-color: #89b4fa; }
-      .empty { padding: 3px 6px; opacity: 0.5; }
-      [hidden] { display: none !important; }
-    `;
-    const backdrop = document.createElement("div");
-    backdrop.className = "backdrop";
-    const box = document.createElement("div");
-    box.className = "box";
-    const title = document.createElement("div");
-    title.className = "title";
-    title.textContent = "Page navigation keys";
-    const help = document.createElement("div");
-    help.className = "help";
-    help.textContent = "j/k or ↑/↓ move · / search · Enter rebind · Backspace unbind · r reset · q/Esc close";
-    const searchEl = document.createElement("div");
-    searchEl.className = "search";
-    searchEl.hidden = true;
-    const list = document.createElement("div");
-    list.className = "list";
-    const emptyEl = document.createElement("div");
-    emptyEl.className = "empty";
-    emptyEl.textContent = "No matching keys";
-    emptyEl.hidden = true;
-    const noticeEl = document.createElement("div");
-    noticeEl.className = "notice";
-
-    let group = null;
-    let heading = null;
-    const rows = km.ACTIONS.map((action, i) => {
-      if (action.group !== group) {
-        group = action.group;
-        heading = document.createElement("div");
-        heading.className = "group";
-        heading.textContent = group;
-        list.append(heading);
-      }
-      const row = document.createElement("div");
-      row.className = "row";
-      const label = document.createElement("span");
-      label.className = "label";
-      label.textContent = action.label;
-      const key = document.createElement("span");
-      key.className = "key";
-      row.append(label, key);
-      row.addEventListener("mousedown", (event) => event.preventDefault());
-      row.addEventListener("click", () => {
-        stopRecording();
-        panel.cursor = i;
-        paintPanel();
-      });
-      row.addEventListener("dblclick", () => {
-        panel.cursor = i;
-        startRecording();
-      });
-      list.append(row);
-      return { row, key, heading };
-    });
-    list.append(emptyEl);
-
-    box.append(title, help, searchEl, list, noticeEl);
-    backdrop.append(box);
-    backdrop.addEventListener("mousedown", (event) => {
-      if (event.target === backdrop) closeKeymapPanel();
-    });
-    shadow.append(style, backdrop);
-    document.documentElement.append(panelHost);
-    panel = {
-      keymap,
-      defaults,
-      triggerValues,
-      rows,
-      noticeEl,
-      searchEl,
-      emptyEl,
-      cursor: 0,
-      recorded: null,
-      commitTimer: null,
-      pending: [],
-      notice: "",
-      // "/" search, typed by hand into `query` like the picker panel's —
-      // see handlePanelSearchKey(). `visible` holds the indices of the
-      // rows that match, in order; movement only walks those.
-      query: "",
-      searching: false,
-      visible: km.ACTIONS.map((_, i) => i)
-    };
-    paintPanel();
-  }
-
-  // Every whitespace-separated word of the query has to appear somewhere
-  // in the action's label, group or current binding (case-insensitive).
-  function applyPanelQuery() {
-    const words = panel.query.toLowerCase().split(/\s+/).filter(Boolean);
-    panel.visible = [];
-    km.ACTIONS.forEach((action, i) => {
-      const haystack = `${action.label} ${action.group} ${panel.keymap[action.name] || ""}`.toLowerCase();
-      if (words.every((w) => haystack.includes(w))) panel.visible.push(i);
-    });
-    if (!panel.visible.includes(panel.cursor) && panel.visible.length) panel.cursor = panel.visible[0];
-  }
-
-  function paintPanel() {
-    const { keymap, defaults, rows, noticeEl, searchEl, emptyEl, visible, query, searching } = panel;
-    const warnings = km.keymapWarnings(keymap, panel.triggerValues);
-    const warned = new Set(warnings.flatMap((w) => w.names));
-    const shown = new Set(visible);
-    const shownHeadings = new Set(visible.map((i) => rows[i].heading));
-    rows.forEach(({ row, heading }, i) => {
-      row.hidden = !shown.has(i);
-      heading.hidden = !shownHeadings.has(heading);
-    });
-    emptyEl.hidden = visible.length > 0;
-    searchEl.hidden = !searching && !query;
-    searchEl.classList.toggle("editing", searching);
-    const total = km.ACTIONS.length;
-    searchEl.textContent = searching
-      ? `/${query}▏  ${visible.length} of ${total} · Enter keep · Esc clear`
-      : `/${query}  ${visible.length} of ${total} · / edit · Esc clear`;
-    km.ACTIONS.forEach((action, i) => {
-      const { row, key } = rows[i];
-      const active = i === panel.cursor;
-      row.classList.toggle("active", active);
-      if (active && panel.recorded) {
-        key.className = "key recording";
-        key.textContent = panel.recorded.length ? `${panel.recorded.join(" ")} …` : "press keys… (Esc cancels)";
-        return;
-      }
-      const binding = keymap[action.name];
-      const changed = binding !== defaults[action.name];
-      key.className = `key${binding ? "" : " unbound"}${warned.has(action.name) ? " warn" : ""}`;
-      key.textContent = (binding || "(unbound)") + (changed ? `  (default ${defaults[action.name] || "none"})` : "");
-    });
-    noticeEl.textContent = panel.notice || warnings.map((w) => `⚠ ${w.text}`).join("\n");
-    if (shown.has(panel.cursor)) rows[panel.cursor].row.scrollIntoView({ block: "nearest" });
-  }
-
-  function setPanelBinding(binding) {
-    const name = km.ACTIONS[panel.cursor].name;
-    panel.keymap = { ...panel.keymap, [name]: binding };
-    panel.notice = "";
-    km.saveKeymap(panel.keymap);
-    paintPanel();
-  }
-
-  function startRecording() {
-    panel.recorded = [];
-    panel.notice = "";
-    paintPanel();
-  }
-
-  function stopRecording() {
-    clearTimeout(panel.commitTimer);
-    panel.recorded = null;
-  }
-
-  function commitRecording() {
-    const recorded = panel.recorded;
-    stopRecording();
-    if (recorded && recorded.length) setPanelBinding(recorded.join(" "));
-    else paintPanel();
-  }
-
-  // Moves through the rows the search leaves showing.
-  function movePanel(delta) {
-    const { visible } = panel;
-    if (!visible.length) return;
-    const at = Math.max(0, visible.indexOf(panel.cursor));
-    panel.cursor = visible[Math.max(0, Math.min(visible.length - 1, at + delta))];
-    panel.notice = "";
-    paintPanel();
-  }
-
-  function setPanelQuery(text) {
-    panel.query = text;
-    panel.notice = "";
-    applyPanelQuery();
-    paintPanel();
-  }
-
-  // While typing a search: printable keys go into the query, Enter keeps
-  // the filter and goes back to moving/rebinding, Esc drops it.
-  function handlePanelSearchKey(event) {
-    const k = event.key;
-    if (k === "Escape") {
-      panel.searching = false;
-      return setPanelQuery("");
-    }
-    if (k === "Enter") {
-      panel.searching = false;
-      return paintPanel();
-    }
-    if (k === "ArrowDown" || (event.ctrlKey && (k === "j" || k === "n"))) return movePanel(1);
-    if (k === "ArrowUp" || (event.ctrlKey && (k === "k" || k === "p"))) return movePanel(-1);
-    if (k === "Backspace") {
-      if (!panel.query) {
-        panel.searching = false;
-        return paintPanel();
-      }
-      return setPanelQuery(event.ctrlKey ? panel.query.replace(/\S*\s*$/, "") : panel.query.slice(0, -1));
-    }
-    if (event.ctrlKey && k === "u") return setPanelQuery("");
-    if (event.ctrlKey && k === "w") return setPanelQuery(panel.query.replace(/\S*\s*$/, ""));
-    if (k.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) setPanelQuery(panel.query + k);
-  }
-
-  function closeKeymapPanel() {
-    if (!panel) return;
-    clearTimeout(panel.commitTimer);
-    panel = null;
-    panelHost.remove();
-    panelHost = null;
-  }
-
-  function handlePanelKey(event) {
-    if (MODIFIER_KEYS.has(event.key)) return;
-    if (panel.searching) return handlePanelSearchKey(event);
-    if (panel.recorded) {
-      if (event.key === "Escape") {
-        stopRecording();
-        paintPanel();
-        return;
-      }
-      if (event.key === "Enter" && panel.recorded.length) {
-        commitRecording();
-        return;
-      }
-      if ((event.key === "Backspace" || event.key === "Delete") && !panel.recorded.length) {
-        stopRecording();
-        setPanelBinding("");
-        return;
-      }
-      panel.recorded.push(km.tokenFromEvent(event));
-      clearTimeout(panel.commitTimer);
-      panel.commitTimer = setTimeout(commitRecording, PANEL_COMMIT_DELAY_MS);
-      paintPanel();
-      return;
-    }
-
-    const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
-    if (event.key === "Escape") return panel.query ? setPanelQuery("") : closeKeymapPanel();
-    if (plain && event.key === "q") return closeKeymapPanel();
-    if (plain && event.key === "/") {
-      panel.searching = true;
-      panel.pending = [];
-      panel.notice = "";
-      return paintPanel();
-    }
-    const hasRow = panel.visible.includes(panel.cursor);
-    if (event.key === "Enter") return hasRow && startRecording();
-    if (event.key === "Backspace" || event.key === "Delete") return hasRow && setPanelBinding("");
-    if (plain && event.key === "r") return hasRow && setPanelBinding(panel.defaults[km.ACTIONS[panel.cursor].name]);
-    if (event.key === "ArrowDown") return movePanel(1);
-    if (event.key === "ArrowUp") return movePanel(-1);
-
-    // Movement through the (live) page bindings, sequences included.
-    const seq = [...panel.pending, km.tokenFromEvent(event)];
-    const match = lookup(seq);
-    if (match === "prefix") {
-      panel.pending = seq;
-      return;
-    }
-    panel.pending = [];
-    const moves = {
-      scrollDown: 1,
-      scrollUp: -1,
-      scrollHalfDown: 10,
-      scrollHalfUp: -10,
-      scrollToTop: -km.ACTIONS.length,
-      scrollToBottom: km.ACTIONS.length
-    };
-    if (match in moves) movePanel(moves[match]);
-    else if (match === "keymapPanel") closeKeymapPanel();
   }
 
   // ---------------------------------------------------------------------
@@ -1525,7 +1225,7 @@
   function handleModalKey(event) {
     if (panel) {
       consume(event);
-      handlePanelKey(event);
+      if (!MODIFIER_KEYS.has(event.key)) panel.handleKey(event);
       return true;
     }
     if (globalThis.VimscopeVomnibar?.isOpen()) {

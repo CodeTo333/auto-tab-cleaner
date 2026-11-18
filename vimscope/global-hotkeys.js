@@ -106,11 +106,22 @@
   // the listener below).
   let keyBookmarkPageSpec = parseBinding("m");
 
-  chrome.storage.local.get([KEY_TABS, KEY_SEARCH, KEY_BOOKMARKS, KEY_BOOKMARK_PAGE]).then((result) => {
-    if (result[KEY_TABS]) keyTabsSpec = parseBinding(result[KEY_TABS]);
-    if (result[KEY_SEARCH]) keySearchSpec = parseBinding(result[KEY_SEARCH]);
-    if (result[KEY_BOOKMARKS]) keyBookmarksSpec = parseBinding(result[KEY_BOOKMARKS]);
-    if (result[KEY_BOOKMARK_PAGE]) keyBookmarkPageSpec = parseBinding(result[KEY_BOOKMARK_PAGE]);
+  const TRIGGER_KEYS = [KEY_TABS, KEY_SEARCH, KEY_BOOKMARKS, KEY_BOOKMARK_PAGE];
+  const TRIGGER_DEFAULTS = { [KEY_TABS]: "o", [KEY_SEARCH]: "/", [KEY_BOOKMARKS]: "b", [KEY_BOOKMARK_PAGE]: "m" };
+  function loadTriggers() {
+    chrome.storage.local.get(TRIGGER_KEYS).then((result) => {
+      const spec = (key) => parseBinding(result[key] || TRIGGER_DEFAULTS[key]);
+      keyTabsSpec = spec(KEY_TABS);
+      keySearchSpec = spec(KEY_SEARCH);
+      keyBookmarksSpec = spec(KEY_BOOKMARKS);
+      keyBookmarkPageSpec = spec(KEY_BOOKMARK_PAGE);
+    });
+  }
+  loadTriggers();
+  // Live: the ? panel's "Opening the picker" keys and keybindings.html
+  // both save here, and a rebind should work in already-open tabs.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && TRIGGER_KEYS.some((key) => changes[key])) loadTriggers();
   });
 
   // Per-site on/off for the bare-key triggers and page-nav.js's Vimium-style

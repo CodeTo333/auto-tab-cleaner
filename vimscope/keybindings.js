@@ -12,9 +12,19 @@ const inputs = {
   [KEY_BOOKMARK_PAGE]: document.getElementById("key-bookmark-page")
 };
 
-chrome.storage.local.get(Object.keys(DEFAULTS)).then((result) => {
-  for (const key of Object.keys(DEFAULTS)) {
-    inputs[key].value = result[key] || DEFAULTS[key];
+function showTriggers() {
+  chrome.storage.local.get(Object.keys(DEFAULTS)).then((result) => {
+    for (const key of Object.keys(DEFAULTS)) {
+      inputs[key].value = result[key] || DEFAULTS[key];
+    }
+  });
+}
+showTriggers();
+// The ? panel's "Opening the picker" keys save to the same storage.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && Object.keys(DEFAULTS).some((key) => changes[key])) {
+    showTriggers();
+    renderPageNavWarnings();
   }
 });
 
@@ -479,3 +489,4 @@ document.getElementById("page-nav-reset-all").addEventListener("click", () => {
   for (const [name, input] of Object.entries(pageNavInputs)) input.value = displayBinding(pageNavKeymapState[name]);
   savePageNavKeymap();
 });
+
