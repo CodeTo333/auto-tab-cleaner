@@ -490,3 +490,36 @@ document.getElementById("page-nav-reset-all").addEventListener("click", () => {
   savePageNavKeymap();
 });
 
+// Browser shortcuts section — the manifest "commands", as the browser
+// currently has them. Re-read whenever this page regains focus, since
+// they're changed on the browser's own shortcuts page in another tab.
+const COMMAND_LABELS = {
+  "open-tab-scope": "Open the tabs picker",
+  "open-bookmark-scope": "Open the bookmarks picker",
+  "open-tab-scope-search": "Open the tabs picker, straight into fuzzy search",
+  "bookmark-current-page": "Bookmark this page (choose a folder)",
+  _execute_action: "Open the toolbar popup (site list)"
+};
+const browserShortcutsList = document.getElementById("browser-shortcuts-list");
+
+async function renderBrowserShortcuts() {
+  const commands = await chrome.commands.getAll();
+  browserShortcutsList.replaceChildren(
+    ...commands.map(({ name, description, shortcut }) => {
+      const row = document.createElement("div");
+      row.className = "row";
+      const label = document.createElement("span");
+      label.textContent = `${COMMAND_LABELS[name] || description || name}:`;
+      const value = document.createElement("code");
+      value.textContent = shortcut || "not set";
+      if (!shortcut && name !== "_execute_action") value.style.color = "#f38ba8";
+      row.append(label, value);
+      return row;
+    })
+  );
+}
+renderBrowserShortcuts();
+window.addEventListener("focus", renderBrowserShortcuts);
+document.getElementById("open-shortcuts-page").addEventListener("click", () => {
+  chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
+});

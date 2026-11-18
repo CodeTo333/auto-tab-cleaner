@@ -50,6 +50,15 @@
     label.row span {
       flex: 0 0 260px;
     }
+    #browser-shortcuts-list .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 8px 0;
+    }
+    #browser-shortcuts-list .row span {
+      flex: 0 0 360px;
+    }
     input[type="text"] {
       width: 9em;
       text-align: center;
@@ -228,6 +237,19 @@
     binding for more than one of these; whichever is checked first (tabs, then search, then
     bookmarks, then bookmark-current-page) wins if they collide.
   </p>
+
+  <hr />
+
+  <h2 id="browser-shortcuts">Browser shortcuts</h2>
+  <p class="hint">
+    <code>Ctrl+Shift+K</code> and the rest work on every page — including the ones Vimscope
+    can't draw its overlay on (<code>brave://</code> pages, the Web Store, the PDF viewer), where
+    they open the picker in its own small window instead. The browser owns these: only its
+    shortcuts page can change them, and it quietly skips a suggested shortcut that clashes with
+    one it already has. A <strong>not set</strong> below is why one does nothing.
+  </p>
+  <div id="browser-shortcuts-list"></div>
+  <p><button type="button" id="open-shortcuts-page">Change them on the browser's shortcuts page →</button></p>
 
   <hr />
 

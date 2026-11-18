@@ -457,6 +457,23 @@ async function handleMessage(message, sender) {
     // p/P — a content script can't read the clipboard without the page's
     // own permission prompt, so it's read in an offscreen document
     // (offscreen.html), the MV3 way, with this extension's clipboardRead.
+    // The browser-level shortcuts (manifest "commands": Ctrl+Shift+K and
+    // co.) — for the ? panel's "Browser shortcuts" set, since content
+    // scripts can't reach chrome.commands. An empty shortcut means the
+    // browser didn't assign one (it drops a suggested key that clashes
+    // with another shortcut) or it was cleared.
+    case "vimscope:get_commands": {
+      const commands = await chrome.commands.getAll();
+      return { commands: commands.map(({ name, description, shortcut }) => ({ name, description, shortcut: shortcut || "" })) };
+    }
+
+    // Extensions can't set those shortcuts themselves — only the
+    // browser's own shortcuts page can.
+    case "vimscope:open_shortcuts_page": {
+      await chrome.tabs.create({ url: "chrome://extensions/shortcuts", active: true });
+      return { ok: true };
+    }
+
     case "vimscope:read_clipboard": {
       await ensureClipboardDocument();
       const response = await chrome.runtime.sendMessage({ type: "vimscope:offscreen_read_clipboard" });

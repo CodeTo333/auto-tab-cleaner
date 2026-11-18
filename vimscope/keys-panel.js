@@ -280,14 +280,66 @@
       }
     }
   };
-  const SET_ORDER = ["tabs", "bookmarks", "shared", "page", "triggers"];
+  // Browser-shortcut names (manifest "commands") → labels for the panel.
+  const COMMAND_LABELS = {
+    "open-tab-scope": "Open the tabs picker",
+    "open-bookmark-scope": "Open the bookmarks picker",
+    "open-tab-scope-search": "Open the tabs picker, straight into fuzzy search",
+    "bookmark-current-page": "Bookmark this page (choose a folder)",
+    _execute_action: "Open the toolbar popup (site list)"
+  };
+
+  SETS.browser = {
+    title: "Browser shortcuts",
+    blurb: "Ctrl+Shift+K and co. — work on every page, even where the overlay can't open (it pops out a window there); set in the browser",
+    record: "external",
+    rows: () => [],
+    async load() {
+      const response = await chrome.runtime.sendMessage({ type: "vimscope:get_commands" }).catch(() => null);
+      return { commands: (response && response.commands) || [] };
+    },
+    show(state, name) {
+      const command = state.commands.find((c) => c.name === name);
+      const shortcut = command ? command.shortcut : "";
+      return { text: shortcut || "not set", warn: !shortcut && name !== "_execute_action", unbound: !shortcut, changed: false };
+    },
+    warnings(state) {
+      const unset = state.commands.filter((c) => !c.shortcut && c.name !== "_execute_action");
+      return unset.length
+        ? [
+            `${unset.map((c) => `"${COMMAND_LABELS[c.name] || c.description}"`).join(", ")} ${
+              unset.length === 1 ? "has" : "have"
+            } no shortcut — the browser skips a suggested one that clashes with another shortcut. Enter opens the shortcuts page to set it.`
+          ]
+        : [];
+    },
+    async edit() {
+      await chrome.runtime.sendMessage({ type: "vimscope:open_shortcuts_page" }).catch(() => null);
+      return "Opened the browser's shortcuts page (brave://extensions/shortcuts) in a new tab — set it there. Come back with h and pick this list again to see the change.";
+    },
+    async set(state) {
+      return { state, notice: "" };
+    },
+    async reset(state) {
+      return { state, notice: "Browser shortcuts are set on the browser's own shortcuts page — Enter opens it." };
+    },
+    async unbind(state) {
+      return this.reset(state);
+    }
+  };
+  // Rows come from the loaded commands, so this set lists them after load.
+  SETS.browser.rowsFor = (state) =>
+    state.commands.map((c) => ({ name: c.name, group: "Set in the browser", label: COMMAND_LABELS[c.name] || c.description || c.name }));
+
+  const SET_ORDER = ["tabs", "bookmarks", "shared", "page", "triggers", "browser"];
   // The tag each row carries in the all-keys search (/ from the h menu).
   const SET_TAGS = {
     tabs: "Tabs mode",
     bookmarks: "Bookmarks mode",
     shared: "Both picker modes",
     page: "Page navigation",
-    triggers: "Opening the picker"
+    triggers: "Opening the picker",
+    browser: "Browser shortcut"
   };
 
   // The all-keys search's rows: every set's, in menu order. An action both
@@ -298,8 +350,8 @@
     return SET_ORDER.flatMap((set) => setRows(set, states[set]).map((action) => ({ set, action })));
   }
 
-  // A set's rows — fixed, unless the set derives them from its loaded
-  // state (rowsFor).
+  // A set's rows — fixed for most, but the browser shortcuts are whatever
+  // the browser reports, so they need the loaded state.
   function setRows(set, state) {
     return SETS[set].rowsFor ? (state ? SETS[set].rowsFor(state) : []) : SETS[set].rows();
   }
@@ -560,7 +612,10 @@
           : "j/k move · Enter go to that key (Enter again rebinds) · / search · q/Esc/h back";
       } else {
         titleEl.replaceChildren(document.createTextNode(set.title));
-        helpEl.textContent = "j/k move · / search · Enter rebind · Backspace unbind · r reset · h other keys · q/Esc close";
+        helpEl.textContent =
+          set.record === "external"
+            ? "j/k move · / search · Enter open the browser's shortcuts page · h other keys · q/Esc close"
+            : "j/k move · / search · Enter rebind · Backspace unbind · r reset · h other keys · q/Esc close";
       }
       const loaded = all ? !!ui.allStates : !!ui.state;
       const shown = new Set(ui.visible);
@@ -688,6 +743,15 @@
 
     function startRecording() {
       if (!ui.state || !currentName()) return;
+      if (SETS[ui.set].record === "external") {
+        const set = ui.set;
+        SETS[set].edit().then((notice) => {
+          if (ui.closed || ui.set !== set) return;
+          ui.notice = notice;
+          paint();
+        });
+        return;
+      }
       ui.recording = [];
       ui.notice = "";
       paint();
