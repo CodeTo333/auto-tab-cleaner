@@ -519,6 +519,44 @@
 
   <hr />
 
+  <label class="row">
+    <span>Undo reopen strategy (tabs mode):</span>
+    <select id="undo-restore-mode">
+      <option value="normal">Normal — real, fully-loaded tabs</option>
+      <option value="memory-saving">Memory-saving — real tabs, unloaded immediately</option>
+      <option value="full-load-discard">Full load then discard — real tabs, loaded fully first</option>
+      <option value="cached">Cached — lazy placeholders, load on click</option>
+    </select>
+  </label>
+  <p class="hint">
+    Default Normal. How <code>u</code> (and <code>Ctrl-r</code>) bring back tabs you closed in tabs
+    mode — a single <code>dd</code>/<code>x</code>, a bulk-selected or ranged close, or a whole
+    window. Separate from the folder bulk-open settings above, with the same four strategies.
+  </p>
+
+  <label class="row">
+    <span>...but switch to:</span>
+    <select id="undo-restore-fallback">
+      <option value="normal">Normal — real, fully-loaded tabs</option>
+      <option value="memory-saving">Memory-saving — real tabs, unloaded immediately</option>
+      <option value="full-load-discard">Full load then discard — real tabs, loaded fully first</option>
+      <option value="cached">Cached — lazy placeholders, load on click</option>
+    </select>
+  </label>
+  <label class="row">
+    <span>...when one undo reopens</span>
+    <input type="number" id="undo-restore-fallback-threshold" min="1" step="1" />
+    <span>or more tabs</span>
+  </label>
+  <p class="hint">
+    Default: switch to Cached at 20 or more. Undoing a bulk close of dozens of tabs would
+    otherwise load every one of them at once; with Cached they come back as placeholders that
+    only load when you click into one. Counted per undo — the whole bulk close together. Set
+    the fallback to the same strategy as the default above to turn this off.
+  </p>
+
+  <hr />
+
   <label>
     <input type="checkbox" id="page-nav-enabled" />
     <span>Vimium-style page navigation (when the picker isn't open)</span>

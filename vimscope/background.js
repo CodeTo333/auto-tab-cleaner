@@ -198,6 +198,83 @@ function scheduleDiscardOnStatus(tabId, waitForStatus, timeoutMs) {
   const timer = setTimeout(finish, timeoutMs);
 }
 
+// The same four strategies, as shared helpers: vimscope:create_tab (§8's
+// folder opens) and undo/redo reopening closed tabs (applyEntry()'s
+// materialize_tab/materialize_tabs/window_close) both go through these.
+// strategyUrl() picks the URL to create the tab with: "cached" swaps an
+// http(s) page for a lazy.html placeholder (anything else — a new-tab page,
+// chrome:// — is cheap or can't be redirected to, so it opens as-is).
+// afterCreate() schedules the discard the two discard strategies need.
+function strategyUrl(url, title, mode) {
+  if (mode !== "cached" || !url || !/^https?:/i.test(url)) return url;
+  const params = new URLSearchParams({ target: url, title: title || "" });
+  return LAZY_TAB_URL_PREFIX + "?" + params.toString();
+}
+
+function afterCreate(tabId, mode) {
+  if (mode === "memory-saving") {
+    // Waits for the tab's navigation to actually commit (status "loading")
+    // before discarding, rather than discarding at creation time — see
+    // scheduleDiscardOnStatus()'s comment for why that earlier approach
+    // left tabs permanently stuck on about:blank. Short timeout since
+    // "loading" should fire almost immediately; not awaited, same
+    // reasoning as full-load-discard.
+    scheduleDiscardOnStatus(tabId, "loading", MEMORY_SAVING_DISCARD_TIMEOUT_MS);
+  } else if (mode === "full-load-discard") {
+    scheduleDiscardOnStatus(tabId, "complete", FULL_LOAD_DISCARD_TIMEOUT_MS);
+  }
+}
+
+// A closed tab that was still a cached placeholder is recorded with its
+// lazy.html URL; reopening goes back to the real page's URL first, so the
+// undo strategy (not whatever that tab happened to be) decides how it loads.
+function unwrapLazyUrl(url) {
+  if (!url || !url.startsWith(LAZY_TAB_URL_PREFIX)) return url;
+  return new URL(url).searchParams.get("target") || url;
+}
+
+// Options page: how undo/redo reopens closed tabs — separate from the
+// folder bulk-open settings, same four strategies and the same "switch to
+// another strategy at N or more tabs" fallback. Default Normal, switching
+// to Cached at 20+ tabs, so undoing a big bulk close doesn't load every
+// page at once.
+const UNDO_RESTORE_MODE_KEY = "vimscopeUndoRestoreMode";
+const UNDO_RESTORE_FALLBACK_KEY = "vimscopeUndoRestoreFallback";
+const UNDO_RESTORE_FALLBACK_THRESHOLD_KEY = "vimscopeUndoRestoreFallbackThreshold";
+const DEFAULT_UNDO_RESTORE_MODE = "normal";
+const DEFAULT_UNDO_RESTORE_FALLBACK = "cached";
+const DEFAULT_UNDO_RESTORE_FALLBACK_THRESHOLD = 20;
+
+async function undoRestoreMode(tabCount) {
+  const result = await chrome.storage.local.get([
+    UNDO_RESTORE_MODE_KEY,
+    UNDO_RESTORE_FALLBACK_KEY,
+    UNDO_RESTORE_FALLBACK_THRESHOLD_KEY
+  ]);
+  const threshold =
+    Number.isFinite(result[UNDO_RESTORE_FALLBACK_THRESHOLD_KEY]) && result[UNDO_RESTORE_FALLBACK_THRESHOLD_KEY] > 0
+      ? result[UNDO_RESTORE_FALLBACK_THRESHOLD_KEY]
+      : DEFAULT_UNDO_RESTORE_FALLBACK_THRESHOLD;
+  return tabCount >= threshold
+    ? result[UNDO_RESTORE_FALLBACK_KEY] || DEFAULT_UNDO_RESTORE_FALLBACK
+    : result[UNDO_RESTORE_MODE_KEY] || DEFAULT_UNDO_RESTORE_MODE;
+}
+
+// Recreates one closed tab (as recorded by vimscope:close_tabs etc.) with
+// the given strategy.
+async function reopenTab(t, mode) {
+  const url = unwrapLazyUrl(t.url);
+  const newTab = await chrome.tabs.create({
+    windowId: t.windowId,
+    index: t.index,
+    url: strategyUrl(url, t.title, mode),
+    pinned: t.pinned,
+    active: false
+  });
+  afterCreate(newTab.id, mode);
+  return newTab;
+}
+
 chrome.commands.onCommand.addListener((command) => {
   if (command === "open-tab-scope") {
     openPicker("tabs");
@@ -441,7 +518,7 @@ async function handleMessage(message, sender) {
       const tabsInfo = [];
       for (const id of tabIds) {
         const tab = await chrome.tabs.get(id);
-        tabsInfo.push({ url: tab.url, index: tab.index, pinned: tab.pinned, windowId: tab.windowId });
+        tabsInfo.push({ url: tab.url, title: tab.title, index: tab.index, pinned: tab.pinned, windowId: tab.windowId });
       }
       await chrome.tabs.remove(tabIds);
       await recordAction({ type: "materialize_tabs", tabs: tabsInfo });
@@ -491,6 +568,7 @@ async function handleMessage(message, sender) {
         type: "materialize_tab",
         tab: {
           url: closingTab.url,
+          title: closingTab.title,
           index: closingTab.index,
           pinned: closingTab.pinned,
           windowId: closingTab.windowId
@@ -522,28 +600,13 @@ async function handleMessage(message, sender) {
       const mode = message.mode || "normal";
       const createOptions = { windowId: message.windowId, active: !!message.active };
       if (message.index != null) createOptions.index = message.index;
-      if (mode === "cached" && message.url) {
-        // Points at the passive lazy.html placeholder instead of the real
-        // URL — see there, and the onActivated listener above, for how the
-        // real page actually loads the first time this tab is clicked.
-        const params = new URLSearchParams({ target: message.url, title: message.title || "" });
-        createOptions.url = LAZY_TAB_URL_PREFIX + "?" + params.toString();
-      } else if (message.url) {
-        createOptions.url = message.url;
-      }
+      // "cached" points at the passive lazy.html placeholder instead of
+      // the real URL — see there, and the onActivated listener above, for
+      // how the real page actually loads the first time this tab is
+      // clicked.
+      if (message.url) createOptions.url = strategyUrl(message.url, message.title, mode);
       const newTab = await chrome.tabs.create(createOptions);
-      if (mode === "memory-saving") {
-        // Waits for the tab's navigation to actually commit (status
-        // "loading") before discarding, rather than discarding at creation
-        // time — see scheduleDiscardOnStatus()'s comment for why that
-        // earlier approach left tabs permanently stuck on about:blank.
-        // Short timeout since "loading" should fire almost immediately in
-        // the overwhelming majority of cases; not awaited by this handler,
-        // same reasoning as full-load-discard below.
-        scheduleDiscardOnStatus(newTab.id, "loading", MEMORY_SAVING_DISCARD_TIMEOUT_MS);
-      } else if (mode === "full-load-discard") {
-        scheduleDiscardOnStatus(newTab.id, "complete", FULL_LOAD_DISCARD_TIMEOUT_MS);
-      }
+      afterCreate(newTab.id, mode);
       await recordAction({
         type: "remove_tab_by_id",
         tabId: newTab.id,
@@ -712,7 +775,7 @@ async function handleMessage(message, sender) {
       const win = await chrome.windows.get(message.windowId, { populate: true });
       const tabs = (win.tabs || [])
         .sort((a, b) => a.index - b.index)
-        .map((t) => ({ url: t.url, pinned: t.pinned }));
+        .map((t) => ({ url: t.url, title: t.title, pinned: t.pinned }));
       await chrome.windows.remove(message.windowId);
       await recordAction({ type: "window_close", tabs });
       return { ok: true };
@@ -856,14 +919,11 @@ async function recordAction(entry) {
 // oscillating indefinitely without needing separate forward/inverse code paths.
 async function applyEntry(entry, direction) {
   switch (entry.type) {
+    // Reopening closed tabs goes through the options page's undo-restore
+    // strategy (undoRestoreMode()), picked by how many tabs this one
+    // entry brings back — the whole bulk close at once, not per tab.
     case "materialize_tab": {
-      const newTab = await chrome.tabs.create({
-        windowId: entry.tab.windowId,
-        index: entry.tab.index,
-        url: entry.tab.url,
-        pinned: entry.tab.pinned,
-        active: false
-      });
+      const newTab = await reopenTab(entry.tab, await undoRestoreMode(1));
       return { type: "remove_tab_by_id", tabId: newTab.id, tab: entry.tab };
     }
 
@@ -876,17 +936,9 @@ async function applyEntry(entry, direction) {
     // select / D range-close) — same companion-swap pattern, just N tabs at
     // once instead of one, so undo/redo still oscillate cleanly.
     case "materialize_tabs": {
+      const mode = await undoRestoreMode(entry.tabs.length);
       const newTabs = [];
-      for (const t of entry.tabs) {
-        const newTab = await chrome.tabs.create({
-          windowId: t.windowId,
-          index: t.index,
-          url: t.url,
-          pinned: t.pinned,
-          active: false
-        });
-        newTabs.push(newTab);
-      }
+      for (const t of entry.tabs) newTabs.push(await reopenTab(t, mode));
       return { type: "remove_tabs_by_id", tabIds: newTabs.map((t) => t.id), tabs: entry.tabs };
     }
 
@@ -921,10 +973,15 @@ async function applyEntry(entry, direction) {
     // again and hands window_close back for the undo stack, so this
     // oscillates indefinitely like every other entry type here.
     case "window_close": {
-      const win = await chrome.windows.create({ url: entry.tabs.map((t) => t.url) });
+      const mode = await undoRestoreMode(entry.tabs.length);
+      const win = await chrome.windows.create({
+        url: entry.tabs.map((t) => strategyUrl(unwrapLazyUrl(t.url), t.title, mode))
+      });
       const createdTabs = (await chrome.tabs.query({ windowId: win.id })).sort((a, b) => a.index - b.index);
       for (let i = 0; i < createdTabs.length; i++) {
         if (entry.tabs[i]?.pinned) await chrome.tabs.update(createdTabs[i].id, { pinned: true });
+        // The new window's active tab can't be discarded (and loads anyway).
+        if (!createdTabs[i].active) afterCreate(createdTabs[i].id, mode);
       }
       return { type: "remove_window_by_id", windowId: win.id };
     }

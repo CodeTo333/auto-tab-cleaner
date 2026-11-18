@@ -41,6 +41,14 @@ const OPEN_MODE_FALLBACK_KEY = "vimscopeOpenModeFallback";
 const DEFAULT_OPEN_MODE_FALLBACK = "cached";
 const OPEN_MODE_FALLBACK_THRESHOLD_KEY = "vimscopeOpenModeFallbackThreshold";
 const DEFAULT_OPEN_MODE_FALLBACK_THRESHOLD = 7;
+// Same strategies for undo reopening closed tabs (background.js's
+// undoRestoreMode()), set separately.
+const UNDO_RESTORE_MODE_KEY = "vimscopeUndoRestoreMode";
+const DEFAULT_UNDO_RESTORE_MODE = "normal";
+const UNDO_RESTORE_FALLBACK_KEY = "vimscopeUndoRestoreFallback";
+const DEFAULT_UNDO_RESTORE_FALLBACK = "cached";
+const UNDO_RESTORE_FALLBACK_THRESHOLD_KEY = "vimscopeUndoRestoreFallbackThreshold";
+const DEFAULT_UNDO_RESTORE_FALLBACK_THRESHOLD = 20;
 // Empty string (not stored/absent) means "the bookmarks root" — the
 // original, always-been-there default. picker.js's load() reads this same
 // key directly to decide where bookmarks mode's folderStack starts.
@@ -441,6 +449,31 @@ openModeSelect.addEventListener("change", () => {
 
 openModeFallbackSelect.addEventListener("change", () => {
   chrome.storage.local.set({ [OPEN_MODE_FALLBACK_KEY]: openModeFallbackSelect.value });
+});
+
+const undoRestoreModeSelect = document.getElementById("undo-restore-mode");
+const undoRestoreFallbackSelect = document.getElementById("undo-restore-fallback");
+const undoRestoreFallbackThresholdInput = document.getElementById("undo-restore-fallback-threshold");
+chrome.storage.local
+  .get([UNDO_RESTORE_MODE_KEY, UNDO_RESTORE_FALLBACK_KEY, UNDO_RESTORE_FALLBACK_THRESHOLD_KEY])
+  .then((result) => {
+    undoRestoreModeSelect.value = result[UNDO_RESTORE_MODE_KEY] || DEFAULT_UNDO_RESTORE_MODE;
+    undoRestoreFallbackSelect.value = result[UNDO_RESTORE_FALLBACK_KEY] || DEFAULT_UNDO_RESTORE_FALLBACK;
+    undoRestoreFallbackThresholdInput.value = Number.isFinite(result[UNDO_RESTORE_FALLBACK_THRESHOLD_KEY])
+      ? result[UNDO_RESTORE_FALLBACK_THRESHOLD_KEY]
+      : DEFAULT_UNDO_RESTORE_FALLBACK_THRESHOLD;
+  });
+undoRestoreModeSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [UNDO_RESTORE_MODE_KEY]: undoRestoreModeSelect.value });
+});
+undoRestoreFallbackSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [UNDO_RESTORE_FALLBACK_KEY]: undoRestoreFallbackSelect.value });
+});
+undoRestoreFallbackThresholdInput.addEventListener("change", () => {
+  const n = parseInt(undoRestoreFallbackThresholdInput.value, 10);
+  const value = Number.isFinite(n) && n > 0 ? n : DEFAULT_UNDO_RESTORE_FALLBACK_THRESHOLD;
+  undoRestoreFallbackThresholdInput.value = value;
+  chrome.storage.local.set({ [UNDO_RESTORE_FALLBACK_THRESHOLD_KEY]: value });
 });
 
 openModeFallbackThresholdInput.addEventListener("change", () => {
