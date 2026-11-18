@@ -200,6 +200,29 @@
   // extension controls (both typically load at document_start); window,
   // being strictly earlier in the path than document, sidesteps that race
   // entirely rather than trying to win it.
+  // The keydown is only half of a keystroke: a page can just as well act
+  // on keyup or keypress — YouTube's Space play/pause did, reported live,
+  // toggling the video under the picker on every Space (bulk select).
+  // So while the picker, or one of page-nav's own overlays, has the
+  // keyboard, those never reach the page either. Propagation only, no
+  // preventDefault(): keypress's default action is what types characters
+  // into the picker's own search/insert fields.
+  function vimscopeOwnsKeyboard() {
+    if (window.__vimscopeOverlay?.isOpen?.()) return true;
+    return !!globalThis.VimscopePageNav?.ownsKeyboard?.();
+  }
+  for (const type of ["keyup", "keypress"]) {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (!vimscopeOwnsKeyboard()) return;
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+      },
+      true
+    );
+  }
+
   window.addEventListener(
     "keydown",
     (event) => {

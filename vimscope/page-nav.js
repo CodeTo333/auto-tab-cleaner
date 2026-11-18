@@ -1619,5 +1619,13 @@
     return true;
   }
 
-  globalThis.VimscopePageNav = { handleModalKey, handleEditableEscape, hasPending, handleKey };
+  // True while one of page-nav's own overlays owns the keyboard (keys
+  // panel, vomnibar, find bar, visual mode, link hints) — global-hotkeys.js
+  // then also keeps the matching keyup/keypress from the page. Insert mode
+  // isn't included: passing keys through to the page is its whole point.
+  function ownsKeyboard() {
+    return !!(panel || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
+  }
+
+  globalThis.VimscopePageNav = { handleModalKey, handleEditableEscape, hasPending, handleKey, ownsKeyboard };
 })();
