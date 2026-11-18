@@ -101,6 +101,7 @@
       { group: "Selecting & searching", name: "searchRegex", label: "Regex search", key: ">" },
       { group: "Selecting & searching", name: "nextMatch", label: "Next match", key: "n" },
       { group: "Selecting & searching", name: "prevMatch", label: "Previous match", key: "N" },
+      { group: "Selecting & searching", name: "foldersOnly", label: "Show only folders (also filters searches; Ctrl+F while typing one)", key: "f" },
       { group: "Other", name: "togglePlacementBookmarks", label: "Show/hide bookmarks while placing one (Ctrl+D)", key: "." },
       { group: "Other", name: "keymapPanel", label: "Show and rebind this mode's keys", key: "?" },
       { group: "Other", name: "quit", label: "Close the picker (same as Escape)", key: "q" }

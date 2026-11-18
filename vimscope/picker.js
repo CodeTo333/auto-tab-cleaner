@@ -1150,6 +1150,15 @@ window.VimscopePicker = (function () {
     // the more useful default; off has no meaning outside placement mode
     // and is simply never toggled there (no key binds it).
     let hidePlacementBookmarks = true;
+    // f — folders only, in any bookmarks-mode open. Unlike the "." filter
+    // above it also applies to search results (a search then only finds
+    // folders), so it's checked last in currentChildren(), on top of
+    // whatever a search left. Lasts until f is pressed again (or the
+    // picker closes), across folder changes. foldersOnlyMemo keeps the
+    // filtered array stable between calls, so code comparing
+    // currentChildren() results by reference keeps working.
+    let foldersOnly = false;
+    let foldersOnlyMemo = { source: null, length: -1, result: null };
     // Captured by confirmPlacement() (first Enter, on a hovered folder
     // row) and consumed by insertPlacement() (second Enter, in the rename
     // prompt) — the folder chosen in between the two presses, since the
@@ -1458,13 +1467,25 @@ window.VimscopePicker = (function () {
     // remove anything, same reasoning applySearch()'s own folder-scope-
     // regex case already relies on for isViewFiltered().
     function currentChildren() {
-      if (visibleNodes) return visibleNodes;
-      const children = currentFolder()?.children || [];
-      if (bookmarkPage && hidePlacementBookmarks) {
-        const foldersOnly = children.filter((n) => n.children);
-        if (foldersOnly.length !== children.length) return foldersOnly;
+      const base = visibleNodes || currentFolder()?.children || [];
+      if (!foldersOnly && !(bookmarkPage && hidePlacementBookmarks && !visibleNodes)) return base;
+      const memo = foldersOnlyMemo;
+      if (memo.source !== base || memo.length !== base.length) {
+        const folders = base.filter((n) => n.children);
+        foldersOnlyMemo = { source: base, length: base.length, result: folders.length !== base.length ? folders : base };
       }
-      return children;
+      return foldersOnlyMemo.result;
+    }
+
+    // f, or Ctrl+F while typing a search: flips foldersOnly, keeping the
+    // cursor on the same row when it's still showing.
+    function toggleFoldersOnly() {
+      const prevNode = currentChildren()[cursor] ?? null;
+      foldersOnly = !foldersOnly;
+      const list = currentChildren();
+      const idx = prevNode ? list.indexOf(prevNode) : -1;
+      cursor = idx >= 0 ? idx : Math.min(cursor, Math.max(0, list.length - 1));
+      render();
     }
 
     // True whenever an *active search* is narrowing/covering the list —
@@ -1505,7 +1526,9 @@ window.VimscopePicker = (function () {
     function blockedBySearch() {
       if (!isViewFiltered()) return false;
       setStatusOverride(
-        bookmarkPage && hidePlacementBookmarks && !visibleNodes
+        foldersOnly
+          ? "Can't edit while bookmarks are hidden — press f to show them first"
+          : bookmarkPage && hidePlacementBookmarks && !visibleNodes
           ? "Can't edit while non-folder items are hidden — press . to show them first"
           : "Can't edit while a search is narrowing/covering the list — clear it first (Escape)"
       );
@@ -1810,6 +1833,14 @@ window.VimscopePicker = (function () {
       setHTML(previewEl, pathHtml + rowsHtml + moreHtml);
     }
 
+    // Search matches actually on screen — matchNodes can still hold
+    // bookmarks the f filter is hiding.
+    function matchCount(children) {
+      if (!matchNodes) return children.length;
+      if (!foldersOnly) return matchNodes.size;
+      return children.reduce((n, node) => n + (matchNodes.has(node) ? 1 : 0), 0);
+    }
+
     function updateStatus() {
       if (statusOverride) {
         statusEl.textContent = statusOverride;
@@ -1839,12 +1870,12 @@ window.VimscopePicker = (function () {
         if (searchKind === "regex" && regexError) {
           filterLabel = " — invalid regex";
         } else {
-          const n = matchNodes ? matchNodes.size : children.length;
+          const n = matchCount(children);
           filterLabel = ` — ${n} match${n === 1 ? "" : "es"}`;
         }
       } else if (committedQuery) {
         const prefix = searchKeyLabel(keyTranslator, committedKind);
-        const n = matchNodes ? matchNodes.size : children.length;
+        const n = matchCount(children);
         filterLabel = ` — filter ${prefix}${committedQuery} (${n} match${n === 1 ? "" : "es"})`;
       }
       // Ctrl+D placement mode (see its own declarations above) — replaces
@@ -1861,7 +1892,9 @@ window.VimscopePicker = (function () {
       }
       statusEl.textContent = `Vimscope — ${bookmarkPage ? "choose a folder" : "bookmarks"} — ${pathLabel} — ${
         children.length
-      } item${children.length === 1 ? "" : "s"}${filterLabel}${selectionLabel}${bufferLabel}`;
+      } ${foldersOnly ? "folder" : "item"}${children.length === 1 ? "" : "s"}${
+        foldersOnly ? " (folders only — f shows all)" : ""
+      }${filterLabel}${selectionLabel}${bufferLabel}`;
     }
 
     // Shows a message in place of the normal path/count status line until
@@ -3433,6 +3466,11 @@ window.VimscopePicker = (function () {
 
     function handleCommandInputKey(event) {
       event.stopPropagation();
+      if (cmdMode === "search" && event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        toggleFoldersOnly();
+        return;
+      }
       if (event.key === "Enter") {
         event.preventDefault();
         if (cmdMode === "search") {
@@ -3941,6 +3979,10 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           if (bookmarkPage) confirmPlacement();
           else activateOrOpenAll();
+          break;
+        case "f":
+          event.preventDefault();
+          toggleFoldersOnly();
           break;
         case ".":
           // Only meaningful in Ctrl+D's placement mode — no key binds
