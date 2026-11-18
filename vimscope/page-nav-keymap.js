@@ -17,6 +17,11 @@
   const DEFAULT_SCROLL_STEP = 60;
   const SMOOTH_SCROLL_KEY = "vimscopePageNavSmoothScroll";
   const HINT_CHARS_KEY = "vimscopePageNavHintChars";
+  // Whether bare 0 / $ also jump to the first / last tab, alongside g0 /
+  // g$. Default on; off takes those two bindings out of play without
+  // touching what they're bound to.
+  const BARE_TAB_JUMPS_KEY = "vimscopePageNavBareTabJumps";
+  const BARE_TAB_JUMP_ACTIONS = ["firstTabBare", "lastTabBare"];
   const DEFAULT_HINT_CHARS = "sadfjklewcmpgh";
 
   // Same order keybindings.html lists them in. Defaults are Vimium's own.
@@ -37,8 +42,33 @@
     { group: "Links", name: "linkHints", label: "Follow a link (hints)", key: "f" },
     { group: "Links", name: "linkHintsNewTab", label: "Open a link in a new background tab (hints)", key: "F" },
     { group: "Links", name: "copyLinkUrl", label: "Copy a link's URL (hints)", key: "y f" },
+    { group: "Links", name: "openClipboard", label: "Open the clipboard's URL (or search for its text)", key: "p" },
+    { group: "Links", name: "openClipboardNewTab", label: "Open the clipboard's URL in a new tab", key: "P" },
     { group: "Links", name: "prevPage", label: "Follow the page's \"previous\" link", key: "[ [" },
     { group: "Links", name: "nextPage", label: "Follow the page's \"next\" link", key: "] ]" },
+    { group: "Tabs", name: "prevTab", label: "Switch to the tab on the left (wraps around)", key: "J" },
+    { group: "Tabs", name: "nextTab", label: "Switch to the tab on the right (wraps around)", key: "K" },
+    { group: "Tabs", name: "firstTab", label: "Go to the first tab", key: "g 0" },
+    { group: "Tabs", name: "lastTab", label: "Go to the last tab", key: "g $" },
+    { group: "Tabs", name: "firstTabBare", label: "Go to the first tab (bare key — can be turned off in settings)", key: "0" },
+    { group: "Tabs", name: "lastTabBare", label: "Go to the last tab (bare key — can be turned off in settings)", key: "$" },
+    { group: "Tabs", name: "previousTab", label: "Go to the previously visited tab", key: "^" },
+    { group: "Tabs", name: "newTab", label: "Open a new tab", key: "t" },
+    { group: "Tabs", name: "duplicateTab", label: "Duplicate this tab", key: "y t" },
+    { group: "Tabs", name: "closeTab", label: "Close this tab", key: "x" },
+    { group: "Tabs", name: "restoreTab", label: "Restore the last closed tab", key: "X" },
+    { group: "Tabs", name: "toggleMute", label: "Mute / unmute this tab", key: "Ctrl+M" },
+    { group: "Tabs", name: "searchTabs", label: "Search open tabs (vomnibar)", key: "T" },
+    { group: "Vomnibar", name: "openUrlNewTab", label: "Open a URL, bookmark or history entry in a new tab", key: "O" },
+    { group: "Vomnibar", name: "openBookmarkNewTab", label: "Open a bookmark in a new tab", key: "B" },
+    { group: "Vomnibar", name: "searchHistory", label: "Search browsing history", key: "S" },
+    { group: "Vomnibar", name: "editUrl", label: "Edit this page's URL", key: "g e" },
+    { group: "Vomnibar", name: "editUrlNewTab", label: "Edit this page's URL, open in a new tab", key: "g E" },
+    { group: "Find & visual", name: "find", label: "Find on the page", key: "s" },
+    { group: "Find & visual", name: "findNext", label: "Next find match", key: "n" },
+    { group: "Find & visual", name: "findPrev", label: "Previous find match", key: "N" },
+    { group: "Find & visual", name: "visualMode", label: "Visual mode (select text)", key: "v" },
+    { group: "Find & visual", name: "visualLineMode", label: "Visual line mode", key: "V" },
     { group: "History & URL", name: "goBack", label: "Go back in history", key: "H" },
     { group: "History & URL", name: "goForward", label: "Go forward in history", key: "L" },
     { group: "History & URL", name: "reload", label: "Reload the page", key: "r" },
@@ -58,7 +88,7 @@
     vimscopeGlobalKeyTabs: "o",
     vimscopeGlobalKeySearch: "/",
     vimscopeGlobalKeyBookmarks: "b",
-    vimscopeGlobalKeyBookmarkPage: "B"
+    vimscopeGlobalKeyBookmarkPage: "m"
   };
 
   function defaultKeymap() {
@@ -150,6 +180,8 @@
     DEFAULT_SCROLL_STEP,
     SMOOTH_SCROLL_KEY,
     HINT_CHARS_KEY,
+    BARE_TAB_JUMPS_KEY,
+    BARE_TAB_JUMP_ACTIONS,
     DEFAULT_HINT_CHARS,
     ACTIONS,
     defaultKeymap,

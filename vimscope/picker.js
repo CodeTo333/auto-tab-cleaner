@@ -453,6 +453,22 @@ window.VimscopePicker = (function () {
     return score - firstMatch * 0.1;
   }
 
+  // §4's input-parsing rule: a space anywhere means "treat this as a
+  // search query," full stop, checked first since it's the most reliable
+  // signal — a real hostname/URL never contains one. Otherwise, an
+  // explicit scheme (http://, etc.) is used as-is; a bare hostname-shaped
+  // string (word.word..., optionally with a path) gets https:// prepended;
+  // anything else (a single word with no dot, e.g. "reddit" typed without
+  // its TLD) falls through to a search, same as a typo-shaped multi-word
+  // query would. Also used by vomnibar.js and page-nav.js's p/P (exported
+  // below).
+  function parseInsertInput(text) {
+    if (/\s/.test(text)) return "https://search.brave.com/search?q=" + encodeURIComponent(text);
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return text;
+    if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(text)) return "https://" + text;
+    return "https://search.brave.com/search?q=" + encodeURIComponent(text);
+  }
+
   function compileRegex(pattern, flags) {
     try {
       return new RegExp(pattern, flags);
@@ -5937,20 +5953,6 @@ window.VimscopePicker = (function () {
       exitInsert();
     }
 
-    // §4's input-parsing rule: a space anywhere means "treat this as a
-    // search query," full stop, checked first since it's the most reliable
-    // signal — a real hostname/URL never contains one. Otherwise, an
-    // explicit scheme (http://, etc.) is used as-is; a bare hostname-shaped
-    // string (word.word..., optionally with a path) gets https:// prepended;
-    // anything else (a single word with no dot, e.g. "reddit" typed without
-    // its TLD) falls through to a search, same as a typo-shaped multi-word
-    // query would.
-    function parseInsertInput(text) {
-      if (/\s/.test(text)) return "https://search.brave.com/search?q=" + encodeURIComponent(text);
-      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return text;
-      if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(text)) return "https://" + text;
-      return "https://search.brave.com/search?q=" + encodeURIComponent(text);
-    }
 
     // Activates the given tab and closes the picker — the "jump straight
     // there" path for insert-family actions whose per-key insertJumpAfter
@@ -6466,5 +6468,5 @@ window.VimscopePicker = (function () {
     };
   }
 
-  return { createPicker, setHTML };
+  return { createPicker, setHTML, fuzzyScore, parseInsertInput };
 })();

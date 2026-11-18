@@ -287,6 +287,116 @@ async function handleMessage(message, sender) {
       });
       return { ok: true };
     }
+    // ---- Page navigation's tab and URL actions (page-nav.js, vomnibar.js).
+    // All act on the sender's own tab/window.
+
+    // p/P, the vomnibar, ge/gE: open a URL here or in a new tab just right
+    // of this one.
+    case "vimscope:open_url": {
+      if (!sender.tab || !message.url) return { ok: false };
+      if (message.newTab) {
+        await chrome.tabs.create({
+          url: message.url,
+          index: sender.tab.index + 1,
+          windowId: sender.tab.windowId,
+          openerTabId: sender.tab.id,
+          active: true
+        });
+      } else {
+        await chrome.tabs.update(sender.tab.id, { url: message.url });
+      }
+      return { ok: true };
+    }
+    // t — a new tab (whatever the New Tab page is) just right of this one.
+    case "vimscope:new_tab": {
+      if (!sender.tab) return { ok: false };
+      await chrome.tabs.create({ index: sender.tab.index + 1, windowId: sender.tab.windowId, active: true });
+      return { ok: true };
+    }
+    // yt
+    case "vimscope:duplicate_tab": {
+      if (!sender.tab) return { ok: false };
+      await chrome.tabs.duplicate(sender.tab.id);
+      return { ok: true };
+    }
+    // x — this tab, plus count - 1 more to its right (Vimium's 3x).
+    case "vimscope:close_current_tab": {
+      if (!sender.tab) return { ok: false };
+      const tabs = await chrome.tabs.query({ windowId: sender.tab.windowId });
+      const start = tabs.findIndex((t) => t.id === sender.tab.id);
+      const count = Math.max(1, message.count || 1);
+      await chrome.tabs.remove(tabs.slice(start, start + count).map((t) => t.id));
+      return { ok: true };
+    }
+    // X — reopen the most recently closed tab(s), browser-wide, like
+    // Ctrl+Shift+T.
+    case "vimscope:restore_tab": {
+      for (let i = 0; i < Math.max(1, message.count || 1); i++) {
+        try {
+          await chrome.sessions.restore();
+        } catch (err) {
+          break;
+        }
+      }
+      return { ok: true };
+    }
+    // Ctrl+M
+    case "vimscope:toggle_mute": {
+      if (!sender.tab) return { ok: false };
+      const tab = await chrome.tabs.get(sender.tab.id);
+      await chrome.tabs.update(tab.id, { muted: !tab.mutedInfo?.muted });
+      return { ok: true, muted: !tab.mutedInfo?.muted };
+    }
+    // g0/g$ (and bare 0/$): the window's first/last tab; a negative index
+    // counts from the end.
+    case "vimscope:select_tab_index": {
+      if (!sender.tab || !Number.isFinite(message.index)) return { ok: false };
+      const tabs = await chrome.tabs.query({ windowId: sender.tab.windowId });
+      const i = message.index < 0 ? tabs.length + message.index : message.index;
+      const target = tabs[Math.max(0, Math.min(tabs.length - 1, i))];
+      if (target) await chrome.tabs.update(target.id, { active: true });
+      return { ok: true };
+    }
+    // ^ — the tab this window had active before this one, from the same
+    // per-window activation log tabs mode's o/O walks (TAB_HISTORY_KEY).
+    case "vimscope:previous_tab": {
+      if (!sender.tab) return { ok: false };
+      const result = await chrome.storage.session.get(TAB_HISTORY_KEY);
+      const list = (result[TAB_HISTORY_KEY] || {})[String(sender.tab.windowId)] || [];
+      for (let i = list.length - 1; i >= 0; i--) {
+        const { tabId } = list[i];
+        if (tabId === sender.tab.id) continue;
+        try {
+          const tab = await chrome.tabs.get(tabId);
+          if (tab.windowId !== sender.tab.windowId) continue;
+          await chrome.tabs.update(tabId, { active: true });
+          return { ok: true };
+        } catch (err) {
+          // Closed since — keep looking further back.
+        }
+      }
+      return { ok: false };
+    }
+    // p/P — a content script can't read the clipboard without the page's
+    // own permission prompt, so it's read in an offscreen document
+    // (offscreen.html), the MV3 way, with this extension's clipboardRead.
+    case "vimscope:read_clipboard": {
+      await ensureClipboardDocument();
+      const response = await chrome.runtime.sendMessage({ type: "vimscope:offscreen_read_clipboard" });
+      return { text: response?.text || "" };
+    }
+    // Page navigation's J/K (page-nav.js): activate the tab `offset`
+    // places left (negative) or right of the sender in its own window,
+    // wrapping around either end, like Vimium.
+    case "vimscope:switch_tab": {
+      if (!sender.tab || !Number.isFinite(message.offset)) return { ok: false };
+      const tabs = await chrome.tabs.query({ windowId: sender.tab.windowId });
+      if (tabs.length < 2) return { ok: true };
+      const index = tabs.findIndex((t) => t.id === sender.tab.id);
+      const target = tabs[(((index + message.offset) % tabs.length) + tabs.length) % tabs.length];
+      await chrome.tabs.update(target.id, { active: true });
+      return { ok: true };
+    }
     case "vimscope:get_tabs": {
       // All-windows view (§4, step 13): one round-trip for every window's
       // tabs at once, grouped client-side (picker.js builds the header
@@ -619,6 +729,23 @@ async function handleMessage(message, sender) {
   }
 }
 
+// One offscreen document, created on first use and kept (Chrome allows
+// only one per extension). Concurrent first uses share the same creation.
+let clipboardDocumentCreating = null;
+async function ensureClipboardDocument() {
+  const url = chrome.runtime.getURL("offscreen.html");
+  const existing = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [url] });
+  if (existing.length) return;
+  if (!clipboardDocumentCreating) {
+    clipboardDocumentCreating = chrome.offscreen
+      .createDocument({ url: "offscreen.html", reasons: ["CLIPBOARD"], justification: "Read the clipboard for p/P (open copied URL)" })
+      .finally(() => {
+        clipboardDocumentCreating = null;
+      });
+  }
+  await clipboardDocumentCreating;
+}
+
 function serializeTab(tab) {
   return {
     id: tab.id,
@@ -881,7 +1008,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "page-nav.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "vomnibar.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
   try {
     await chrome.tabs.sendMessage(tabId, message);

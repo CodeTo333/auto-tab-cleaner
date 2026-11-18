@@ -445,6 +445,14 @@ const pageNavEnabledCheckbox = document.getElementById("page-nav-enabled");
 const pageNavScrollStepInput = document.getElementById("page-nav-scroll-step");
 const pageNavScrollStyleSelect = document.getElementById("page-nav-scroll-style");
 const pageNavHintCharsInput = document.getElementById("page-nav-hint-chars");
+const pageNavBareTabJumpsCheckbox = document.getElementById("page-nav-bare-tab-jumps");
+
+chrome.storage.local.get(pageNavKeymap.BARE_TAB_JUMPS_KEY).then((result) => {
+  pageNavBareTabJumpsCheckbox.checked = result[pageNavKeymap.BARE_TAB_JUMPS_KEY] !== false;
+});
+pageNavBareTabJumpsCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.BARE_TAB_JUMPS_KEY]: pageNavBareTabJumpsCheckbox.checked });
+});
 
 chrome.storage.local
   .get([

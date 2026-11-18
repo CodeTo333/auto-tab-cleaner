@@ -15,18 +15,25 @@
   let scrollStep = km.DEFAULT_SCROLL_STEP;
   let smoothScroll = true;
   let hintChars = km.DEFAULT_HINT_CHARS;
+  let bareTabJumps = true;
+  let keymap = km.defaultKeymap();
   // [{ name, tokens }] — the resolved keymap, pre-split into key sequences
-  // so the per-keystroke lookup below never re-parses.
+  // so the per-keystroke lookup below never re-parses. Leaves out bare
+  // 0/$ (firstTabBare/lastTabBare) while that setting is off.
   let bindings = [];
+
+  function rebuildBindings() {
+    bindings = Object.entries(keymap)
+      .filter(([name]) => bareTabJumps || !km.BARE_TAB_JUMP_ACTIONS.includes(name))
+      .map(([name, binding]) => ({ name, tokens: km.splitBinding(binding) }))
+      .filter((b) => b.tokens.length);
+  }
 
   function applySettings(result) {
     if (km.ENABLED_KEY in result) enabled = result[km.ENABLED_KEY] !== false;
-    if (km.KEYMAP_KEY in result) {
-      const keymap = km.resolveKeymap(result[km.KEYMAP_KEY]);
-      bindings = Object.entries(keymap)
-        .map(([name, binding]) => ({ name, tokens: km.splitBinding(binding) }))
-        .filter((b) => b.tokens.length);
-    }
+    if (km.KEYMAP_KEY in result) keymap = km.resolveKeymap(result[km.KEYMAP_KEY]);
+    if (km.BARE_TAB_JUMPS_KEY in result) bareTabJumps = result[km.BARE_TAB_JUMPS_KEY] !== false;
+    if (km.KEYMAP_KEY in result || km.BARE_TAB_JUMPS_KEY in result) rebuildBindings();
     if (Number.isFinite(result[km.SCROLL_STEP_KEY]) && result[km.SCROLL_STEP_KEY] > 0) {
       scrollStep = result[km.SCROLL_STEP_KEY];
     }
@@ -40,7 +47,14 @@
   }
 
   applySettings({ [km.KEYMAP_KEY]: undefined });
-  const SETTINGS_KEYS = [km.ENABLED_KEY, km.KEYMAP_KEY, km.SCROLL_STEP_KEY, km.SMOOTH_SCROLL_KEY, km.HINT_CHARS_KEY];
+  const SETTINGS_KEYS = [
+    km.ENABLED_KEY,
+    km.KEYMAP_KEY,
+    km.SCROLL_STEP_KEY,
+    km.SMOOTH_SCROLL_KEY,
+    km.HINT_CHARS_KEY,
+    km.BARE_TAB_JUMPS_KEY
+  ];
   chrome.storage.local.get(SETTINGS_KEYS).then((result) => applySettings({ [km.KEYMAP_KEY]: undefined, ...result }));
   // Live, same as the site list — toggling this off or rebinding a key
   // shouldn't need every open tab refreshed.
@@ -1031,6 +1045,384 @@
     else if (match === "keymapPanel") closeKeymapPanel();
   }
 
+  // ---------------------------------------------------------------------
+  // Tabs, clipboard and the vomnibar — the work happens in background.js
+  // (tab APIs, the offscreen clipboard read) and vomnibar.js.
+
+  function send(message) {
+    return chrome.runtime.sendMessage(message).catch(() => null);
+  }
+
+  // p/P: a URL opens as-is, anything else is searched for — the same rule
+  // as tabs mode's insert field (picker.js's parseInsertInput()).
+  async function openClipboard(newTab) {
+    const response = await send({ type: "vimscope:read_clipboard" });
+    const text = (response?.text || "").trim();
+    if (!text) {
+      showHud("Clipboard is empty");
+      return;
+    }
+    const parse = globalThis.VimscopePicker?.parseInsertInput;
+    send({ type: "vimscope:open_url", url: parse ? parse(text) : text, newTab });
+  }
+
+  async function toggleMute() {
+    const response = await send({ type: "vimscope:toggle_mute" });
+    if (response?.ok) showHud(response.muted ? "Tab muted" : "Tab unmuted");
+  }
+
+  function vomnibar(options) {
+    globalThis.VimscopeVomnibar?.open(options);
+  }
+
+  // ---------------------------------------------------------------------
+  // Find mode (s): a bar at the bottom; matches highlight live as you type
+  // (CSS Custom Highlight API, so the page's DOM is never touched), Enter
+  // keeps them and selects the current one, Escape drops them. n/N then
+  // step through the matches, wrapping. Smartcase: an uppercase letter in
+  // the query makes it case-sensitive. Matches within a single text node,
+  // visible elements only; Escape in normal mode clears the highlights.
+
+  const FIND_ALL = "vimscope-find";
+  const FIND_CURRENT = "vimscope-find-current";
+  const MAX_FIND_MATCHES = 2000;
+  let findHost = null;
+  let findInput = null;
+  let findCount = null;
+  let findBarOpen = false;
+  let find = null; // { query, ranges, index }
+
+  function highlightsSupported() {
+    return typeof Highlight !== "undefined" && globalThis.CSS && CSS.highlights;
+  }
+
+  function ensureFindStyle() {
+    if (document.getElementById("vimscope-find-style")) return;
+    const style = document.createElement("style");
+    style.id = "vimscope-find-style";
+    style.textContent = `
+      ::highlight(${FIND_ALL}) { background-color: #f9e2af; color: #1e1e2e; }
+      ::highlight(${FIND_CURRENT}) { background-color: #fab387; color: #1e1e2e; }
+    `;
+    (document.head || document.documentElement).append(style);
+  }
+
+  function ensureFindBar() {
+    if (findHost && findHost.isConnected) return;
+    findHost = document.createElement("div");
+    findHost.style.all = "initial";
+    findHost.style.position = "fixed";
+    findHost.style.left = "12px";
+    findHost.style.bottom = "12px";
+    findHost.style.zIndex = "2147483647";
+    const shadow = findHost.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = `
+      .bar {
+        display: flex; align-items: center; gap: 6px; padding: 4px 10px;
+        font: 13px ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #cdd6f4;
+        background: #1e1e2e; border: 1px solid #45475a; border-radius: 4px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      }
+      .prefix { color: #cba6f7; }
+      input { font: inherit; color: inherit; background: transparent; border: none; outline: none; width: 22em; }
+      .count { opacity: 0.6; font-size: 0.9em; min-width: 4em; text-align: right; }
+    `;
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const prefix = document.createElement("span");
+    prefix.className = "prefix";
+    prefix.textContent = "find:";
+    findInput = document.createElement("input");
+    findInput.spellcheck = false;
+    findInput.autocomplete = "off";
+    findInput.addEventListener("input", () => runFind(findInput.value));
+    findCount = document.createElement("span");
+    findCount.className = "count";
+    bar.append(prefix, findInput, findCount);
+    shadow.append(style, bar);
+    document.documentElement.append(findHost);
+  }
+
+  function collectFindRanges(query) {
+    const caseSensitive = /[A-Z]/.test(query);
+    const needle = caseSensitive ? query : query.toLowerCase();
+    const ranges = [];
+    const visible = new Map();
+    const root = document.body || document.documentElement;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const parent = node.parentElement;
+        if (!parent || parent.closest("script, style, noscript, template, textarea")) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    for (let node = walker.nextNode(); node && ranges.length < MAX_FIND_MATCHES; node = walker.nextNode()) {
+      const text = caseSensitive ? node.data : node.data.toLowerCase();
+      let i = text.indexOf(needle);
+      if (i < 0) continue;
+      const el = node.parentElement;
+      if (!visible.has(el)) visible.set(el, el.checkVisibility ? el.checkVisibility() : !!el.getClientRects().length);
+      if (!visible.get(el)) continue;
+      while (i >= 0) {
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + needle.length);
+        ranges.push(range);
+        i = text.indexOf(needle, i + needle.length);
+      }
+    }
+    return ranges;
+  }
+
+  function paintFind() {
+    if (findCount) findCount.textContent = find && find.ranges.length ? `${find.index + 1}/${find.ranges.length}` : find && find.query ? "0/0" : "";
+    if (!highlightsSupported()) return;
+    if (!find || !find.ranges.length) {
+      CSS.highlights.delete(FIND_ALL);
+      CSS.highlights.delete(FIND_CURRENT);
+      return;
+    }
+    ensureFindStyle();
+    CSS.highlights.set(FIND_ALL, new Highlight(...find.ranges));
+    CSS.highlights.set(FIND_CURRENT, new Highlight(find.ranges[find.index]));
+  }
+
+  function scrollToRange(range) {
+    const rect = range.getBoundingClientRect();
+    if (rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth) return;
+    range.startContainer.parentElement?.scrollIntoView({ block: "center", inline: "nearest" });
+  }
+
+  // Live, while typing: start from the first match at or below the top of
+  // the viewport, so the page doesn't jump back to the top.
+  function runFind(query) {
+    if (!query) {
+      find = { query: "", ranges: [], index: 0 };
+      paintFind();
+      return;
+    }
+    const ranges = collectFindRanges(query);
+    let index = ranges.findIndex((r) => r.getBoundingClientRect().bottom > 0);
+    if (index < 0) index = 0;
+    find = { query, ranges, index };
+    paintFind();
+    if (ranges.length) scrollToRange(ranges[index]);
+  }
+
+  function selectFindMatch() {
+    const range = find && find.ranges[find.index];
+    if (!range) return;
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range.cloneRange());
+  }
+
+  function startFind() {
+    ensureFindBar();
+    findHost.style.display = "block";
+    findBarOpen = true;
+    findInput.value = "";
+    findCount.textContent = "";
+    findInput.focus();
+  }
+
+  function closeFindBar(keep) {
+    findBarOpen = false;
+    findHost.style.display = "none";
+    findInput.blur();
+    if (keep && find && find.ranges.length) {
+      selectFindMatch();
+      // On a link, focus it too, so Enter follows it (as in Vimium).
+      const link = find.ranges[find.index].startContainer.parentElement?.closest("a[href]");
+      if (link) link.focus({ preventScroll: true });
+    } else {
+      clearFind();
+    }
+  }
+
+  function clearFind() {
+    find = null;
+    paintFind();
+  }
+
+  function stepFind(direction, n) {
+    if (!find || !find.query) {
+      showHud("No find query — press s to find");
+      return;
+    }
+    // The page changed underneath (matches removed or re-rendered): look
+    // again before stepping.
+    if (!find.ranges.length || find.ranges.some((r) => !r.startContainer.isConnected)) {
+      find.ranges = collectFindRanges(find.query);
+      find.index = 0;
+    }
+    const total = find.ranges.length;
+    if (!total) {
+      paintFind();
+      showHud(`No matches for "${find.query}"`);
+      return;
+    }
+    find.index = (((find.index + direction * n) % total) + total) % total;
+    paintFind();
+    scrollToRange(find.ranges[find.index]);
+    selectFindMatch();
+    showHud(`${find.index + 1}/${total}: ${find.query}`);
+  }
+
+  // Keys while the find bar is open: typing goes to the field (only
+  // propagation is stopped), Enter keeps the matches, Escape drops them.
+  function handleFindBarKey(event) {
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    if (event.key === "Enter" || event.key === "Escape") {
+      event.preventDefault();
+      closeFindBar(event.key === "Enter");
+    } else if (findHost.shadowRoot.activeElement !== findInput) {
+      findInput.focus();
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Visual mode (v, V): extends the page's own text selection with
+  // Selection.modify() — h/l character, j/k line, w/b/e word, 0/$ line
+  // start/end, gg/G document start/end, counts work (3w), o swaps ends,
+  // y copies and leaves, v/V switch between character and line mode (or
+  // leave, pressed in their own mode), Escape leaves. Starts from the
+  // current selection (e.g. a find match), else the first character of
+  // visible text.
+
+  let visual = null; // { line, count, pendingG }
+
+  function firstVisibleTextRange() {
+    const root = document.body || document.documentElement;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const offset = node.data.search(/\S/);
+      if (offset < 0) continue;
+      const parent = node.parentElement;
+      if (!parent || parent.closest("script, style, noscript, template")) continue;
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.setEnd(node, offset + 1);
+      const rect = range.getBoundingClientRect();
+      if (rect.height && rect.bottom > 0 && rect.top < innerHeight) return range;
+    }
+    return null;
+  }
+
+  function selectionIsForward(selection) {
+    if (selection.anchorNode === selection.focusNode) return selection.anchorOffset <= selection.focusOffset;
+    return !!(selection.anchorNode.compareDocumentPosition(selection.focusNode) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+
+  // Line mode: anchor at the start of its line, focus at the end of its
+  // (or the other way round when selecting upward).
+  function expandToLines() {
+    const selection = window.getSelection();
+    if (!selection.rangeCount) return;
+    const forward = selectionIsForward(selection);
+    const { focusNode, focusOffset } = selection;
+    selection.collapse(selection.anchorNode, selection.anchorOffset);
+    selection.modify("move", forward ? "backward" : "forward", "lineboundary");
+    const anchor = [selection.focusNode, selection.focusOffset];
+    selection.collapse(focusNode, focusOffset);
+    selection.modify("move", forward ? "forward" : "backward", "lineboundary");
+    selection.setBaseAndExtent(anchor[0], anchor[1], selection.focusNode, selection.focusOffset);
+  }
+
+  function scrollSelectionFocusIntoView() {
+    const selection = window.getSelection();
+    if (!selection.focusNode) return;
+    const range = document.createRange();
+    range.setStart(selection.focusNode, selection.focusOffset);
+    let rect = range.getBoundingClientRect();
+    const el = selection.focusNode.nodeType === Node.TEXT_NODE ? selection.focusNode.parentElement : selection.focusNode;
+    if (!rect.height && el) rect = el.getBoundingClientRect();
+    if (rect.top < 0 || rect.bottom > innerHeight) el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  function visualHud() {
+    showHud(visual.line ? "-- VISUAL LINE -- (y copies, Esc leaves)" : "-- VISUAL -- (y copies, Esc leaves)", true);
+  }
+
+  function startVisual(line) {
+    const selection = window.getSelection();
+    if (!selection.rangeCount || selection.isCollapsed) {
+      const range = firstVisibleTextRange();
+      if (!range) {
+        showHud("No text on screen to select");
+        return;
+      }
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    visual = { line, count: "", pendingG: false };
+    if (line) expandToLines();
+    visualHud();
+  }
+
+  function exitVisual(collapse = true) {
+    visual = null;
+    if (collapse) {
+      const selection = window.getSelection();
+      if (selection.focusNode) selection.collapse(selection.focusNode, selection.focusOffset);
+    }
+    hideHud();
+  }
+
+  const VISUAL_MOVES = {
+    h: ["backward", "character"],
+    l: ["forward", "character"],
+    j: ["forward", "line"],
+    k: ["backward", "line"],
+    w: ["forward", "word"],
+    e: ["forward", "word"],
+    b: ["backward", "word"],
+    0: ["backward", "lineboundary"],
+    $: ["forward", "lineboundary"],
+    G: ["forward", "documentboundary"]
+  };
+
+  function handleVisualKey(event) {
+    if (MODIFIER_KEYS.has(event.key)) return;
+    const selection = window.getSelection();
+    const k = event.key;
+    if (k === "Escape") return exitVisual();
+    if (/^[0-9]$/.test(k) && (visual.count || k !== "0")) {
+      visual.count += k;
+      return;
+    }
+    const n = visual.count ? Math.min(parseInt(visual.count, 10), 999) : 1;
+    visual.count = "";
+    if (visual.pendingG) {
+      visual.pendingG = false;
+      if (k === "g") selection.modify("extend", "backward", "documentboundary");
+    } else if (k === "g") {
+      visual.pendingG = true;
+      return;
+    } else if (k in VISUAL_MOVES && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const [direction, granularity] = VISUAL_MOVES[k];
+      for (let i = 0; i < n; i++) selection.modify("extend", direction, granularity);
+    } else if (k === "o") {
+      selection.setBaseAndExtent(selection.focusNode, selection.focusOffset, selection.anchorNode, selection.anchorOffset);
+    } else if (k === "y") {
+      const text = selection.toString();
+      exitVisual();
+      if (text) copyText(text, `Copied ${text.length} character${text.length === 1 ? "" : "s"}`);
+      return;
+    } else if (k === "v" || k === "V") {
+      const line = k === "V";
+      if (visual.line === line) return exitVisual();
+      visual.line = line;
+      visualHud();
+    } else {
+      return;
+    }
+    if (visual.line) expandToLines();
+    scrollSelectionFocusIntoView();
+  }
+
   const ACTION_HANDLERS = {
     scrollDown: (n, e) => scrollByAmount("y", () => scrollStep * n, e),
     scrollUp: (n, e) => scrollByAmount("y", () => -scrollStep * n, e),
@@ -1047,6 +1439,31 @@
     copyLinkUrl: () => startHints("copy"),
     prevPage: () => followRelLink("prev"),
     nextPage: () => followRelLink("next"),
+    prevTab: (n) => send({ type: "vimscope:switch_tab", offset: -n }),
+    nextTab: (n) => send({ type: "vimscope:switch_tab", offset: n }),
+    firstTab: () => send({ type: "vimscope:select_tab_index", index: 0 }),
+    lastTab: () => send({ type: "vimscope:select_tab_index", index: -1 }),
+    firstTabBare: () => send({ type: "vimscope:select_tab_index", index: 0 }),
+    lastTabBare: () => send({ type: "vimscope:select_tab_index", index: -1 }),
+    previousTab: () => send({ type: "vimscope:previous_tab" }),
+    newTab: () => send({ type: "vimscope:new_tab" }),
+    duplicateTab: () => send({ type: "vimscope:duplicate_tab" }),
+    closeTab: (n) => send({ type: "vimscope:close_current_tab", count: n }),
+    restoreTab: (n) => send({ type: "vimscope:restore_tab", count: n }),
+    toggleMute: () => toggleMute(),
+    searchTabs: () => vomnibar({ mode: "tabs" }),
+    openUrlNewTab: () => vomnibar({ mode: "omni", newTab: true }),
+    openBookmarkNewTab: () => vomnibar({ mode: "bookmarks", newTab: true }),
+    searchHistory: () => vomnibar({ mode: "history" }),
+    editUrl: () => vomnibar({ mode: "omni", query: location.href }),
+    editUrlNewTab: () => vomnibar({ mode: "omni", newTab: true, query: location.href }),
+    openClipboard: () => openClipboard(false),
+    openClipboardNewTab: () => openClipboard(true),
+    find: () => startFind(),
+    findNext: (n) => stepFind(1, n),
+    findPrev: (n) => stepFind(-1, n),
+    visualMode: () => startVisual(false),
+    visualLineMode: () => startVisual(true),
     goBack: (n) => history.go(-n),
     goForward: (n) => history.go(n),
     reload: () => location.reload(),
@@ -1111,6 +1528,19 @@
       handlePanelKey(event);
       return true;
     }
+    if (globalThis.VimscopeVomnibar?.isOpen()) {
+      globalThis.VimscopeVomnibar.handleKey(event);
+      return true;
+    }
+    if (findBarOpen) {
+      handleFindBarKey(event);
+      return true;
+    }
+    if (visual) {
+      consume(event);
+      handleVisualKey(event);
+      return true;
+    }
     if (hintState) {
       consume(event);
       handleHintKey(event);
@@ -1149,9 +1579,16 @@
   // alone entirely so the page sees it as usual.
   function handleKey(event) {
     if (!enabled || MODIFIER_KEYS.has(event.key)) return false;
+    if (event.key === "Escape" && find && !pending.length) {
+      clearFind();
+      consume(event);
+      return true;
+    }
     const token = km.tokenFromEvent(event);
 
-    if (!pending.length && /^[0-9]$/.test(token) && (count || token !== "0") && !lookup([token])) {
+    // Once a count has started every digit continues it (10j), even with
+    // a bare 0 bound; a first digit only starts one if it isn't bound.
+    if (!pending.length && /^[0-9]$/.test(token) && (count || (token !== "0" && !lookup([token])))) {
       count += token;
       consume(event);
       return true;

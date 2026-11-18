@@ -100,10 +100,11 @@
   let keyTabsSpec = parseBinding("o");
   let keySearchSpec = parseBinding("/");
   let keyBookmarksSpec = parseBinding("b");
-  // "B", not "d": "d" is page-nav.js's Vimium-style half-page-down. A
-  // binding the user explicitly recorded as "d" is still honored (and wins
-  // over page-nav, see the listener below).
-  let keyBookmarkPageSpec = parseBinding("B");
+  // "m" (mark), not "d" or "B": "d" is page-nav.js's Vimium-style
+  // half-page-down and "B" its open-bookmark-in-new-tab. A binding the
+  // user explicitly recorded is still honored (and wins over page-nav, see
+  // the listener below).
+  let keyBookmarkPageSpec = parseBinding("m");
 
   chrome.storage.local.get([KEY_TABS, KEY_SEARCH, KEY_BOOKMARKS, KEY_BOOKMARK_PAGE]).then((result) => {
     if (result[KEY_TABS]) keyTabsSpec = parseBinding(result[KEY_TABS]);
