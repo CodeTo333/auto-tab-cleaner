@@ -151,6 +151,54 @@
       opacity: 0.6;
       font-size: 13px;
     }
+    .row-buttons {
+      display: flex;
+      gap: 6px;
+      flex: none;
+    }
+    button.danger {
+      color: #f38ba8;
+      border-color: #6e3a4a;
+    }
+    button.danger:hover {
+      background: #45293a;
+    }
+    button.danger-solid {
+      color: #1e1e2e;
+      background: #f38ba8;
+      border-color: #f38ba8;
+      font-weight: bold;
+    }
+    button.danger-solid:hover {
+      background: #eba0b3;
+    }
+    dialog {
+      color: #cdd6f4;
+      background: #1e1e2e;
+      border: 1px solid #45475a;
+      border-radius: 8px;
+      padding: 16px 18px;
+      max-width: 460px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      font: inherit;
+    }
+    dialog::backdrop {
+      background: rgba(17, 17, 27, 0.7);
+    }
+    dialog h2 {
+      font-size: 16px;
+      margin: 0 0 8px;
+    }
+    #delete-dialog-what {
+      color: #f9e2af;
+      overflow-wrap: anywhere;
+    }
+    .dialog-buttons {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 16px;
+    }
   </style>
 </head>
 <body>
@@ -161,8 +209,19 @@
     <code>:w</code>/<code>:wq</code> save is kept here for 7 days. Restoring recreates the
     bookmark — or the whole folder, recursively, contents included — as a brand new entry; it
     won't have the same internal id it had before, but the title/URL/structure will match.
+    <strong>Delete forever</strong> drops an entry from this list for good (after asking first),
+    so it can no longer be restored.
   </p>
   <div id="recently-deleted-list"></div>
+
+  <dialog id="delete-dialog">
+    <h2>Delete forever?</h2>
+    <p><span id="delete-dialog-what"></span> will be removed from Recently Deleted and can't be restored afterwards.</p>
+    <div class="dialog-buttons">
+      <button type="button" id="delete-dialog-cancel">Cancel</button>
+      <button type="button" id="delete-dialog-confirm" class="danger-solid">Delete forever</button>
+    </div>
+  </dialog>
 
   <script src="recently-deleted.js"></script>
 </body>

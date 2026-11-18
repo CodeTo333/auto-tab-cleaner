@@ -169,11 +169,20 @@ function renderRecentlyDeleted(entries) {
         main.appendChild(entryEl);
       }
 
+      const buttons = document.createElement("div");
+      buttons.className = "row-buttons";
       const restoreButton = document.createElement("button");
       restoreButton.className = "restore-btn";
       restoreButton.textContent = "Restore";
       restoreButton.addEventListener("click", () => restoreEntry(index));
-      main.appendChild(restoreButton);
+      const deleteButton = document.createElement("button");
+      deleteButton.className = "delete-btn danger";
+      deleteButton.textContent = "Delete forever";
+      deleteButton.addEventListener("click", () =>
+        confirmPermanentDelete(isFolder ? `The folder "${what}" and everything in it` : `"${what}"`, entry, index)
+      );
+      buttons.append(restoreButton, deleteButton);
+      main.appendChild(buttons);
 
       row.appendChild(main);
       recentlyDeletedListEl.appendChild(row);
@@ -215,6 +224,50 @@ async function restoreEntry(index) {
   list.splice(index, 1);
   await chrome.storage.local.set({ [RECENTLY_DELETED_KEY]: list });
 }
+
+// "Delete forever": the bookmark itself is already gone from the browser —
+// this drops the safety-net copy too, after a confirmation dialog (Cancel,
+// Escape or a click outside backs out). The entry is matched again by its
+// deletion time and title at confirm time, in case the list changed while
+// the dialog was open (another tab's delete, the 7-day prune).
+const deleteDialog = document.getElementById("delete-dialog");
+const deleteDialogWhat = document.getElementById("delete-dialog-what");
+let pendingPermanentDelete = null;
+
+function confirmPermanentDelete(description, entry, index) {
+  pendingPermanentDelete = { entry, index };
+  deleteDialogWhat.textContent = description;
+  deleteDialog.showModal();
+  document.getElementById("delete-dialog-cancel").focus();
+}
+
+async function permanentlyDelete({ entry, index }) {
+  const result = await chrome.storage.local.get(RECENTLY_DELETED_KEY);
+  const list = result[RECENTLY_DELETED_KEY] || [];
+  const same = (e) => e && e.deletedAt === entry.deletedAt && e.title === entry.title && e.url === entry.url;
+  const at = same(list[index]) ? index : list.findIndex(same);
+  if (at < 0) return;
+  list.splice(at, 1);
+  await chrome.storage.local.set({ [RECENTLY_DELETED_KEY]: list });
+}
+
+document.getElementById("delete-dialog-cancel").addEventListener("click", () => deleteDialog.close());
+document.getElementById("delete-dialog-confirm").addEventListener("click", () => {
+  const pending = pendingPermanentDelete;
+  deleteDialog.close();
+  if (pending) permanentlyDelete(pending);
+});
+deleteDialog.addEventListener("close", () => {
+  pendingPermanentDelete = null;
+});
+// A click on the backdrop lands on the <dialog> itself, but so does one on
+// its padding — only a click outside its box counts.
+deleteDialog.addEventListener("click", (event) => {
+  if (event.target !== deleteDialog) return;
+  const r = deleteDialog.getBoundingClientRect();
+  const inside = event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom;
+  if (!inside) deleteDialog.close();
+});
 
 function loadRecentlyDeleted() {
   chrome.storage.local.get(RECENTLY_DELETED_KEY).then((result) => {
