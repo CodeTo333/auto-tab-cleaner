@@ -52,6 +52,9 @@
     label.row {
       align-items: center;
     }
+    label[hidden] {
+      display: none;
+    }
     input[type="number"],
     input[type="text"],
     select {
@@ -168,21 +171,21 @@
     keep editing the list instead, with the tab created/updated only in the background.
   </p>
 
-  <hr />
-
-  <label class="row">
-    <span>All-windows view toggle key: Ctrl+</span>
-    <input type="text" id="all-windows-toggle-key" maxlength="1" autocomplete="off" spellcheck="false" />
+  <label>
+    <input type="checkbox" id="insert-suggestions-open" />
+    <span>Show history &amp; bookmark suggestions as soon as the field opens</span>
   </label>
   <p class="hint">
-    Default <code>o</code>. Toggles tabs mode between showing just the current window's tabs
-    (the default) and every open window's tabs at once, grouped under numbered window
-    headers — <code>Shift+1</code> through <code>Shift+9</code> jump the cursor straight to a
-    header while in that view (not <code>Ctrl+1</code>-<code>9</code>, since Brave itself
-    already uses those to switch to a specific tab), <code>Enter</code>/<code>l</code> on a
-    header drills into just that window, and <code>h</code> backs back out to the grouped
-    view. This toggle key itself isn't remappable to <code>Shift+…</code> — only single
-    characters, held with Ctrl. Single character only, case-sensitive.
+    Off by default: the suggestion list under the Insert-family field appears when you press
+    <code>Ctrl+p</code>. On: it's already showing, and <code>Ctrl+p</code> hides it. Either way
+    <code>Ctrl+p</code> toggles it, and <code>Ctrl+j</code>/<code>Ctrl+k</code> move through it.
+  </p>
+
+  <hr />
+
+  <p class="hint">
+    Every key inside the picker — including <code>Ctrl+o</code>, the all-windows view toggle —
+    can be rebound on the <a href="keybindings.html#picker-keys">keybindings page</a>.
   </p>
 
   <label class="row">
@@ -350,7 +353,7 @@
   <hr />
 
   <label class="row">
-    <span>Bookmarks mode <code>/</code> and <code>?</code> search scope:</span>
+    <span>Bookmarks mode <code>/</code> and <code>&gt;</code> search scope:</span>
     <select id="bookmarks-search-scope">
       <option value="recursive">Current folder and all subfolders</option>
       <option value="folder">Current folder only</option>
@@ -359,7 +362,7 @@
   <p class="hint">
     Default: current folder and all subfolders (never parent folders — search never reaches
     above whichever folder you're currently in). <code>/</code> fuzzy-narrows to matches from
-    that scope, ranked best-first; <code>?</code> vim-regex highlights matches without narrowing,
+    that scope, ranked best-first; <code>&gt;</code> vim-regex highlights matches without narrowing,
     with <code>n</code>/<code>N</code> to jump between them — both the same as tabs mode's own
     search. A match found in a subfolder shows its path so you can tell it apart from same-named
     bookmarks elsewhere; <code>Enter</code>/<code>l</code> opens it or descends straight to it,
@@ -542,8 +545,30 @@
     <input type="text" id="page-nav-hint-chars" style="width: 14em; text-align: left" spellcheck="false" autocomplete="off" />
   </label>
   <p class="hint">
-    The letters <code>f</code>/<code>F</code>/<code>yf</code> label links with, home-row first.
-    Default <code>sadfjklewcmpgh</code> (Vimium's). At least two different characters.
+    The letters <code>f</code>/<code>F</code>/<code>yf</code> label links with, home-row first —
+    also used by <code>w</code>'s row labels inside the picker. Default
+    <code>sadfjklewcmpgh</code> (Vimium's). At least two different characters.
+  </p>
+
+  <label class="row">
+    <span>Picker <code>w</code> label position:</span>
+    <select id="jump-hint-position">
+      <option value="right">Right end of the row</option>
+      <option value="middle">Middle of the row</option>
+      <option value="favicon">Just right of the icon</option>
+      <option value="custom">Custom (percent across the row)</option>
+    </select>
+  </label>
+  <label class="row" id="jump-hint-percent-row">
+    <span>Custom position:</span>
+    <input type="range" id="jump-hint-percent" min="0" max="100" step="1" />
+    <input type="number" id="jump-hint-percent-number" min="0" max="100" step="1" style="width: 5em" />
+    <span style="flex: none">%</span>
+  </label>
+  <p class="hint">
+    Where <code>w</code> (jump hints, in tabs and bookmarks mode) draws each row's label. Default
+    the right end. Custom: <code>0</code>% is the very left of the row, <code>100</code>% the
+    very right, <code>50</code>% the middle.
   </p>
 
   <hr />
@@ -552,7 +577,7 @@
 
   <hr />
 
-  <p><a href="keybindings.html">Configure global bare-key bindings (open tabs/search/bookmarks/bookmark-current-page from any page), and the sites they're turned off on →</a></p>
+  <p><a href="keybindings.html">Configure key bindings (opening the picker, keys inside it, page navigation) and the sites they're turned off on →</a></p>
 
   <script src="page-nav-keymap.js"></script>
   <script src="options.js"></script>

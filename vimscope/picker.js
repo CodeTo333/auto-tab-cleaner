@@ -119,17 +119,15 @@ window.VimscopePicker = (function () {
   // here. All six default on.
   const INSERT_JUMP_KEY = "vimscopeInsertJumpAfter";
   const DEFAULT_INSERT_JUMP_AFTER = { i: true, I: true, a: true, A: true, "0": true, $: true };
+  // Whether the Insert-family field opens with its history/bookmark
+  // suggestion panel already showing. Ctrl-p toggles it either way; this
+  // only picks the starting state. Default off (Ctrl-p to show).
+  const INSERT_SUGGESTIONS_OPEN_KEY = "vimscopeInsertSuggestionsOpen";
   // Written by background.js's chrome.tabs.onActivated listener (see there
   // for why); read directly here via chrome.storage.session, since content
   // scripts can access chrome.storage without a message-passing relay,
   // unlike chrome.tabs itself.
   const TAB_HISTORY_KEY = "vimscopeTabHistory";
-  // Which single character, held with Ctrl, toggles all-windows view (§4/§13) —
-  // rebindable on the options page (unlike the rest of the in-picker
-  // keymap, which isn't user-remappable yet — see DESIGN.md §14/step 15).
-  // Default "o" (Ctrl-o).
-  const ALL_WINDOWS_TOGGLE_KEY_KEY = "vimscopeAllWindowsToggleKey";
-  const DEFAULT_ALL_WINDOWS_TOGGLE_KEY = "o";
   // Vim-style `scrolloff` — minimum number of rows kept visible above/below
   // the cursor while scrolling, shared by tabs mode and bookmarks mode's
   // main list. Default 0 (off), matching vim's own default and leaving the
@@ -502,6 +500,476 @@ window.VimscopePicker = (function () {
   // undo/search apply yet) are different enough that interleaving them into
   // one handleKey would mostly be a pile of mode-checks. Staged editing
   // (:w/:wq/:q/:q!) is step 7 — this is deliberately view-only for now.
+  // w — jump hints, both modes: a label on the right end of every row
+  // currently on screen; typing one acts on that row (tabs mode: open the
+  // tab; bookmarks mode: enter the folder / open the bookmark). Same
+  // prefix-free labels, hint characters setting and look as page-nav.js's
+  // f hints, so a label is complete the moment it's typed. Styled inline
+  // rather than in overlay.js/popup.html's stylesheets, since both embed
+  // the picker and would otherwise need the same rules twice.
+  const HINT_CHARS_KEY = "vimscopePageNavHintChars";
+  const DEFAULT_HINT_CHARS = "sadfjklewcmpgh";
+  // Where in the row the label sits: "right" (default, the row's right
+  // end), "middle", "favicon" (just right of the row's icon), or "custom"
+  // — HINT_PERCENT_KEY across the row, 0 = flush left, 100 = flush right.
+  const HINT_POSITION_KEY = "vimscopeJumpHintPosition";
+  const HINT_PERCENT_KEY = "vimscopeJumpHintPercent";
+  const DEFAULT_HINT_SETTINGS = { chars: DEFAULT_HINT_CHARS, position: "right", percent: 50 };
+
+  function normalizeHintChars(raw) {
+    const chars = [...new Set(String(raw || "").toLowerCase().replace(/\s/g, ""))].join("");
+    return chars.length >= 2 ? chars : DEFAULT_HINT_CHARS;
+  }
+
+  // Vimium's scheme — see page-nav.js's hintLabels().
+  function hintLabels(count, chars) {
+    let labels = [""];
+    let offset = 0;
+    while (labels.length - offset < count || labels.length === 1) {
+      const label = labels[offset++];
+      for (const ch of chars) labels.push(ch + label);
+    }
+    labels = labels.slice(offset, offset + count);
+    return labels.sort().map((s) => s.split("").reverse().join(""));
+  }
+
+  // Labels every .row[data-index] visible inside listEl. Returns null (and
+  // labels nothing) when there's nothing on screen; otherwise
+  // { handleKey(event) } — the caller routes every keydown there until
+  // onEnd() fires. onPick(index) runs after the labels are gone. Any key
+  // that can't continue a label cancels, same as page-nav's hints.
+  // Expects row to already be position: relative (offsetLeft is measured
+  // against it).
+  function placeHintBadge(badge, row, { position, percent }) {
+    badge.style.top = "50%";
+    if (position === "favicon") {
+      const icon = row.querySelector(".favicon, .bm-icon");
+      badge.style.left = `${icon ? icon.offsetLeft + icon.offsetWidth + 4 : 6}px`;
+      badge.style.transform = "translateY(-50%)";
+    } else if (position === "middle" || position === "custom") {
+      const p = position === "middle" ? 50 : percent;
+      // Shifting the badge back by the same percentage of its own width
+      // keeps it inside the row at both ends: 0% flush left, 100% flush right.
+      badge.style.left = `${p}%`;
+      badge.style.transform = `translate(-${p}%, -50%)`;
+    } else {
+      badge.style.right = "6px";
+      badge.style.transform = "translateY(-50%)";
+    }
+  }
+
+  function startJumpHints({ listEl, settings, onPick, onEnd }) {
+    const { chars } = settings;
+    const listRect = listEl.getBoundingClientRect();
+    const rows = [...listEl.querySelectorAll(".row[data-index]")].filter((row) => {
+      const rect = row.getBoundingClientRect();
+      return rect.bottom > listRect.top + 1 && rect.top < listRect.bottom - 1;
+    });
+    if (!rows.length) return null;
+    const labels = hintLabels(rows.length, chars);
+    const hints = rows.map((row, i) => {
+      const badge = document.createElement("span");
+      Object.assign(badge.style, {
+        position: "absolute",
+        zIndex: "2",
+        font: 'bold 0.8em/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+        textTransform: "uppercase",
+        color: "#1e1e2e",
+        background: "#f9e2af",
+        border: "1px solid #df8e1d",
+        borderRadius: "3px",
+        padding: "0 4px",
+        boxShadow: "0 1px 3px rgba(0, 0, 0, 0.4)",
+        pointerEvents: "none"
+      });
+      const hint = { row, badge, label: labels[i], index: Number(row.dataset.index), position: row.style.position };
+      row.style.position = "relative";
+      row.append(badge);
+      placeHintBadge(badge, row, settings);
+      return hint;
+    });
+    let typed = "";
+
+    function paint() {
+      for (const { badge, label } of hints) {
+        const visible = label.startsWith(typed);
+        badge.style.display = visible ? "" : "none";
+        if (!visible) continue;
+        const done = document.createElement("span");
+        done.style.opacity = "0.4";
+        done.textContent = typed;
+        badge.replaceChildren(done, label.slice(typed.length));
+      }
+    }
+
+    function end() {
+      for (const { row, badge, position } of hints) {
+        badge.remove();
+        row.style.position = position;
+      }
+      onEnd();
+    }
+
+    paint();
+    return {
+      handleKey(event) {
+        event.preventDefault();
+        event.stopPropagation();
+        // The list re-rendered underneath (tabs mode's live refresh, say)
+        // and took the labels with it — indices may be stale now too.
+        if (!hints[0].badge.isConnected) {
+          end();
+          return;
+        }
+        if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+        if (event.key === "Backspace") {
+          typed = typed.slice(0, -1);
+          paint();
+          return;
+        }
+        const ch = event.key.toLowerCase();
+        const next = typed + ch;
+        const exact = !event.ctrlKey && !event.altKey && !event.metaKey && hints.find((h) => h.label === next);
+        if (exact) {
+          end();
+          onPick(exact.index);
+          return;
+        }
+        if (event.ctrlKey || event.altKey || event.metaKey || !hints.some((h) => h.label.startsWith(next))) {
+          end();
+          return;
+        }
+        typed = next;
+        paint();
+      }
+    };
+  }
+
+  function loadHintSettings(then) {
+    chrome.storage.local.get([HINT_CHARS_KEY, HINT_POSITION_KEY, HINT_PERCENT_KEY]).then((result) => {
+      const percent = Number(result[HINT_PERCENT_KEY]);
+      then({
+        chars: normalizeHintChars(result[HINT_CHARS_KEY]),
+        position: ["right", "middle", "favicon", "custom"].includes(result[HINT_POSITION_KEY])
+          ? result[HINT_POSITION_KEY]
+          : DEFAULT_HINT_SETTINGS.position,
+        percent: Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : DEFAULT_HINT_SETTINGS.percent
+      });
+    });
+  }
+
+  // ? — this mode's keys, drawn over the picker, with the cursor-driven
+  // rebinding keybindings.html's "Inside the picker" section offers with
+  // the mouse. Same rules as there (picker-keymap.js's bindingError(),
+  // last-bound-wins conflicts) and the same storage, via saveModeKeymap();
+  // onChange() hands the new keymap back so the open picker uses it
+  // straight away. Moving uses the picker's own (possibly remapped) j/k/
+  // gg/G/Ctrl-d/Ctrl-u through translate(), plus the arrow keys; the
+  // panel's own keys are fixed: Enter rebind, Backspace/Delete unbind,
+  // r reset to default, Escape (or the quit key) close. Inline-styled
+  // like the save dialog, for the same overlay.js/popup.html reason.
+  function openKeymapPanel({ container, mode, keymap, order, translate, onChange, onClose }) {
+    const keymaps = globalThis.VimscopePickerKeymap;
+    const actions = keymaps.MODES[mode];
+    const defaults = keymaps.defaultKeymap(mode);
+    keymap = { ...keymap };
+    order = [...order];
+    let cursor = 0;
+    let recording = false;
+    let pendingG = false;
+    let notice = "";
+    // "/" search: typed by hand into `query` (no real <input>, so focus
+    // never leaves wherever the picker keeps it). While `searching`,
+    // printable keys go into the query; Enter keeps the filter and goes
+    // back to moving/rebinding, Esc drops it. `visible` is the indices of
+    // the rows that match, in order — movement only walks those.
+    let query = "";
+    let searching = false;
+    let visible = actions.map((_, i) => i);
+
+    const el = document.createElement("div");
+    el.style.cssText =
+      "position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; " +
+      "justify-content: center; background: rgba(17, 17, 27, 0.75); border-radius: inherit;";
+    const box = document.createElement("div");
+    box.style.cssText =
+      "background: #1e1e2e; border: 1px solid #45475a; border-radius: 8px; padding: 12px 14px; " +
+      "width: min(620px, 94%); max-height: 88%; display: flex; flex-direction: column; " +
+      "box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);";
+    const title = document.createElement("div");
+    title.textContent = `${mode === "tabs" ? "Tabs" : "Bookmarks"} mode keys`;
+    title.style.cssText = "font-weight: bold; color: #cdd6f4; flex: none;";
+    const help = document.createElement("div");
+    help.textContent = "j/k or ↑/↓ move · / search · Enter rebind · Backspace unbind · r reset · q/Esc close";
+    help.style.cssText = "opacity: 0.55; font-size: 0.85em; margin: 2px 0 8px; flex: none;";
+    const searchEl = document.createElement("div");
+    searchEl.style.cssText =
+      "display: none; flex: none; margin: 0 0 6px; padding: 3px 6px; border: 1px solid #45475a; border-radius: 4px; " +
+      "color: #cdd6f4; white-space: pre; overflow: hidden; text-overflow: ellipsis;";
+    const emptyEl = document.createElement("div");
+    emptyEl.textContent = "No matching keys";
+    emptyEl.style.cssText = "display: none; padding: 3px 6px; opacity: 0.5;";
+    const list = document.createElement("div");
+    list.style.cssText = "overflow-y: auto; flex: 1; min-height: 0; scrollbar-width: thin; scrollbar-color: #45475a transparent;";
+    const noticeEl = document.createElement("div");
+    noticeEl.style.cssText = "flex: none; font-size: 0.85em; margin-top: 8px; min-height: 1.2em; color: #f9e2af; white-space: normal;";
+
+    let group = null;
+    let heading = null;
+    const rowEls = actions.map((action, i) => {
+      if (action.group !== group) {
+        group = action.group;
+        heading = document.createElement("div");
+        heading.textContent = group;
+        heading.style.cssText = "font-size: 0.8em; opacity: 0.55; margin: 8px 0 2px; padding: 0 6px;";
+        list.append(heading);
+      }
+      const row = document.createElement("div");
+      row.style.cssText =
+        "display: flex; gap: 12px; align-items: center; padding: 3px 6px; border-radius: 4px; cursor: pointer;";
+      const label = document.createElement("span");
+      label.textContent = action.label;
+      label.style.cssText = "flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;";
+      const key = document.createElement("span");
+      key.style.cssText = "flex: none; min-width: 7em; text-align: right;";
+      row.append(label, key);
+      row.addEventListener("mousedown", (event) => event.preventDefault());
+      row.addEventListener("click", () => {
+        cursor = i;
+        recording = false;
+        paint();
+      });
+      row.addEventListener("dblclick", () => {
+        cursor = i;
+        recording = true;
+        paint();
+      });
+      list.append(row);
+      return { row, key, heading };
+    });
+    list.append(emptyEl);
+
+    box.append(title, help, searchEl, list, noticeEl);
+    el.append(box);
+    container.append(el);
+
+    // Every whitespace-separated word of the query has to appear somewhere
+    // in the action's label, group or current key (case-insensitive).
+    function applyQuery() {
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      visible = [];
+      actions.forEach((action, i) => {
+        const haystack = `${action.label} ${action.group} ${keymap[action.name] || ""}`.toLowerCase();
+        if (words.every((w) => haystack.includes(w))) visible.push(i);
+      });
+      if (!visible.includes(cursor)) cursor = visible.length ? visible[0] : cursor;
+    }
+
+    function paint() {
+      const conflicts = keymaps.findConflicts(mode, keymap, order);
+      const conflicted = new Set(conflicts.flatMap((c) => c.names));
+      const shown = new Set(visible);
+      const shownHeadings = new Set(visible.map((i) => rowEls[i].heading));
+      rowEls.forEach(({ row, heading }, i) => {
+        row.style.display = shown.has(i) ? "flex" : "none";
+        heading.style.display = shownHeadings.has(heading) ? "block" : "none";
+      });
+      emptyEl.style.display = visible.length ? "none" : "block";
+      searchEl.style.display = searching || query ? "block" : "none";
+      searchEl.style.borderColor = searching ? "#89b4fa" : "#45475a";
+      searchEl.textContent = searching
+        ? `/${query}▏  ${visible.length} of ${actions.length} · Enter keep · Esc clear`
+        : `/${query}  ${visible.length} of ${actions.length} · / edit · Esc clear`;
+      actions.forEach((action, i) => {
+        const { row, key } = rowEls[i];
+        const binding = keymap[action.name];
+        const active = i === cursor;
+        row.style.background = active ? "#313244" : "transparent";
+        if (active && recording) {
+          key.textContent = "press a key… (Esc cancels)";
+          key.style.color = "#89b4fa";
+          return;
+        }
+        const changed = binding !== defaults[action.name];
+        key.textContent = (binding || "(unbound)") + (changed ? `  (default ${defaults[action.name]})` : "");
+        key.style.color = conflicted.has(action.name) ? "#f38ba8" : binding ? "#f9e2af" : "#6c7086";
+      });
+      const active = visible.includes(cursor);
+      const lines = notice
+        ? [notice]
+        : conflicts.map(({ token, names, winner }) => {
+            const label = (name) => actions.find((a) => a.name === name).label;
+            const others = names.filter((n) => n !== winner).map((n) => `"${label(n)}"`);
+            return `⚠ ${token} is bound to "${label(winner)}" and ${others.join(", ")} — "${label(winner)}" (bound last) runs.`;
+          });
+      noticeEl.textContent = lines.join("\n");
+      noticeEl.style.whiteSpace = "pre-line";
+      if (active) rowEls[cursor].row.scrollIntoView({ block: "nearest" });
+    }
+
+    function setBinding(name, token) {
+      const others = actions.filter((a) => a.name !== name && token && keymap[a.name] === token);
+      keymap[name] = token;
+      order = [...order.filter((n) => n !== name), name];
+      notice = others.length
+        ? `${token} is also bound to ${others.map((a) => `"${a.label}"`).join(", ")} — this one wins for now, since it was bound last.`
+        : "";
+      keymaps.saveModeKeymap(mode, keymap, order);
+      onChange(keymap, order);
+      paint();
+    }
+
+    // Moves through the rows the search leaves showing.
+    function move(delta) {
+      if (!visible.length) return;
+      const at = Math.max(0, visible.indexOf(cursor));
+      cursor = visible[Math.max(0, Math.min(visible.length - 1, at + delta))];
+      notice = "";
+      paint();
+    }
+
+    function setQuery(text) {
+      query = text;
+      applyQuery();
+      notice = "";
+      paint();
+    }
+
+    function handleSearchKey(event) {
+      const k = event.key;
+      if (k === "Escape") {
+        searching = false;
+        return setQuery("");
+      }
+      if (k === "Enter") {
+        searching = false;
+        return paint();
+      }
+      if (k === "ArrowDown" || (event.ctrlKey && (k === "j" || k === "n"))) return move(1);
+      if (k === "ArrowUp" || (event.ctrlKey && (k === "k" || k === "p"))) return move(-1);
+      if (k === "Backspace") {
+        if (!query) {
+          searching = false;
+          return paint();
+        }
+        return setQuery(event.ctrlKey ? query.replace(/\S*\s*$/, "") : query.slice(0, -1));
+      }
+      if (event.ctrlKey && k === "u") return setQuery("");
+      if (event.ctrlKey && k === "w") return setQuery(query.replace(/\S*\s*$/, ""));
+      if (k.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) setQuery(query + k);
+    }
+
+    function close() {
+      el.remove();
+      onClose();
+    }
+
+    paint();
+    return {
+      close,
+      handleKey(event) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+        if (searching) return handleSearchKey(event);
+        const name = actions[cursor].name;
+        const hasRow = visible.includes(cursor);
+        if (recording) {
+          if (event.key === "Escape") {
+            recording = false;
+            paint();
+            return;
+          }
+          recording = false;
+          if (event.key === "Backspace" || event.key === "Delete") {
+            setBinding(name, "");
+            return;
+          }
+          const error = keymaps.bindingError(event);
+          if (error) {
+            recording = true;
+            notice = error;
+            paint();
+            return;
+          }
+          setBinding(name, keymaps.tokenFromEvent(event));
+          return;
+        }
+
+        const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
+        if (event.key === "Escape") return query ? setQuery("") : close();
+        if (plain && event.key === "/") {
+          searching = true;
+          pendingG = false;
+          notice = "";
+          return paint();
+        }
+        if (event.key === "Enter") {
+          if (!hasRow) return;
+          recording = true;
+          notice = "";
+          paint();
+          return;
+        }
+        if (event.key === "Backspace" || event.key === "Delete") return hasRow && setBinding(name, "");
+        if (plain && event.key === "r") return hasRow && setBinding(name, defaults[name]);
+        if (event.key === "ArrowDown") return move(1);
+        if (event.key === "ArrowUp") return move(-1);
+
+        const t = translate(event);
+        if (pendingG) {
+          pendingG = false;
+          if (t.key === "g") move(-actions.length);
+          return;
+        }
+        if (t.ctrlKey && t.key === "d") return move(10);
+        if (t.ctrlKey && t.key === "u") return move(-10);
+        if (t.ctrlKey) return;
+        if (t.key === "j") move(1);
+        else if (t.key === "k") move(-1);
+        else if (t.key === "G") move(actions.length);
+        else if (t.key === "g") pendingG = true;
+        else if (t.key === "q") close();
+      }
+    };
+  }
+
+  // Remappable keys (DESIGN.md step 15) — see picker-keymap.js. Both
+  // handleKey()s pass every keydown through translate() first, which hands
+  // back the default key of whatever action it's bound to, so their own
+  // dispatch never has to know about the keymap. Starts on the defaults
+  // and swaps in the stored keymap once it loads; falls back to no
+  // translation at all on a page that didn't load picker-keymap.js.
+  //
+  // The holder also keeps the keymap itself, for the ? panel to start
+  // from, and update() for that panel to apply an edit immediately.
+  // The search bar's prefix and the status line's "filter /foo" show the
+  // key that opens that kind of search — whatever it's bound to now, if
+  // it's a single character, else its default (/ fuzzy, > regex).
+  function searchKeyLabel(keyTranslator, kind) {
+    const name = kind === "regex" ? "searchRegex" : "searchFuzzy";
+    const binding = keyTranslator.keymap && keyTranslator.keymap[name];
+    if (binding && binding.length === 1) return binding;
+    return kind === "regex" ? ">" : "/";
+  }
+
+  function setUpKeyTranslator(mode) {
+    const keymaps = globalThis.VimscopePickerKeymap;
+    if (!keymaps) return { translate: (event) => event, keymap: null };
+    const holder = {
+      keymap: keymaps.defaultKeymap(mode),
+      order: [],
+      translate: keymaps.createTranslator(mode, keymaps.defaultKeymap(mode)),
+      update(keymap, order) {
+        holder.keymap = keymap;
+        holder.order = order;
+        holder.translate = keymaps.createTranslator(mode, keymap, order);
+      }
+    };
+    keymaps.loadKeymap(mode).then(({ keymap, order }) => holder.update(keymap, order));
+    return holder;
+  }
+
   function createBookmarksPicker({ container, windowId, onRequestClose, bookmarkPage }) {
     // Folders at or below this size are rendered in full, exactly as
     // before — no windowing overhead at all for the common case. Above it,
@@ -536,6 +1004,13 @@ window.VimscopePicker = (function () {
     const FAVICON_IDLE_BATCH = 40;
 
     let folderStack = []; // root -> ... -> current folder, each a bookmarks.BookmarkTreeNode
+    const keyTranslator = setUpKeyTranslator("bookmarks");
+    let jumpHints = null;
+    let keymapPanel = null;
+    let hintSettings = DEFAULT_HINT_SETTINGS;
+    loadHintSettings((settings) => {
+      hintSettings = settings;
+    });
     let cursor = 0;
     let pendingG = false;
     let pendingGTimer = null;
@@ -1352,7 +1827,7 @@ window.VimscopePicker = (function () {
           filterLabel = ` — ${n} match${n === 1 ? "" : "es"}`;
         }
       } else if (committedQuery) {
-        const prefix = committedKind === "regex" ? "?" : "/";
+        const prefix = searchKeyLabel(keyTranslator, committedKind);
         const n = matchNodes ? matchNodes.size : children.length;
         filterLabel = ` — filter ${prefix}${committedQuery} (${n} match${n === 1 ? "" : "es"})`;
       }
@@ -1873,6 +2348,41 @@ window.VimscopePicker = (function () {
 
     function openAllInFolder(node) {
       openEntries(collectBookmarkEntries(node));
+    }
+
+    // ? — see openKeymapPanel().
+    function openKeysPanel() {
+      if (!keyTranslator.keymap) return;
+      keymapPanel = openKeymapPanel({
+        container,
+        mode: "bookmarks",
+        keymap: keyTranslator.keymap,
+        order: keyTranslator.order,
+        translate: (event) => keyTranslator.translate(event),
+        onChange: (keymap, order) => keyTranslator.update(keymap, order),
+        onClose: () => {
+          keymapPanel = null;
+        }
+      });
+    }
+
+    // w — see startJumpHints(). Picking a row is exactly l on it:
+    // descend() enters a folder or opens a bookmark (through the same
+    // save-aware close as Enter).
+    function startRowHints() {
+      jumpHints = startJumpHints({
+        listEl,
+        settings: hintSettings,
+        onEnd: () => {
+          jumpHints = null;
+        },
+        onPick: (index) => {
+          const prev = cursor;
+          cursor = index;
+          afterCursorMove(prev);
+          descend();
+        }
+      });
     }
 
     function descend() {
@@ -2827,7 +3337,7 @@ window.VimscopePicker = (function () {
       }
       cmdMode = "search";
       searchKind = kind;
-      cmdPrefixEl.textContent = kind === "regex" ? "?" : "/";
+      cmdPrefixEl.textContent = searchKeyLabel(keyTranslator, kind);
       cmdInputEl.value = committedKind === kind ? committedQuery : "";
       cmdBarEl.style.display = "flex";
       applySearch(cmdInputEl.value, searchKind);
@@ -3131,6 +3641,15 @@ window.VimscopePicker = (function () {
         handleSaveDialogKey(event);
         return;
       }
+      if (jumpHints) {
+        jumpHints.handleKey(event);
+        return;
+      }
+      if (keymapPanel) {
+        keymapPanel.handleKey(event);
+        return;
+      }
+      event = keyTranslator.translate(event, { digitsAreCount: pendingCount !== "" || pendingOperator !== null });
       event.stopPropagation();
       scheduleIdleFill();
 
@@ -3221,6 +3740,21 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           pendingOperatorG = true;
           scheduleOperatorTimeout();
+          return;
+        }
+
+        // dG/yG: cursor to the bottom, inclusive — or, with a count
+        // (d5G/5dG), cursor to row n, either direction — dgg's mirror image.
+        if (event.key === "G") {
+          event.preventDefault();
+          const last = currentChildren().length - 1;
+          const target =
+            pendingOperatorCount === "" ? last : Math.min(last, Math.max(1, parseInt(pendingOperatorCount, 10)) - 1);
+          clearPendingOperator();
+          if (last < 0) return;
+          const [lo, hi] = [Math.min(cursor, target), Math.max(cursor, target)];
+          if (op === "d") cutRange(lo, hi);
+          else yankRange(lo, hi);
           return;
         }
 
@@ -3351,6 +3885,14 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           undo();
           break;
+        case "w":
+          event.preventDefault();
+          startRowHints();
+          break;
+        case "?":
+          event.preventDefault();
+          openKeysPanel();
+          break;
         case ":":
           event.preventDefault();
           enterCommandMode();
@@ -3359,7 +3901,7 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           enterSearchMode("fuzzy");
           break;
-        case "?":
+        case ">":
           event.preventDefault();
           enterSearchMode("regex");
           break;
@@ -3533,6 +4075,7 @@ window.VimscopePicker = (function () {
       },
       destroy() {
         destroyed = true;
+        if (keymapPanel) keymapPanel.close();
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingQuitConfirmTimer);
@@ -3594,7 +4137,13 @@ window.VimscopePicker = (function () {
     // flattened mix of real tabs and window-header pseudo-rows (see
     // isHeaderRow()) instead of tabs alone.
     let allWindowsView = false;
-    let allWindowsToggleKey = DEFAULT_ALL_WINDOWS_TOGGLE_KEY;
+    const keyTranslator = setUpKeyTranslator("tabs");
+    let jumpHints = null;
+    let keymapPanel = null;
+    let hintSettings = DEFAULT_HINT_SETTINGS;
+    loadHintSettings((settings) => {
+      hintSettings = settings;
+    });
 
     let allTabs = [];
     let visibleTabs = [];
@@ -3661,6 +4210,7 @@ window.VimscopePicker = (function () {
     let insertMode = false;
     let insertAction = null; // "i" | "I" | "a" | "A" | "0" | "$"
     let insertJumpAfter = { ...DEFAULT_INSERT_JUMP_AFTER };
+    let insertSuggestionsOpenByDefault = false;
 
     // fzf-style suggestion preview (§4, step 11) — Ctrl-p toggles this panel
     // beneath the INSERT bar, fuzzy-matched against history + bookmarks as
@@ -3669,6 +4219,9 @@ window.VimscopePicker = (function () {
     // is always reset closed on both entry and exit of insert mode so state
     // never leaks between one insert session and the next.
     let suggestionsOpen = false;
+    // Set once Ctrl-p is pressed in the current insert session, so the
+    // late-loading default above never overrides an explicit toggle.
+    let insertSuggestionsToggled = false;
     let suggestions = []; // [{title, url, source: "history" | "bookmark"}], ranked
     let suggestionCursor = -1; // -1: nothing highlighted, Enter falls through to literal text
     // Bumped on every updateSuggestions() call and captured per in-flight
@@ -3711,8 +4264,13 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get(INSERT_JUMP_KEY).then((result) => {
       insertJumpAfter = { ...DEFAULT_INSERT_JUMP_AFTER, ...(result[INSERT_JUMP_KEY] || {}) };
     });
-    chrome.storage.local.get(ALL_WINDOWS_TOGGLE_KEY_KEY).then((result) => {
-      allWindowsToggleKey = result[ALL_WINDOWS_TOGGLE_KEY_KEY] || DEFAULT_ALL_WINDOWS_TOGGLE_KEY;
+    chrome.storage.local.get(INSERT_SUGGESTIONS_OPEN_KEY).then((result) => {
+      insertSuggestionsOpenByDefault = !!result[INSERT_SUGGESTIONS_OPEN_KEY];
+      // A picker opened straight into insert (startInInsert) can get there
+      // before this loads — catch it up, unless Ctrl-p was already used.
+      if (insertSuggestionsOpenByDefault && insertMode && !suggestionsOpen && !insertSuggestionsToggled) {
+        toggleSuggestions();
+      }
     });
     chrome.storage.local.get(BULK_CLOSE_CONFIRM_THRESHOLD_KEY).then((result) => {
       bulkCloseConfirmThreshold =
@@ -4014,7 +4572,7 @@ window.VimscopePicker = (function () {
           filterLabel = ` — ${n} match${n === 1 ? "" : "es"}`;
         }
       } else if (committedQuery) {
-        const prefix = committedKind === "regex" ? "?" : "/";
+        const prefix = searchKeyLabel(keyTranslator, committedKind);
         const n = matchIds ? matchIds.size : visibleTabs.length;
         filterLabel = ` — filter ${prefix}${committedQuery} (${n} match${n === 1 ? "" : "es"})`;
       }
@@ -4555,6 +5113,40 @@ window.VimscopePicker = (function () {
       visualModeActive = false;
       if (allWindowsView) turnOffAllWindowsView();
       else turnOnAllWindowsView();
+    }
+
+    // ? — see openKeymapPanel().
+    function openKeysPanel() {
+      if (!keyTranslator.keymap) return;
+      keymapPanel = openKeymapPanel({
+        container,
+        mode: "tabs",
+        keymap: keyTranslator.keymap,
+        order: keyTranslator.order,
+        translate: (event) => keyTranslator.translate(event),
+        onChange: (keymap, order) => keyTranslator.update(keymap, order),
+        onClose: () => {
+          keymapPanel = null;
+        }
+      });
+    }
+
+    // w — see startJumpHints(). Picking a row is exactly Enter on it:
+    // activates the tab, or drills into a window header.
+    function startRowHints() {
+      jumpHints = startJumpHints({
+        listEl,
+        settings: hintSettings,
+        onEnd: () => {
+          jumpHints = null;
+        },
+        onPick: (index) => {
+          const prev = cursor;
+          cursor = index;
+          updateCursor(prev);
+          activateCursor();
+        }
+      });
     }
 
     function activateCursor() {
@@ -5152,7 +5744,7 @@ window.VimscopePicker = (function () {
       visualModeActive = false;
       searchMode = true;
       searchKind = kind;
-      searchPrefixEl.textContent = kind === "regex" ? "?" : "/";
+      searchPrefixEl.textContent = searchKeyLabel(keyTranslator, kind);
       searchInputEl.value = committedKind === kind ? committedQuery : "";
       searchBarEl.style.display = "flex";
       applySearch(searchInputEl.value, searchKind);
@@ -5284,6 +5876,7 @@ window.VimscopePicker = (function () {
     }
 
     function toggleSuggestions() {
+      insertSuggestionsToggled = true;
       if (suggestionsOpen) {
         closeSuggestions();
       } else {
@@ -5324,6 +5917,11 @@ window.VimscopePicker = (function () {
       searchInputEl.value = "";
       searchBarEl.style.display = "flex";
       closeSuggestions();
+      insertSuggestionsToggled = false;
+      if (insertSuggestionsOpenByDefault) {
+        suggestionsOpen = true;
+        updateSuggestions();
+      }
       searchInputEl.focus();
     }
 
@@ -5469,6 +6067,15 @@ window.VimscopePicker = (function () {
     }
 
     function handleKey(event) {
+      if (jumpHints) {
+        jumpHints.handleKey(event);
+        return;
+      }
+      if (keymapPanel) {
+        keymapPanel.handleKey(event);
+        return;
+      }
+      event = keyTranslator.translate(event, { digitsAreCount: pendingCount !== "" || pendingOperator !== null });
       event.stopPropagation();
 
       // Any key other than a repeat D cancels a pending bulk-close (D)
@@ -5533,6 +6140,21 @@ window.VimscopePicker = (function () {
           return;
         }
 
+        // dG/yG: cursor to the bottom, inclusive — or, with a count
+        // (d5G/5dG), cursor to row n, either direction — dgg's mirror image.
+        if (event.key === "G") {
+          event.preventDefault();
+          const last = visibleTabs.length - 1;
+          const target =
+            pendingOperatorCount === "" ? last : Math.min(last, Math.max(1, parseInt(pendingOperatorCount, 10)) - 1);
+          clearPendingOperator();
+          if (last < 0) return;
+          const [lo, hi] = [Math.min(cursor, target), Math.max(cursor, target)];
+          if (op === "d") cutRange(lo, hi);
+          else yankRange(lo, hi);
+          return;
+        }
+
         if (event.key === "j" || event.key === "k") {
           event.preventDefault();
           const n = pendingOperatorCount === "" ? 1 : Math.max(1, parseInt(pendingOperatorCount, 10));
@@ -5591,7 +6213,7 @@ window.VimscopePicker = (function () {
         selectAllVisible();
         return;
       }
-      if (event.ctrlKey && event.key === allWindowsToggleKey) {
+      if (event.ctrlKey && event.key === "o") {
         event.preventDefault();
         toggleAllWindowsView();
         return;
@@ -5688,6 +6310,14 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           enterInsert("$");
           break;
+        case "w":
+          event.preventDefault();
+          startRowHints();
+          break;
+        case "?":
+          event.preventDefault();
+          openKeysPanel();
+          break;
         case "-":
           event.preventDefault();
           jumpToActiveTab();
@@ -5712,7 +6342,7 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           enterSearch("fuzzy");
           break;
-        case "?":
+        case ">":
           event.preventDefault();
           enterSearch("regex");
           break;
@@ -5821,6 +6451,7 @@ window.VimscopePicker = (function () {
       },
       destroy() {
         destroyed = true;
+        if (keymapPanel) keymapPanel.close();
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingBulkCloseConfirmTimer);

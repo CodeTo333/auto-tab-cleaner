@@ -107,6 +107,42 @@
     .warning::before {
       content: "⚠ ";
     }
+    .notice {
+      color: #89b4fa;
+      font-size: 12px;
+      margin: 4px 0;
+      min-height: 1.2em;
+    }
+    input.conflict {
+      border-color: #f38ba8;
+      color: #f38ba8;
+    }
+    .mode-switch button.has-conflict::after {
+      content: " ⚠";
+      color: #f9e2af;
+    }
+    .mode-switch button[aria-pressed="true"].has-conflict::after {
+      color: inherit;
+    }
+    .mode-switch {
+      display: flex;
+      margin: 12px 0 4px;
+    }
+    .mode-switch button {
+      border-radius: 0;
+    }
+    .mode-switch button:first-child {
+      border-radius: 4px 0 0 4px;
+    }
+    .mode-switch button:last-child {
+      border-radius: 0 4px 4px 0;
+      border-left: none;
+    }
+    .mode-switch button[aria-pressed="true"] {
+      background: #cba6f7;
+      border-color: #cba6f7;
+      color: #1e1e2e;
+    }
     textarea {
       display: block;
       width: 100%;
@@ -160,9 +196,9 @@
     (Chrome's own shortcuts, rebound at <code>brave://extensions/shortcuts</code> instead), a
     binding set here can't collide with anything Chrome itself is already holding onto, since
     it's this content script's own listener rather than a browser-level shortcut — that's true
-    even if you set one of these to a modifier combo too. Doesn't cover the vim-style keys
-    inside the picker itself (<code>j</code>/<code>k</code>/<code>dd</code>/<code>yy</code>/
-    etc.), which aren't user-remappable at this point.
+    even if you set one of these to a modifier combo too. The vim-style keys inside the picker
+    itself (<code>j</code>/<code>k</code>/<code>dd</code>/<code>yy</code>/etc.) are in the
+    next section.
   </p>
 
   <hr />
@@ -193,6 +229,35 @@
     binding for more than one of these; whichever is checked first (tabs, then search, then
     bookmarks, then bookmark-current-page) wins if they collide.
   </p>
+
+  <hr />
+
+  <h2 id="picker-keys">Inside the picker</h2>
+  <p class="hint">
+    The keys that work once the picker is open. <strong>Click a field, then press one key</strong>
+    (bare, or held with <code>Ctrl</code>/<code>Alt</code>/<code>Meta</code>).
+    <code>Backspace</code> unbinds the action, <code>Escape</code> cancels, <code>↺</code> resets
+    one. If you pick a key another action in the same mode already uses, both fields turn red
+    and a warning shows; until you rebind or unbind one of them, the action you bound last is
+    the one that runs. Chords are built from these keys: <code>gg</code> is the go-to prefix
+    pressed twice, <code>dd</code>/<code>yy</code> are the cut/yank prefix pressed twice, and
+    <code>d5j</code>/<code>dgg</code>/<code>dG</code> follow whatever move-down, go-to and
+    jump-to-bottom are bound to.
+    <code>Escape</code>, <code>Enter</code>, count digits <code>1</code>–<code>9</code>, and
+    <code>Shift+1</code>–<code>9</code> (jump to a window) always keep their meaning, and typing
+    into the search, insert and command fields is never remapped. Changes apply the next time
+    the picker opens.
+  </p>
+
+  <div class="mode-switch" role="group">
+    <button type="button" data-picker-mode="tabs" aria-pressed="true">Tabs mode</button>
+    <button type="button" data-picker-mode="bookmarks" aria-pressed="false">Bookmarks mode</button>
+  </div>
+  <div id="picker-key-notice" class="notice" aria-live="polite"></div>
+  <div id="picker-key-bindings-tabs"></div>
+  <div id="picker-key-bindings-bookmarks" hidden></div>
+  <div id="picker-key-warnings"></div>
+  <p><button type="button" id="picker-key-reset-all">Reset this mode's keys to defaults</button></p>
 
   <hr />
 
@@ -254,6 +319,7 @@
 
   <script src="site-match.js"></script>
   <script src="page-nav-keymap.js"></script>
+  <script src="picker-keymap.js"></script>
   <script src="keybindings.js"></script>
 </body>
 </html>

@@ -3,12 +3,7 @@ const KEY_SEARCH = "vimscopeGlobalKeySearch";
 const KEY_BOOKMARKS = "vimscopeGlobalKeyBookmarks";
 const KEY_BOOKMARK_PAGE = "vimscopeGlobalKeyBookmarkPage";
 
-const DEFAULTS = {
-  [KEY_TABS]: "o",
-  [KEY_SEARCH]: "/",
-  [KEY_BOOKMARKS]: "b",
-  [KEY_BOOKMARK_PAGE]: "B"
-};
+const DEFAULTS = globalThis.VimscopePageNavKeymap.PICKER_TRIGGER_DEFAULTS;
 
 const inputs = {
   [KEY_TABS]: document.getElementById("key-tabs"),
@@ -121,6 +116,212 @@ siteListTextarea.addEventListener("input", () => {
   }, 300);
 });
 
+// Inside-the-picker section — picker-keymap.js has the per-mode action
+// lists, defaults and storage format; picker.js translates every keydown
+// through them. One key per action (gg/dd/d5j are built from these, not
+// bound separately). Recording a key another action in the same mode
+// already uses keeps both bindings and warns; until one is changed, the
+// action bound last wins (pickerOrder records that, oldest first).
+const pickerKeymap = globalThis.VimscopePickerKeymap;
+const pickerKeyNoticeEl = document.getElementById("picker-key-notice");
+const pickerKeyWarningsEl = document.getElementById("picker-key-warnings");
+const pickerModeButtons = document.querySelectorAll("[data-picker-mode]");
+const pickerKeymapState = {
+  tabs: pickerKeymap.defaultKeymap("tabs"),
+  bookmarks: pickerKeymap.defaultKeymap("bookmarks")
+};
+const pickerOrder = { tabs: [], bookmarks: [] };
+const pickerKeyInputs = { tabs: {}, bookmarks: {} };
+let pickerMode = "tabs";
+
+function pickerLabel(mode, name) {
+  return pickerKeymap.MODES[mode].find((a) => a.name === name).label;
+}
+
+function showPickerNotice(text) {
+  pickerKeyNoticeEl.textContent = text;
+}
+
+function savePickerKeymap() {
+  const stored = { order: pickerOrder };
+  for (const mode of Object.keys(pickerKeymapState)) {
+    const defaults = pickerKeymap.defaultKeymap(mode);
+    stored[mode] = {};
+    for (const [name, binding] of Object.entries(pickerKeymapState[mode])) {
+      if (binding !== defaults[name]) stored[mode][name] = binding;
+    }
+  }
+  // The keymap now holds toggleAllWindows explicitly whenever it differs
+  // from Ctrl+O, so the old options-page letter has nothing left to say
+  // — and left behind, it would override a deliberate reset to Ctrl+O.
+  chrome.storage.local.set({ [pickerKeymap.KEYMAP_KEY]: stored });
+  chrome.storage.local.remove(pickerKeymap.LEGACY_ALL_WINDOWS_KEY);
+  renderPickerWarnings();
+}
+
+function setPickerBinding(mode, name, token) {
+  const state = pickerKeymapState[mode];
+  const others = Object.keys(state).filter((other) => other !== name && token && state[other] === token);
+  showPickerNotice(
+    others.length
+      ? `${token} is also bound to ${others.map((o) => `"${pickerLabel(mode, o)}"`).join(", ")} — ` +
+          `"${pickerLabel(mode, name)}" wins for now, since it was bound last. Change one of them to fix this.`
+      : ""
+  );
+  state[name] = token;
+  pickerOrder[mode] = [...pickerOrder[mode].filter((n) => n !== name), name];
+  pickerKeyInputs[mode][name].value = displayBinding(token);
+  savePickerKeymap();
+}
+
+function renderPickerWarnings() {
+  const warnings = [];
+  for (const mode of Object.keys(pickerKeymapState)) {
+    const conflicts = pickerKeymap.findConflicts(mode, pickerKeymapState[mode], pickerOrder[mode]);
+    const conflicted = new Set(conflicts.flatMap((c) => c.names));
+    for (const [name, input] of Object.entries(pickerKeyInputs[mode])) {
+      input.classList.toggle("conflict", conflicted.has(name));
+    }
+    const button = [...pickerModeButtons].find((b) => b.dataset.pickerMode === mode);
+    button.classList.toggle("has-conflict", conflicts.length > 0);
+    if (mode !== pickerMode) continue;
+    for (const { token, names, winner } of conflicts) {
+      const losers = names.filter((n) => n !== winner).map((n) => `"${pickerLabel(mode, n)}"`);
+      warnings.push(
+        `${token} is bound to both "${pickerLabel(mode, winner)}" and ${losers.join(", ")}. ` +
+          `"${pickerLabel(mode, winner)}" (bound last) is the one that runs — rebind or unbind one of them.`
+      );
+    }
+  }
+  const unbound = pickerKeymap.MODES[pickerMode]
+    .filter((a) => !pickerKeymapState[pickerMode][a.name])
+    .map((a) => `"${a.label}"`);
+  if (unbound.length) warnings.push(`Unbound: ${unbound.join(", ")}.`);
+  pickerKeyWarningsEl.replaceChildren(
+    ...warnings.map((text) => {
+      const p = document.createElement("p");
+      p.className = "warning";
+      p.textContent = text;
+      return p;
+    })
+  );
+}
+
+function attachPickerKeyRecorder(mode, name, input) {
+  input.addEventListener("focus", () => {
+    input.placeholder = "press a key…";
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      input.blur();
+      return;
+    }
+    if (IGNORED_KEYS.has(event.key)) return;
+    if (event.key === "Backspace" || event.key === "Delete") {
+      setPickerBinding(mode, name, "");
+      return;
+    }
+    const error = pickerKeymap.bindingError(event);
+    if (error) {
+      showPickerNotice(error);
+      return;
+    }
+    setPickerBinding(mode, name, pickerKeymap.tokenFromEvent(event));
+    input.blur();
+  });
+}
+
+function buildPickerKeyRows(mode) {
+  const container = document.getElementById(`picker-key-bindings-${mode}`);
+  let currentGroup = null;
+  for (const action of pickerKeymap.MODES[mode]) {
+    if (action.group !== currentGroup) {
+      currentGroup = action.group;
+      const heading = document.createElement("h3");
+      heading.textContent = currentGroup;
+      container.append(heading);
+    }
+    const row = document.createElement("label");
+    row.className = "row";
+    const label = document.createElement("span");
+    label.textContent = `${action.label}:`;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.readOnly = true;
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.value = displayBinding(action.key);
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.textContent = "↺";
+    reset.title = `Reset to default (${action.key})`;
+    reset.addEventListener("click", (event) => {
+      event.preventDefault();
+      setPickerBinding(mode, action.name, action.key);
+    });
+    row.append(label, input, reset);
+    container.append(row);
+    pickerKeyInputs[mode][action.name] = input;
+    attachPickerKeyRecorder(mode, action.name, input);
+  }
+}
+
+function showPickerMode(mode) {
+  pickerMode = mode;
+  for (const button of pickerModeButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.pickerMode === mode));
+  }
+  for (const m of Object.keys(pickerKeymapState)) {
+    document.getElementById(`picker-key-bindings-${m}`).hidden = m !== mode;
+  }
+  showPickerNotice("");
+  renderPickerWarnings();
+}
+
+buildPickerKeyRows("tabs");
+buildPickerKeyRows("bookmarks");
+for (const button of pickerModeButtons) {
+  button.addEventListener("click", () => showPickerMode(button.dataset.pickerMode));
+}
+
+function loadPickerKeymaps() {
+  Promise.all([pickerKeymap.loadKeymap("tabs"), pickerKeymap.loadKeymap("bookmarks")]).then(([tabs, bookmarks]) => {
+    pickerKeymapState.tabs = tabs.keymap;
+    pickerKeymapState.bookmarks = bookmarks.keymap;
+    pickerOrder.tabs = tabs.order;
+    pickerOrder.bookmarks = bookmarks.order;
+    for (const mode of Object.keys(pickerKeymapState)) {
+      for (const [name, input] of Object.entries(pickerKeyInputs[mode])) {
+        input.value = displayBinding(pickerKeymapState[mode][name]);
+      }
+    }
+    renderPickerWarnings();
+  });
+}
+
+loadPickerKeymaps();
+
+// The picker's own ? panel edits the same keymap — pick that up live,
+// unless a field here is mid-recording.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !changes[pickerKeymap.KEYMAP_KEY]) return;
+  if (Object.values(pickerKeyInputs).some((inputs) => Object.values(inputs).includes(document.activeElement))) return;
+  loadPickerKeymaps();
+});
+
+document.getElementById("picker-key-reset-all").addEventListener("click", () => {
+  pickerKeymapState[pickerMode] = pickerKeymap.defaultKeymap(pickerMode);
+  pickerOrder[pickerMode] = [];
+  for (const [name, input] of Object.entries(pickerKeyInputs[pickerMode])) {
+    input.value = displayBinding(pickerKeymapState[pickerMode][name]);
+  }
+  showPickerNotice("");
+  savePickerKeymap();
+});
+
 // Page navigation section — page-nav-keymap.js has the action list,
 // defaults and storage format; page-nav.js is what acts on them. Unlike
 // the four bindings above, these can be multi-key sequences ("g g"), so
@@ -140,45 +341,16 @@ function displayBinding(binding) {
 }
 
 function savePageNavKeymap() {
-  const defaults = pageNavKeymap.defaultKeymap();
-  const overrides = {};
-  for (const [name, binding] of Object.entries(pageNavKeymapState)) {
-    if (binding !== defaults[name]) overrides[name] = binding;
-  }
-  chrome.storage.local.set({ [pageNavKeymap.KEYMAP_KEY]: overrides });
+  pageNavKeymap.saveKeymap(pageNavKeymapState);
   renderPageNavWarnings();
 }
 
-// Bindings that can never fire as things stand: an exact duplicate, one
-// shadowed by a shorter binding it starts with (page-nav.js runs the
-// shorter one the moment it's typed — there's no timeout), or one whose
-// first key is already one of the picker triggers above (those are
-// checked first).
+// See page-nav-keymap.js's keymapWarnings().
 function renderPageNavWarnings() {
-  const warnings = [];
-  const labelOf = Object.fromEntries(pageNavKeymap.ACTIONS.map((a) => [a.name, a.label]));
-  const entries = Object.entries(pageNavKeymapState)
-    .map(([name, binding]) => ({ name, binding, tokens: pageNavKeymap.splitBinding(binding) }))
-    .filter((e) => e.tokens.length);
-  const triggerValues = new Set(Object.values(inputs).map((input) => input.value).filter(Boolean));
-
-  for (const a of entries) {
-    if (triggerValues.has(a.tokens[0])) {
-      warnings.push(`"${labelOf[a.name]}" (${a.binding}) starts with ${a.tokens[0]}, which opens the picker instead.`);
-    }
-    for (const b of entries) {
-      if (a === b || b.tokens.length > a.tokens.length) continue;
-      const prefix = b.tokens.every((t, i) => t === a.tokens[i]);
-      if (!prefix) continue;
-      if (b.tokens.length === a.tokens.length) {
-        if (a.name < b.name) warnings.push(`"${labelOf[a.name]}" and "${labelOf[b.name]}" are both bound to ${a.binding}.`);
-      } else {
-        warnings.push(`"${labelOf[a.name]}" (${a.binding}) can't be reached — ${b.binding} ("${labelOf[b.name]}") fires first.`);
-      }
-    }
-  }
+  const triggerValues = Object.values(inputs).map((input) => input.value);
+  const warnings = pageNavKeymap.keymapWarnings(pageNavKeymapState, triggerValues);
   pageNavWarningsEl.replaceChildren(
-    ...warnings.map((text) => {
+    ...warnings.map(({ text }) => {
       const p = document.createElement("p");
       p.className = "warning";
       p.textContent = text;
@@ -284,6 +456,16 @@ buildPageNavRows();
 chrome.storage.local.get([pageNavKeymap.ENABLED_KEY, pageNavKeymap.KEYMAP_KEY, ...Object.keys(DEFAULTS)]).then((result) => {
   pageNavEnabledCheckbox.checked = result[pageNavKeymap.ENABLED_KEY] !== false;
   pageNavKeymapState = pageNavKeymap.resolveKeymap(result[pageNavKeymap.KEYMAP_KEY]);
+  for (const [name, input] of Object.entries(pageNavInputs)) input.value = displayBinding(pageNavKeymapState[name]);
+  renderPageNavWarnings();
+});
+
+// The ? panel on pages edits the same keymap — pick that up live, unless
+// a field here has focus (it may be mid-recording).
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !changes[pageNavKeymap.KEYMAP_KEY]) return;
+  if (Object.values(pageNavInputs).includes(document.activeElement)) return;
+  pageNavKeymapState = pageNavKeymap.resolveKeymap(changes[pageNavKeymap.KEYMAP_KEY].newValue);
   for (const [name, input] of Object.entries(pageNavInputs)) input.value = displayBinding(pageNavKeymapState[name]);
   renderPageNavWarnings();
 });

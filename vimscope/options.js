@@ -60,16 +60,12 @@ const SHOW_PREVIEW_PATH_KEY = "vimscopeBookmarksPreviewPath";
 // its copy of this key for the full rationale (independently configurable
 // per key, all six default on).
 const INSERT_JUMP_KEY = "vimscopeInsertJumpAfter";
+const INSERT_SUGGESTIONS_OPEN_KEY = "vimscopeInsertSuggestionsOpen";
 const DEFAULT_INSERT_JUMP_AFTER = { i: true, I: true, a: true, A: true, "0": true, $: true };
 // Only gates whether blank.html auto-opens the picker on a real New Tab
 // Page open — the chrome_url_overrides.newtab manifest entry itself can't
 // be toggled at runtime (see blank.js's own comment). Default on.
 const NTP_ENABLED_KEY = "vimscopeNtpOverrideEnabled";
-// §4/§13's all-windows toggle — the one in-picker keybinding that's
-// rebindable already, unlike the rest of the (still-hardcoded) in-picker
-// keymap. Default "o" (Ctrl-o).
-const ALL_WINDOWS_TOGGLE_KEY_KEY = "vimscopeAllWindowsToggleKey";
-const DEFAULT_ALL_WINDOWS_TOGGLE_KEY = "o";
 
 const keepOpenCheckbox = document.getElementById("keep-open");
 const insertJumpCheckboxes = {
@@ -103,7 +99,6 @@ const startFolderSelect = document.getElementById("start-folder");
 const bookmarksSearchScopeSelect = document.getElementById("bookmarks-search-scope");
 const bookmarksPreviewPathCheckbox = document.getElementById("bookmarks-preview-path");
 const ntpOverrideCheckbox = document.getElementById("ntp-override");
-const allWindowsToggleKeyInput = document.getElementById("all-windows-toggle-key");
 
 chrome.storage.local
   .get([
@@ -233,24 +228,54 @@ for (const key of Object.keys(insertJumpCheckboxes)) {
   });
 }
 
+// Picker w label position — read by picker.js's placeHintBadge().
+const JUMP_HINT_POSITION_KEY = "vimscopeJumpHintPosition";
+const JUMP_HINT_PERCENT_KEY = "vimscopeJumpHintPercent";
+const jumpHintPositionSelect = document.getElementById("jump-hint-position");
+const jumpHintPercentRow = document.getElementById("jump-hint-percent-row");
+const jumpHintPercentRange = document.getElementById("jump-hint-percent");
+const jumpHintPercentNumber = document.getElementById("jump-hint-percent-number");
+
+function showJumpHintPercent(percent) {
+  jumpHintPercentRange.value = percent;
+  jumpHintPercentNumber.value = percent;
+}
+
+chrome.storage.local.get([JUMP_HINT_POSITION_KEY, JUMP_HINT_PERCENT_KEY]).then((result) => {
+  jumpHintPositionSelect.value = result[JUMP_HINT_POSITION_KEY] || "right";
+  jumpHintPercentRow.hidden = jumpHintPositionSelect.value !== "custom";
+  showJumpHintPercent(Number.isFinite(result[JUMP_HINT_PERCENT_KEY]) ? result[JUMP_HINT_PERCENT_KEY] : 50);
+});
+
+jumpHintPositionSelect.addEventListener("change", () => {
+  jumpHintPercentRow.hidden = jumpHintPositionSelect.value !== "custom";
+  chrome.storage.local.set({ [JUMP_HINT_POSITION_KEY]: jumpHintPositionSelect.value });
+});
+
+for (const input of [jumpHintPercentRange, jumpHintPercentNumber]) {
+  input.addEventListener("input", () => {
+    if (input.value === "") return;
+    const percent = Math.min(100, Math.max(0, Math.round(Number(input.value))));
+    if (!Number.isFinite(percent)) return;
+    showJumpHintPercent(percent);
+    chrome.storage.local.set({ [JUMP_HINT_PERCENT_KEY]: percent });
+  });
+}
+
+const insertSuggestionsOpenCheckbox = document.getElementById("insert-suggestions-open");
+chrome.storage.local.get(INSERT_SUGGESTIONS_OPEN_KEY).then((result) => {
+  insertSuggestionsOpenCheckbox.checked = !!result[INSERT_SUGGESTIONS_OPEN_KEY];
+});
+insertSuggestionsOpenCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [INSERT_SUGGESTIONS_OPEN_KEY]: insertSuggestionsOpenCheckbox.checked });
+});
+
 keepOpenCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [KEEP_OPEN_KEY]: keepOpenCheckbox.checked });
 });
 
 ntpOverrideCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [NTP_ENABLED_KEY]: ntpOverrideCheckbox.checked });
-});
-
-chrome.storage.local.get(ALL_WINDOWS_TOGGLE_KEY_KEY).then((result) => {
-  allWindowsToggleKeyInput.value = result[ALL_WINDOWS_TOGGLE_KEY_KEY] || DEFAULT_ALL_WINDOWS_TOGGLE_KEY;
-});
-
-allWindowsToggleKeyInput.addEventListener("input", () => {
-  const value = allWindowsToggleKeyInput.value.slice(0, 1);
-  allWindowsToggleKeyInput.value = value;
-  if (value) {
-    chrome.storage.local.set({ [ALL_WINDOWS_TOGGLE_KEY_KEY]: value });
-  }
 });
 
 chrome.storage.local.get(BOOKMARKS_SEARCH_SCOPE_KEY).then((result) => {
