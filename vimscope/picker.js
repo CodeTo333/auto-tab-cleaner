@@ -950,6 +950,35 @@ window.VimscopePicker = (function () {
     };
   }
 
+  // Mode tags at the front of the status line, shared by both modes —
+  // Shift-V's "-- VISUAL LINE --" (purple) and bookmarks mode's "FOLDERS
+  // ONLY" (yellow; f, or Ctrl+D placement's . filter) — each with a
+  // matching outline while it's on. outlineEl is what the outline wraps:
+  // tabs mode's list, or bookmarks mode's list + preview pane together
+  // (.bm-layout). A real outline rather than an inset box-shadow, so it
+  // draws over the panes' own content instead of under it. Called after
+  // every status-line write, since those replace the line's whole content.
+  function statusTag(text, background) {
+    const tag = document.createElement("span");
+    tag.textContent = text;
+    tag.style.cssText =
+      "display: inline-block; margin-right: 8px; padding: 0 6px; border-radius: 3px; " +
+      `background: ${background}; color: #1e1e2e; font-weight: bold;`;
+    return tag;
+  }
+
+  function paintVisualIndicator(statusEl, outlineEl, active, { foldersOnly = false } = {}) {
+    const tags = [];
+    if (active) tags.push(statusTag("-- VISUAL LINE --", "#cba6f7"));
+    if (foldersOnly) tags.push(statusTag("▸ FOLDERS ONLY", "#f5ff00"));
+    statusEl.prepend(...tags);
+    // Outline matches whichever tag is showing (the two never coincide —
+    // Shift-V is blocked while bookmarks are hidden).
+    const color = active ? "#cba6f7" : foldersOnly ? "#f5ff00" : "";
+    outlineEl.style.outline = color ? `2px solid ${color}` : "";
+    outlineEl.style.outlineOffset = color ? "-2px" : "";
+  }
+
   // Remappable keys (DESIGN.md step 15) — see picker-keymap.js. Both
   // handleKey()s pass every keydown through translate() first, which hands
   // back the default key of whatever action it's bound to, so their own
@@ -1442,6 +1471,7 @@ window.VimscopePicker = (function () {
     const cmdPrefixEl = container.querySelector(".cmd-bar .search-prefix");
     const cmdInputEl = container.querySelector(".search-input");
     const listEl = container.querySelector(".bm-list");
+    const layoutEl = container.querySelector(".bm-layout");
     const previewEl = container.querySelector(".bm-preview");
     const detailEl = container.querySelector(".bm-detail");
 
@@ -1466,9 +1496,15 @@ window.VimscopePicker = (function () {
     // real array reference unchanged whenever filtering wouldn't actually
     // remove anything, same reasoning applySearch()'s own folder-scope-
     // regex case already relies on for isViewFiltered().
+    // Whether the list is in a folders-only view right now — f, or the
+    // placement-mode . filter (which steps aside during a search).
+    function hidingBookmarks() {
+      return foldersOnly || (bookmarkPage && hidePlacementBookmarks && !visibleNodes);
+    }
+
     function currentChildren() {
       const base = visibleNodes || currentFolder()?.children || [];
-      if (!foldersOnly && !(bookmarkPage && hidePlacementBookmarks && !visibleNodes)) return base;
+      if (!hidingBookmarks()) return base;
       const memo = foldersOnlyMemo;
       if (memo.source !== base || memo.length !== base.length) {
         const folders = base.filter((n) => n.children);
@@ -1844,6 +1880,7 @@ window.VimscopePicker = (function () {
     function updateStatus() {
       if (statusOverride) {
         statusEl.textContent = statusOverride;
+        paintVisualIndicator(statusEl, layoutEl, visualModeActive, { foldersOnly: hidingBookmarks() });
         return;
       }
       const children = currentChildren();
@@ -1892,9 +1929,8 @@ window.VimscopePicker = (function () {
       }
       statusEl.textContent = `Vimscope — ${bookmarkPage ? "choose a folder" : "bookmarks"} — ${pathLabel} — ${
         children.length
-      } ${foldersOnly ? "folder" : "item"}${children.length === 1 ? "" : "s"}${
-        foldersOnly ? " (folders only — f shows all)" : ""
-      }${filterLabel}${selectionLabel}${bufferLabel}`;
+      } ${hidingBookmarks() ? "folder" : "item"}${children.length === 1 ? "" : "s"}${filterLabel}${selectionLabel}${bufferLabel}`;
+      paintVisualIndicator(statusEl, layoutEl, visualModeActive, { foldersOnly: hidingBookmarks() });
     }
 
     // Shows a message in place of the normal path/count status line until
@@ -3929,7 +3965,15 @@ window.VimscopePicker = (function () {
           break;
         case "V":
           event.preventDefault();
-          if (!visualModeActive) enterVisualMode();
+          // A second Shift-V leaves it, like vim's V — same as the first
+          // Escape: stops extending, keeps what's selected.
+          if (visualModeActive) {
+            visualModeActive = false;
+            visualAnchor = -1;
+            visualRangeLo = -1;
+            visualRangeHi = -1;
+            render();
+          } else enterVisualMode();
           break;
         case "i":
           event.preventDefault();
@@ -4647,6 +4691,7 @@ window.VimscopePicker = (function () {
       statusEl.textContent = `Vimscope — ${mode}${scopeLabel} — ${realTabCount} tab${
         realTabCount === 1 ? "" : "s"
       }${filterLabel}${selectionLabel}${bufferLabel}${pendingLabel}${pendingCloseAllLabel}`;
+      paintVisualIndicator(statusEl, listEl, visualModeActive);
       scrollActiveIntoView();
       updateRelativeNumbers(); // fills in the blank spans left above, viewport-bounded
     }
@@ -6380,7 +6425,11 @@ window.VimscopePicker = (function () {
           break;
         case "V":
           event.preventDefault();
-          if (!visualModeActive) enterVisualMode();
+          // A second Shift-V leaves it, like vim's V — same as the first
+          // Escape (closeOrClearState()): stops extending, keeps what's
+          // selected.
+          if (visualModeActive) closeOrClearState();
+          else enterVisualMode();
           break;
         case "/":
           event.preventDefault();
