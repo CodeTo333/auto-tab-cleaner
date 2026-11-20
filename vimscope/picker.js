@@ -2275,7 +2275,9 @@ window.VimscopePicker = (function () {
       pendingNewWindowConfirm = null;
       selected.forEach((n) => selectedNodes.delete(n));
       const mode = entries.length >= openModeFallbackThreshold ? openModeFallback : openMode;
-      chrome.runtime.sendMessage({ type: "vimscope:open_in_new_window", entries, mode }, () => {
+      // A folder's window is named after it (options page, default on).
+      const windowName = !selected.length && target.children ? target.title || "" : "";
+      chrome.runtime.sendMessage({ type: "vimscope:open_in_new_window", entries, mode, windowName }, () => {
         if (destroyed) return;
         render();
         requestClose();
@@ -4464,7 +4466,8 @@ window.VimscopePicker = (function () {
                 const relativeHtml = relativeNumbersEnabled ? `<span class="rownum relative"></span>` : "";
                 const label =
                   (tab.windowNumber != null ? `Window ${tab.windowNumber}` : "Window") +
-                  ` — ${tab.tabCount} tab${tab.tabCount === 1 ? "" : "s"}`;
+                  ` — ${tab.tabCount} tab${tab.tabCount === 1 ? "" : "s"}` +
+                  (tab.windowName ? ` — ${tab.windowName}` : "");
                 return `
                 <div class="row window-header${index === cursor ? " active" : ""}" data-index="${index}">
                   ${relativeHtml}
@@ -4815,7 +4818,7 @@ window.VimscopePicker = (function () {
     // header numbers assigned 1-9 in that same order and left unassigned
     // (null — rendered without a jump target) past 9, per §4's "more than
     // 9 windows isn't a realistic case to optimize for."
-    function buildAllWindowsRows(windowIds, tabsByWindow) {
+    function buildAllWindowsRows(windowIds, tabsByWindow, windowNames = {}) {
       const ordered = [launchWindowId, ...windowIds.filter((id) => id !== launchWindowId)];
       const rows = [];
       ordered.forEach((wid, i) => {
@@ -4824,7 +4827,8 @@ window.VimscopePicker = (function () {
           __header: true,
           windowId: wid,
           windowNumber: i < 9 ? i + 1 : null,
-          tabCount: tabs.length
+          tabCount: tabs.length,
+          windowName: windowNames[String(wid)] || ""
         });
         rows.push(...tabs);
       });
@@ -4840,7 +4844,7 @@ window.VimscopePicker = (function () {
       chrome.runtime.sendMessage(message, (response) => {
         if (destroyed) return;
         allTabs = allWindowsView
-          ? buildAllWindowsRows(response?.windowIds || [], response?.tabsByWindow || {})
+          ? buildAllWindowsRows(response?.windowIds || [], response?.tabsByWindow || {}, response?.windowNames || {})
           : response?.tabs || [];
         callback();
       });
@@ -5402,6 +5406,7 @@ window.VimscopePicker = (function () {
       folderNameMode = false;
       folderNameSubmit = null;
       folderNameIsCommandLine = false;
+      folderNameAllowsEmpty = false;
       folderNamePrefixEl.textContent = "New folder name:";
       tabsCompleter?.hide();
       folderNameBarEl.style.display = "none";
@@ -5453,6 +5458,27 @@ window.VimscopePicker = (function () {
       });
     }
 
+    // i on a window header (all-windows view) — names the window, shown on
+    // its header after the tab count. Borrows the folder-name bar,
+    // prefilled with the current name; an empty name clears it.
+    let folderNameAllowsEmpty = false;
+    function startWindowRename(header) {
+      folderNameSubmit = (name) => {
+        chrome.runtime.sendMessage({ type: "vimscope:set_window_name", windowId: header.windowId, name }, () => {
+          if (destroyed) return;
+          refresh();
+        });
+      };
+      folderNameAllowsEmpty = true;
+      folderNameMode = true;
+      folderNamePrefixEl.textContent = "Window name:";
+      folderNameInputEl.value = header.windowName || "";
+      folderNameInputEl.placeholder = "Enter saves · empty clears the name · Esc cancels";
+      folderNameBarEl.style.display = "flex";
+      folderNameInputEl.focus();
+      folderNameInputEl.select();
+    }
+
     function handleFolderNameKey(event) {
       event.stopPropagation();
       if (folderNameIsCommandLine && tabsCompleter?.handleKey(event)) {
@@ -5462,7 +5488,7 @@ window.VimscopePicker = (function () {
       if (event.key === "Enter") {
         event.preventDefault();
         const name = folderNameInputEl.value.trim();
-        if (!name) return;
+        if (!name && !folderNameAllowsEmpty) return;
         const submit = folderNameSubmit;
         exitFolderNameMode();
         if (submit) submit(name);
@@ -6441,7 +6467,8 @@ window.VimscopePicker = (function () {
           break;
         case "i":
           event.preventDefault();
-          enterInsert("i");
+          if (isHeaderRow(visibleTabs[cursor])) startWindowRename(visibleTabs[cursor]);
+          else enterInsert("i");
           break;
         case "I":
           event.preventDefault();

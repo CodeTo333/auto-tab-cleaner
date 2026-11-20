@@ -63,6 +63,7 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 // session that opens/closes many windows over time would leave this object
 // growing forever in storage.
 chrome.windows.onRemoved.addListener(async (windowId) => {
+  await setWindowName(windowId, "");
   const result = await chrome.storage.session.get(TAB_HISTORY_KEY);
   const history = result[TAB_HISTORY_KEY] || {};
   const winKey = String(windowId);
@@ -289,6 +290,31 @@ async function closeWindowQuietly(windowId) {
   else await chrome.windows.remove(windowId);
 }
 
+// Window names (tabs mode's i on a window header, and W naming a folder's
+// new window after the folder) — Vimscope's own, shown on all-windows
+// view's headers: Chrome has no extension API for its own window names.
+// { [windowId]: name } in storage.session, since window ids don't survive
+// a browser restart; a closed window's name is dropped (onRemoved above),
+// but undo's window_close carries it to the reopened window.
+const WINDOW_NAMES_KEY = "vimscopeWindowNames";
+// Options page: whether W names its window after the folder. Default on.
+const NAME_FOLDER_WINDOWS_KEY = "vimscopeNameFolderWindows";
+
+async function getWindowNames() {
+  const result = await chrome.storage.session.get(WINDOW_NAMES_KEY);
+  return result[WINDOW_NAMES_KEY] || {};
+}
+
+async function setWindowName(windowId, name) {
+  const names = await getWindowNames();
+  const key = String(windowId);
+  const trimmed = String(name || "").trim();
+  if (trimmed) names[key] = trimmed;
+  else if (key in names) delete names[key];
+  else return;
+  await chrome.storage.session.set({ [WINDOW_NAMES_KEY]: names });
+}
+
 // A window's tabs as window_close records them, in tab-strip order; active
 // marks the one to land on (and load for real) when undo brings it back.
 function windowCloseTabs(tabs) {
@@ -498,6 +524,13 @@ async function handleMessage(message, sender) {
     // Bookmarks mode's W — every bookmark in a folder (or the selection,
     // or one bookmark) opened together in a new window, with the same
     // bulk-open strategy the picker picked for an Enter (§8).
+    // Tabs mode's i on a window header; an empty name clears it.
+    case "vimscope:set_window_name": {
+      if (message.windowId == null) return { ok: false };
+      await setWindowName(message.windowId, message.name);
+      return { ok: true };
+    }
+
     case "vimscope:open_in_new_window": {
       const entries = (message.entries || []).filter((e) => e.url);
       if (!entries.length) return { ok: false };
@@ -512,6 +545,10 @@ async function handleMessage(message, sender) {
       const created = await chrome.tabs.query({ windowId: win.id });
       // The window's active tab loads regardless (and can't be discarded).
       for (const tab of created) if (!tab.active) afterCreate(tab.id, mode);
+      if (message.windowName) {
+        const setting = await chrome.storage.local.get(NAME_FOLDER_WINDOWS_KEY);
+        if (setting[NAME_FOLDER_WINDOWS_KEY] !== false) await setWindowName(win.id, message.windowName);
+      }
       return { ok: true, windowId: win.id };
     }
 
@@ -567,10 +604,11 @@ async function handleMessage(message, sender) {
       if (message.restart || message.close) {
         const old = windows[0];
         const closing = windowCloseTabs(old.tabs);
+        const closingName = (await getWindowNames())[String(old.id)];
         const others = (await chrome.windows.getAll({ windowTypes: ["normal"] })).filter((w) => w.id !== old.id);
         if (message.restart || !others.length) await chrome.windows.create({ focused: true });
         await closeWindowQuietly(old.id);
-        await recordAction({ type: "window_close", tabs: closing });
+        await recordAction({ type: "window_close", tabs: closing, name: closingName });
       }
       return { ok: true, count, folderTitle, locationName, windows: perWindow.length };
     }
@@ -632,7 +670,7 @@ async function handleMessage(message, sender) {
         for (const win of windows) {
           tabsByWindow[win.id] = (win.tabs || []).sort((a, b) => a.index - b.index).map(serializeTab);
         }
-        return { allWindows: true, windowIds, tabsByWindow };
+        return { allWindows: true, windowIds, tabsByWindow, windowNames: await getWindowNames() };
       }
       const tabs = await chrome.tabs.query({ windowId: message.windowId });
       return { tabs: tabs.sort((a, b) => a.index - b.index).map(serializeTab) };
@@ -915,8 +953,9 @@ async function handleMessage(message, sender) {
     case "vimscope:close_window": {
       const win = await chrome.windows.get(message.windowId, { populate: true });
       const tabs = windowCloseTabs(win.tabs);
+      const name = (await getWindowNames())[String(message.windowId)];
       await closeWindowQuietly(message.windowId);
-      await recordAction({ type: "window_close", tabs });
+      await recordAction({ type: "window_close", tabs, name });
       return { ok: true };
     }
 
@@ -1393,6 +1432,7 @@ async function applyEntry(entry, direction) {
         // Discarding skips the landing tab, which has to stay loaded.
         if (i !== landing) afterCreate(createdTabs[i].id, mode);
       }
+      if (entry.name) await setWindowName(win.id, entry.name);
       return { type: "remove_window_by_id", windowId: win.id };
     }
 
@@ -1401,8 +1441,9 @@ async function applyEntry(entry, direction) {
     case "remove_window_by_id": {
       const win = await chrome.windows.get(entry.windowId, { populate: true });
       const tabs = windowCloseTabs(win.tabs);
+      const name = (await getWindowNames())[String(entry.windowId)];
       await closeWindowQuietly(entry.windowId);
-      return { type: "window_close", tabs };
+      return { type: "window_close", tabs, name };
     }
 
     // Insert-family's `i` — symmetric like move_tab just above: undo

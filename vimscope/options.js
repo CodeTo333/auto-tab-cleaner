@@ -558,6 +558,15 @@ sessionBookmarkAskNameCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [SESSION_BOOKMARK_ASK_NAME_KEY]: sessionBookmarkAskNameCheckbox.checked });
 });
 
+const NAME_FOLDER_WINDOWS_KEY = "vimscopeNameFolderWindows";
+const nameFolderWindowsCheckbox = document.getElementById("name-folder-windows");
+chrome.storage.local.get(NAME_FOLDER_WINDOWS_KEY).then((result) => {
+  nameFolderWindowsCheckbox.checked = result[NAME_FOLDER_WINDOWS_KEY] !== false;
+});
+nameFolderWindowsCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [NAME_FOLDER_WINDOWS_KEY]: nameFolderWindowsCheckbox.checked });
+});
+
 const SESSION_BOOKMARK_LOCATION_KEY = "vimscopeSessionBookmarkLocation";
 const sessionBookmarkLocationSelect = document.getElementById("session-bookmark-location");
 chrome.storage.local.get(SESSION_BOOKMARK_LOCATION_KEY).then((result) => {

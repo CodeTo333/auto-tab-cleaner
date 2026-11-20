@@ -61,7 +61,7 @@
       { group: "Editing", name: "saveAndClose", label: "ZX (Z, then this key): bookmark every tab here, then close this window", key: "X" },
       { group: "Editing", name: "undo", label: "Undo", key: "u" },
       { group: "Editing", name: "redo", label: "Redo", key: "Ctrl+R" },
-      { group: "New tabs", name: "insertReplace", label: "Change the hovered tab's URL", key: "i" },
+      { group: "New tabs", name: "insertReplace", label: "Change the hovered tab's URL (on a window header: name the window)", key: "i" },
       { group: "New tabs", name: "insertBefore", label: "New tab before the hovered row", key: "I" },
       { group: "New tabs", name: "insertAfter", label: "New tab after the hovered row", key: "a" },
       { group: "New tabs", name: "appendEnd", label: "New tab at the end", key: "A" },
