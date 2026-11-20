@@ -814,6 +814,7 @@ User presses hotkey
   - `ZZ` and `Ctrl+B` also work on the page, as page-nav actions `saveAndRestart`/`bookmarkAllWindows`. `bookmarkWindow` is there too, unbound by default, since bare `b` opens the bookmark picker. `vimscope:bookmark_session` falls back to the sender tab's window when no `windowId` is sent. With the ask-name setting on, the page asks in the find bar, which takes a prompt mode for this (`startPrompt()`).
   - `W` over the cached threshold opened the new window's first tab as a lazy.html placeholder, which never loads while it's the active tab. The first tab now always gets its real URL; only the rest follow the strategy.
   - Undoing a `ZZ` (any `window_close`) had the same placeholder problem. `window_close` entries now record which tab was active; undo loads that tab (else the first) for real, activates it, and doesn't discard it.
+  - `ZZ` set off Brave's "close a window with multiple tabs?" prompt, since `windows.remove()` goes through the same check as closing a window by hand. New `closeWindowQuietly()` closes the window's tabs instead; the empty window closes without asking. `vimscope:close_window` (`dd` on a window header) and redo of a window undo use it too. Redo of a window undo also used to hand back a `window_close` with no tabs (`remove_window_by_id` only has the window id), so undo → redo → undo lost the window; it now reads the window's tabs first.
 
 ## 14. Still Open
 

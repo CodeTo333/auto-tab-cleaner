@@ -275,6 +275,16 @@ async function sessionBookmarkParent() {
   return { id: node.id, name: other ? "Other bookmarks" : "the Bookmarks bar" };
 }
 
+// Closes a window by closing its tabs rather than with windows.remove():
+// Brave's "Warn me before closing a window with multiple tabs" asks on
+// windows.remove() too, which got in the way of ZZ. Closing the last tab
+// still closes the window, without the prompt.
+async function closeWindowQuietly(windowId) {
+  const tabs = await chrome.tabs.query({ windowId });
+  if (tabs.length) await chrome.tabs.remove(tabs.map((t) => t.id));
+  else await chrome.windows.remove(windowId);
+}
+
 // A window's tabs as window_close records them, in tab-strip order; active
 // marks the one to land on (and load for real) when undo brings it back.
 function windowCloseTabs(tabs) {
@@ -552,7 +562,7 @@ async function handleMessage(message, sender) {
         const old = windows[0];
         const closing = windowCloseTabs(old.tabs);
         await chrome.windows.create({ focused: true });
-        await chrome.windows.remove(old.id);
+        await closeWindowQuietly(old.id);
         await recordAction({ type: "window_close", tabs: closing });
       }
       return { ok: true, count, folderTitle, locationName, windows: perWindow.length };
@@ -892,7 +902,7 @@ async function handleMessage(message, sender) {
     case "vimscope:close_window": {
       const win = await chrome.windows.get(message.windowId, { populate: true });
       const tabs = windowCloseTabs(win.tabs);
-      await chrome.windows.remove(message.windowId);
+      await closeWindowQuietly(message.windowId);
       await recordAction({ type: "window_close", tabs });
       return { ok: true };
     }
@@ -1113,9 +1123,13 @@ async function applyEntry(entry, direction) {
       return { type: "remove_window_by_id", windowId: win.id };
     }
 
+    // Redo of a window_close undo — reads the window's tabs again first
+    // (this entry only has its id), so a later undo can bring it back.
     case "remove_window_by_id": {
-      await chrome.windows.remove(entry.windowId);
-      return { type: "window_close", tabs: entry.tabs };
+      const win = await chrome.windows.get(entry.windowId, { populate: true });
+      const tabs = windowCloseTabs(win.tabs);
+      await closeWindowQuietly(entry.windowId);
+      return { type: "window_close", tabs };
     }
 
     // Insert-family's `i` — symmetric like move_tab just above: undo
