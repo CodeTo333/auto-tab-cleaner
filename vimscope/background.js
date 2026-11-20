@@ -275,6 +275,15 @@ async function sessionBookmarkParent() {
   return { id: node.id, name: other ? "Other bookmarks" : "the Bookmarks bar" };
 }
 
+// A window's tabs as window_close records them, in tab-strip order; active
+// marks the one to land on (and load for real) when undo brings it back.
+function windowCloseTabs(tabs) {
+  return (tabs || [])
+    .slice()
+    .sort((a, b) => a.index - b.index)
+    .map((t) => ({ url: t.url, title: t.title, pinned: t.pinned, active: !!t.active }));
+}
+
 // Recreates one closed tab (as recorded by vimscope:close_tabs etc.) with
 // the given strategy.
 async function reopenTab(t, mode) {
@@ -479,8 +488,11 @@ async function handleMessage(message, sender) {
       const entries = (message.entries || []).filter((e) => e.url);
       if (!entries.length) return { ok: false };
       const mode = message.mode || "normal";
+      // The first tab is the one the new window lands on, so it always
+      // loads for real — a cached placeholder there would sit unloaded
+      // until you switched away and back.
       const win = await chrome.windows.create({
-        url: entries.map((e) => strategyUrl(e.url, e.title, mode)),
+        url: entries.map((e, i) => (i === 0 ? e.url : strategyUrl(e.url, e.title, mode))),
         focused: true
       });
       const created = await chrome.tabs.query({ windowId: win.id });
@@ -538,10 +550,7 @@ async function handleMessage(message, sender) {
       }
       if (message.restart) {
         const old = windows[0];
-        const closing = (old.tabs || [])
-          .slice()
-          .sort((a, b) => a.index - b.index)
-          .map((t) => ({ url: t.url, title: t.title, pinned: t.pinned }));
+        const closing = windowCloseTabs(old.tabs);
         await chrome.windows.create({ focused: true });
         await chrome.windows.remove(old.id);
         await recordAction({ type: "window_close", tabs: closing });
@@ -882,9 +891,7 @@ async function handleMessage(message, sender) {
     // remove_window_by_id applyEntry cases below for how.
     case "vimscope:close_window": {
       const win = await chrome.windows.get(message.windowId, { populate: true });
-      const tabs = (win.tabs || [])
-        .sort((a, b) => a.index - b.index)
-        .map((t) => ({ url: t.url, title: t.title, pinned: t.pinned }));
+      const tabs = windowCloseTabs(win.tabs);
       await chrome.windows.remove(message.windowId);
       await recordAction({ type: "window_close", tabs });
       return { ok: true };
@@ -1083,14 +1090,25 @@ async function applyEntry(entry, direction) {
     // oscillates indefinitely like every other entry type here.
     case "window_close": {
       const mode = await undoRestoreMode(entry.tabs.length);
+      // The tab that was active when the window closed (else the first)
+      // is the one you land on, so it always loads for real — a cached
+      // placeholder there would sit unloaded until you switched away and
+      // back.
+      let landing = entry.tabs.findIndex((t) => t.active);
+      if (landing < 0) landing = 0;
       const win = await chrome.windows.create({
-        url: entry.tabs.map((t) => strategyUrl(unwrapLazyUrl(t.url), t.title, mode))
+        url: entry.tabs.map((t, i) => {
+          const url = unwrapLazyUrl(t.url);
+          return i === landing ? url : strategyUrl(url, t.title, mode);
+        }),
+        focused: true
       });
       const createdTabs = (await chrome.tabs.query({ windowId: win.id })).sort((a, b) => a.index - b.index);
+      if (createdTabs[landing] && !createdTabs[landing].active) await chrome.tabs.update(createdTabs[landing].id, { active: true });
       for (let i = 0; i < createdTabs.length; i++) {
         if (entry.tabs[i]?.pinned) await chrome.tabs.update(createdTabs[i].id, { pinned: true });
-        // The new window's active tab can't be discarded (and loads anyway).
-        if (!createdTabs[i].active) afterCreate(createdTabs[i].id, mode);
+        // Discarding skips the landing tab, which has to stay loaded.
+        if (i !== landing) afterCreate(createdTabs[i].id, mode);
       }
       return { type: "remove_window_by_id", windowId: win.id };
     }

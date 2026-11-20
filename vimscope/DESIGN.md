@@ -812,6 +812,8 @@ User presses hotkey
 - **2026-11-19, at request**: fixes and follow-ups to the above.
   - The session folder now goes at the end of the Bookmarks bar by default (*changed at request*; it was Other bookmarks). Options-page `vimscopeSessionBookmarkLocation` (`bar`/`other`) switches it, and the status/HUD messages name where it went.
   - `ZZ` and `Ctrl+B` also work on the page, as page-nav actions `saveAndRestart`/`bookmarkAllWindows`. `bookmarkWindow` is there too, unbound by default, since bare `b` opens the bookmark picker. `vimscope:bookmark_session` falls back to the sender tab's window when no `windowId` is sent. With the ask-name setting on, the page asks in the find bar, which takes a prompt mode for this (`startPrompt()`).
+  - `W` over the cached threshold opened the new window's first tab as a lazy.html placeholder, which never loads while it's the active tab. The first tab now always gets its real URL; only the rest follow the strategy.
+  - Undoing a `ZZ` (any `window_close`) had the same placeholder problem. `window_close` entries now record which tab was active; undo loads that tab (else the first) for real, activates it, and doesn't discard it.
 
 ## 14. Still Open
 
