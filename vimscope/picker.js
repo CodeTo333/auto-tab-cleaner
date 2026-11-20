@@ -2243,6 +2243,45 @@ window.VimscopePicker = (function () {
     function openKeysPanel() {
       keymapPanel = openKeysPanelOver(container, "bookmarks", keyTranslator, () => {
         keymapPanel = null;
+    // W — what Enter would open (the selection, a folder's bookmarks
+    // recursively, or one bookmark), all together in a new window. Same
+    // bulk-open strategy and threshold as Enter (openEntries()), and the
+    // same large-open confirmation, confirmed by a second W instead. Then
+    // the same save-aware close.
+    let pendingNewWindowConfirm = null;
+    let pendingNewWindowConfirmTimer = null;
+    function openInNewWindow() {
+      const children = currentChildren();
+      const selected = children.filter((n) => selectedNodes.has(n));
+      const target = selected.length ? BULK_OPEN_SELECTION : children[cursor];
+      if (!target) return;
+      const entries = selected.length ? selected.flatMap(collectBookmarkEntries) : collectBookmarkEntries(target);
+      if (!entries.length) return;
+      if (entries.length > bulkOpenConfirmThreshold && pendingNewWindowConfirm !== target) {
+        pendingNewWindowConfirm = target;
+        const again = keyTranslator.keymap?.openInNewWindow || "W";
+        setStatusOverride(
+          `This will open ${entries.length} tabs in a new window — press ${again} again to confirm, or any other key to cancel`
+        );
+        clearTimeout(pendingNewWindowConfirmTimer);
+        pendingNewWindowConfirmTimer = setTimeout(() => {
+          pendingNewWindowConfirm = null;
+          clearStatusOverride();
+          updateStatus();
+        }, CHORD_TIMEOUT_MS * 3);
+        return;
+      }
+      clearTimeout(pendingNewWindowConfirmTimer);
+      pendingNewWindowConfirm = null;
+      selected.forEach((n) => selectedNodes.delete(n));
+      const mode = entries.length >= openModeFallbackThreshold ? openModeFallback : openMode;
+      chrome.runtime.sendMessage({ type: "vimscope:open_in_new_window", entries, mode }, () => {
+        if (destroyed) return;
+        render();
+        requestClose();
+      });
+    }
+
       });
     }
 
@@ -3560,6 +3599,12 @@ window.VimscopePicker = (function () {
       // repeat D confirms it, anything else cancels.
       if (event.key !== "D" && pendingBulkDeleteConfirm) {
         pendingBulkDeleteConfirm = false;
+      // ...and for W's (openInNewWindow()), confirmed by a repeat W.
+      if (event.key !== "W" && pendingNewWindowConfirm) {
+        pendingNewWindowConfirm = null;
+        clearTimeout(pendingNewWindowConfirmTimer);
+        updateStatus(); // drop the "press W again" line even if nothing redraws
+      }
         clearTimeout(pendingBulkDeleteConfirmTimer);
       }
 
@@ -3827,6 +3872,10 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           toggleFoldersOnlyPreview();
           break;
+        case "W":
+          event.preventDefault();
+          openInNewWindow();
+          break;
         case ".":
           // Only meaningful in Ctrl+D's placement mode — no key binds
           // this in a normal Ctrl+Shift+B open, so there's nothing to
@@ -3986,6 +4035,7 @@ window.VimscopePicker = (function () {
         clearTimeout(idleFillTimer);
         cleanupFontSizing();
         container.removeEventListener("keydown", handleKey);
+        clearTimeout(pendingNewWindowConfirmTimer);
         cmdInputEl.removeEventListener("keydown", handleCommandInputKey);
       }
     };

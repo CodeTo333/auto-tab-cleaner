@@ -457,6 +457,23 @@ async function handleMessage(message, sender) {
     // p/P — a content script can't read the clipboard without the page's
     // own permission prompt, so it's read in an offscreen document
     // (offscreen.html), the MV3 way, with this extension's clipboardRead.
+    // Bookmarks mode's W — every bookmark in a folder (or the selection,
+    // or one bookmark) opened together in a new window, with the same
+    // bulk-open strategy the picker picked for an Enter (§8).
+    case "vimscope:open_in_new_window": {
+      const entries = (message.entries || []).filter((e) => e.url);
+      if (!entries.length) return { ok: false };
+      const mode = message.mode || "normal";
+      const win = await chrome.windows.create({
+        url: entries.map((e) => strategyUrl(e.url, e.title, mode)),
+        focused: true
+      });
+      const created = await chrome.tabs.query({ windowId: win.id });
+      // The window's active tab loads regardless (and can't be discarded).
+      for (const tab of created) if (!tab.active) afterCreate(tab.id, mode);
+      return { ok: true, windowId: win.id };
+    }
+
     // The browser-level shortcuts (manifest "commands": Ctrl+Shift+K and
     // co.) — for the ? panel's "Browser shortcuts" set, since content
     // scripts can't reach chrome.commands. An empty shortcut means the
