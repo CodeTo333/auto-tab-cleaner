@@ -290,6 +290,92 @@ async function closeWindowQuietly(windowId) {
   else await chrome.windows.remove(windowId);
 }
 
+// ---------------------------------------------------------------------
+// Media in other tabs (tabs mode's M, page navigation's g p, custom
+// command steps). Runs mediaAction() in every frame of the tab — so an
+// embedded player in an iframe counts too — which needs host permission
+// (manifest host_permissions). Chrome's own pages and unloaded tabs can't
+// be reached; those are counted as failed, not errors.
+//
+// Injected, so it must be self-contained. "probe" counts playing media;
+// "pause" pauses it, marking what it paused; "play" resumes what was
+// marked, else the media that had been started, else the first video;
+// "resume" is "play" without that last fallback, so a page's never-played
+// videos (backgrounds, ads) don't start.
+function mediaAction(action) {
+  const els = Array.from(document.querySelectorAll("video, audio"));
+  const playing = els.filter((m) => !m.paused && !m.ended);
+  if (action === "probe") return { playing: playing.length, total: els.length };
+  if (action === "pause") {
+    for (const m of playing) {
+      m.dataset.vimscopePaused = "1";
+      m.pause();
+    }
+    return { changed: playing.length };
+  }
+  let targets = els.filter((m) => m.dataset.vimscopePaused === "1");
+  if (!targets.length) {
+    const started = els.filter((m) => m.paused && m.currentTime > 0 && !m.ended);
+    targets = started.length ? [started[0]] : action === "resume" ? [] : els.filter((m) => m.tagName === "VIDEO").slice(0, 1);
+  }
+  for (const m of targets) {
+    delete m.dataset.vimscopePaused;
+    m.play().catch(() => {});
+  }
+  return { changed: targets.length };
+}
+
+// → [{ playing, total } | { changed }] summed over frames, or null if the
+// tab can't be scripted.
+async function runMediaAction(tabId, action) {
+  try {
+    const results = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: mediaAction, args: [action] });
+    const sum = { playing: 0, total: 0, changed: 0 };
+    for (const r of results) for (const k of Object.keys(sum)) sum[k] += r.result?.[k] || 0;
+    return sum;
+  } catch (err) {
+    return null;
+  }
+}
+
+// action "toggle": pause if anything in these tabs is playing, else play.
+async function toggleMediaInTabs(tabIds, action) {
+  let act = action;
+  if (act === "toggle") {
+    const probes = await Promise.all(tabIds.map((id) => runMediaAction(id, "probe")));
+    if (!probes.some((p) => p && p.total)) return { ok: false, error: "no video or audio on " + (tabIds.length === 1 ? "that tab" : "those tabs") };
+    act = probes.some((p) => p && p.playing) ? "pause" : "play";
+  }
+  let changed = 0;
+  let failed = 0;
+  for (const id of tabIds) {
+    const r = await runMediaAction(id, act);
+    if (r) changed += r.changed;
+    else failed++;
+  }
+  return { ok: true, action: act, changed, failed };
+}
+
+// g p: pause what's playing in every other tab; when nothing else is
+// playing, resume media in every other tab — what g p paused, and any
+// video you'd started and paused yourself (not never-played ones).
+async function pauseOtherMedia(exceptTabId) {
+  const audible = (await chrome.tabs.query({ audible: true })).filter((t) => t.id !== exceptTabId);
+  let paused = 0;
+  for (const t of audible) {
+    const r = await runMediaAction(t.id, "pause");
+    if (r && r.changed) paused++;
+  }
+  if (paused) return { ok: true, action: "pause", count: paused };
+  const others = (await chrome.tabs.query({})).filter((t) => t.id !== exceptTabId && !t.discarded && /^(https?|file):/i.test(t.url || ""));
+  let resumed = 0;
+  for (const t of others) {
+    const r = await runMediaAction(t.id, "resume");
+    if (r && r.changed) resumed++;
+  }
+  return { ok: true, action: resumed ? "play" : "none", count: resumed };
+}
+
 // Window names (tabs mode's i on a window header, and W naming a folder's
 // new window after the folder) — Vimscope's own, shown on all-windows
 // view's headers: Chrome has no extension API for its own window names.
@@ -524,6 +610,27 @@ async function handleMessage(message, sender) {
     // Bookmarks mode's W — every bookmark in a folder (or the selection,
     // or one bookmark) opened together in a new window, with the same
     // bulk-open strategy the picker picked for an Enter (§8).
+    // Tabs mode's m: mute or unmute these tabs — all muted if any of them
+    // isn't, else all unmuted.
+    case "vimscope:toggle_mute_tabs": {
+      const tabs = await Promise.all((message.tabIds || []).map((id) => chrome.tabs.get(id).catch(() => null)));
+      const live = tabs.filter(Boolean);
+      if (!live.length) return { ok: false };
+      const muted = live.some((t) => !t.mutedInfo?.muted);
+      for (const t of live) await chrome.tabs.update(t.id, { muted });
+      return { ok: true, muted, count: live.length };
+    }
+
+    // Tabs mode's M: play/pause the <video>/<audio> in these tabs, without
+    // going to them — see toggleMediaInTabs().
+    case "vimscope:toggle_media":
+      return toggleMediaInTabs(message.tabIds || [], message.action || "toggle");
+
+    // Page navigation's g p: pause whatever's playing in every other tab;
+    // pressed again while nothing else is playing, resume what it paused.
+    case "vimscope:pause_other_media":
+      return pauseOtherMedia(sender.tab?.id ?? null);
+
     // Tabs mode's i on a window header; an empty name clears it.
     case "vimscope:set_window_name": {
       if (message.windowId == null) return { ok: false };
@@ -1002,7 +1109,8 @@ function serializeTab(tab) {
     // ours, so it's only ever as fresh as whichever vimscope:get_tabs call
     // last fetched it (picker open, or a refresh() after a mutation), same
     // as every other field here.
-    audible: !!tab.audible
+    audible: !!tab.audible,
+    muted: !!tab.mutedInfo?.muted
   };
 }
 
@@ -1306,6 +1414,15 @@ async function runStep(step, ctx) {
     case "mute-all":
     case "unmute-all":
       for (const t of await windowTabs()) await chrome.tabs.update(t.id, { muted: step.name === "mute-all" });
+      return;
+    case "play-pause":
+    case "pause-media": {
+      const r = await toggleMediaInTabs([cur.id], step.name === "pause-media" ? "pause" : "toggle");
+      if (!r.ok) throw new Error(r.error);
+      return;
+    }
+    case "pause-other-media":
+      await pauseOtherMedia(cur.id);
       return;
     case "unload-others":
       for (const t of await windowTabs()) {

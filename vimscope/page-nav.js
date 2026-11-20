@@ -817,6 +817,18 @@
       );
   }
 
+  async function pauseOtherMedia() {
+    const response = await send({ type: "vimscope:pause_other_media" });
+    if (!response?.ok) return;
+    showHud(
+      response.action === "pause"
+        ? `Paused ${response.count} other tab${response.count === 1 ? "" : "s"} · g p again resumes`
+        : response.action === "play"
+          ? `Resumed ${response.count} tab${response.count === 1 ? "" : "s"}`
+          : "Nothing to pause or resume in other tabs"
+    );
+  }
+
   function vomnibar(options) {
     globalThis.VimscopeVomnibar?.open(options);
   }
@@ -1262,6 +1274,7 @@
     closeTab: (n) => send({ type: "vimscope:close_current_tab", count: n }),
     restoreTab: (n) => send({ type: "vimscope:restore_tab", count: n }),
     toggleMute: () => toggleMute(),
+    pauseOtherMedia: () => pauseOtherMedia(),
     searchTabs: () => vomnibar({ mode: "tabs" }),
     saveAndRestart: () => startSessionBookmark("restart"),
     saveAndClose: () => startSessionBookmark("close"),

@@ -58,6 +58,7 @@
     { group: "Tabs", name: "closeTab", label: "Close this tab", key: "x" },
     { group: "Tabs", name: "restoreTab", label: "Restore the last closed tab", key: "X" },
     { group: "Tabs", name: "toggleMute", label: "Mute / unmute this tab", key: "Ctrl+M" },
+    { group: "Tabs", name: "pauseOtherMedia", label: "Pause what's playing in other tabs, or resume them if nothing is", key: "g p" },
     { group: "Tabs", name: "searchTabs", label: "Search open tabs (vomnibar)", key: "T" },
     { group: "Tabs", name: "saveAndRestart", label: "ZZ: bookmark every tab in this window, then close it and start fresh", key: "Z Z" },
     { group: "Tabs", name: "saveAndClose", label: "ZX: bookmark every tab in this window, then close it", key: "Z X" },

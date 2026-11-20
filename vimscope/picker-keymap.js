@@ -58,6 +58,8 @@
       { group: "Editing", name: "bookmarkAllWindows", label: "Bookmark every tab in every window (new timestamped folder)", key: "Ctrl+B" },
       { group: "Editing", name: "saveAndRestart", label: "ZZ: bookmark every tab here, then close this window and start fresh", key: "Z" },
       { group: "Editing", name: "command", label: "Command line (custom commands and steps)", key: ":" },
+      { group: "Editing", name: "toggleMute", label: "Mute / unmute the tab (the selection, or a whole window on its header)", key: "m" },
+      { group: "Editing", name: "toggleMedia", label: "Play / pause the tab's video or audio without going to it", key: "M" },
       { group: "Editing", name: "saveAndClose", label: "ZX (Z, then this key): bookmark every tab here, then close this window", key: "X" },
       { group: "Editing", name: "undo", label: "Undo", key: "u" },
       { group: "Editing", name: "redo", label: "Redo", key: "Ctrl+R" },

@@ -369,6 +369,10 @@
           color: #cdd6f4;
           opacity: 0.7;
         }
+        .audio-indicator.muted {
+          color: #f38ba8;
+          opacity: 1;
+        }
         /* Priority truncation: title should show in full whenever there's
            room, with the url only ever taking whatever's left over (and
            disappearing entirely if there isn't any) — never the two

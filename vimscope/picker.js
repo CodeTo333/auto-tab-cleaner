@@ -4166,6 +4166,20 @@ window.VimscopePicker = (function () {
     let relativeNumbersEnabled = false;
     let scrolloff = DEFAULT_SCROLLOFF;
     let destroyed = false;
+    // A result message ("muted …", ":fresh done", "bookmarked …") that the
+    // status line keeps showing for a few seconds, through the list
+    // refreshes the action itself sets off — see showNote().
+    let statusNote = null;
+    let statusNoteTimer = null;
+    function showNote(text) {
+      statusNote = text;
+      statusEl.textContent = text;
+      clearTimeout(statusNoteTimer);
+      statusNoteTimer = setTimeout(() => {
+        statusNote = null;
+        if (!destroyed) renderList();
+      }, 4000);
+    }
     // Same rowEls/relativeSpanEls caching as bookmarks mode — see its
     // comment for the full rationale. Populated once per renderList().
     let rowEls = [];
@@ -4538,7 +4552,10 @@ window.VimscopePicker = (function () {
               // Unicode/emoji character, so it renders as a crisp,
               // consistently-colored vector at any size instead of
               // depending on the OS's emoji font.
-              const audioHtml = tab.audible
+              // Muted wins over playing: Material's "volume_off", tinted.
+              const audioHtml = tab.muted
+                ? `<svg class="audio-indicator muted" viewBox="0 0 24 24" width="12" height="12" aria-label="muted"><path fill="currentColor" d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/></svg>`
+                : tab.audible
                 ? `<svg class="audio-indicator" viewBox="0 0 24 24" width="12" height="12" aria-label="playing audio"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.26 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>`
                 : "";
 
@@ -4587,9 +4604,11 @@ window.VimscopePicker = (function () {
       // window-header rows in all-windows view.
       const realTabCount = allTabs.filter((t) => !isHeaderRow(t)).length;
       const scopeLabel = allWindowsView ? " (all windows)" : "";
-      statusEl.textContent = `Vimscope — ${mode}${scopeLabel} — ${realTabCount} tab${
-        realTabCount === 1 ? "" : "s"
-      }${filterLabel}${selectionLabel}${bufferLabel}${pendingLabel}${pendingCloseAllLabel}`;
+      statusEl.textContent = statusNote
+        ? statusNote
+        : `Vimscope — ${mode}${scopeLabel} — ${realTabCount} tab${
+            realTabCount === 1 ? "" : "s"
+          }${filterLabel}${selectionLabel}${bufferLabel}${pendingLabel}${pendingCloseAllLabel}`;
       paintVisualIndicator(statusEl, listEl, visualModeActive);
       scrollActiveIntoView();
       updateRelativeNumbers(); // fills in the blank spans left above, viewport-bounded
@@ -5452,9 +5471,59 @@ window.VimscopePicker = (function () {
       chrome.runtime.sendMessage({ type: "vimscope:run_custom_command", line, windowId: launchWindowId }, (response) => {
         if (destroyed) return;
         if (!response) return;
-        statusEl.textContent = response.ok
+        showNote(response.ok
           ? `Vimscope — :${line} done (${response.ran} step${response.ran === 1 ? "" : "s"})`
-          : `Vimscope — :${line} failed — ${response.error || "unknown error"}`;
+          : `Vimscope — :${line} failed — ${response.error || "unknown error"}`);
+      });
+    }
+
+    // m / M — the selection, else the cursor tab, else (on a window
+    // header) every tab in that window.
+    function mediaTargets() {
+      const row = visibleTabs[cursor];
+      if (selectedIds.size === 0 && row && isHeaderRow(row)) {
+        return visibleTabs.filter((t) => !isHeaderRow(t) && t.windowId === row.windowId);
+      }
+      return getActionTargets();
+    }
+
+    function describeTargets(targets) {
+      return targets.length === 1 ? `"${targets[0].title || targets[0].url}"` : `${targets.length} tabs`;
+    }
+
+    // m — mute, or unmute if they're all muted already. The row's speaker
+    // icon turns into a muted one.
+    function toggleMuteTargets() {
+      const targets = mediaTargets();
+      if (!targets.length) return;
+      chrome.runtime.sendMessage({ type: "vimscope:toggle_mute_tabs", tabIds: targets.map((t) => t.id) }, (response) => {
+        if (destroyed || !response?.ok) return;
+        for (const t of targets) t.muted = response.muted;
+        renderList();
+        showNote(`Vimscope — ${response.muted ? "muted" : "unmuted"} ${describeTargets(targets)}`);
+        refresh();
+      });
+    }
+
+    // M — play/pause the video/audio in those tabs, from here: background.js
+    // reaches into each tab (its frames too) and pauses what's playing, or
+    // resumes what it paused.
+    function toggleMediaTargets() {
+      const targets = mediaTargets();
+      if (!targets.length) return;
+      chrome.runtime.sendMessage({ type: "vimscope:toggle_media", tabIds: targets.map((t) => t.id) }, (response) => {
+        if (destroyed || !response) return;
+        if (!response.ok) {
+          showNote(`Vimscope — ${response.error}`);
+          return;
+        }
+        const verb = response.action === "pause" ? "paused" : "played";
+        showNote(
+          response.changed
+            ? `Vimscope — ${verb} ${describeTargets(targets)}${response.failed ? ` (${response.failed} couldn't be reached)` : ""}`
+            : `Vimscope — nothing to ${response.action === "pause" ? "pause" : "play"} in ${describeTargets(targets)}`
+        );
+        refresh();
       });
     }
 
@@ -5566,13 +5635,13 @@ window.VimscopePicker = (function () {
         bookmarksFlatCache = null;
         renderList();
         if (!response || !response.ok) {
-          statusEl.textContent = "Vimscope — bookmarking failed";
+          showNote("Vimscope — bookmarking failed");
         } else if (!response.count) {
-          statusEl.textContent = "Vimscope — nothing to bookmark (only blank tabs)";
+          showNote("Vimscope — nothing to bookmark (only blank tabs)");
         } else {
-          statusEl.textContent = `Vimscope — bookmarked ${response.count} tab${response.count === 1 ? "" : "s"}${
+          showNote(`Vimscope — bookmarked ${response.count} tab${response.count === 1 ? "" : "s"}${
             response.windows > 1 ? ` from ${response.windows} windows` : ""
-          } into "${response.folderTitle}" in ${response.locationName}`;
+          } into "${response.folderTitle}" in ${response.locationName}`);
         }
       });
     }
@@ -6442,6 +6511,14 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           startSessionBookmark("window");
           break;
+        case "m":
+          event.preventDefault();
+          toggleMuteTargets();
+          break;
+        case "M":
+          event.preventDefault();
+          toggleMediaTargets();
+          break;
         case ":":
           event.preventDefault();
           startCommandLine();
@@ -6640,6 +6717,7 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingZTimer);
+        clearTimeout(statusNoteTimer);
         clearTimeout(pendingBulkCloseConfirmTimer);
         clearTimeout(liveRefreshTimer);
         cleanupFontSizing();

@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Vim-motion tab & bookmark picker, Telescope-style.",
   "background": { "service_worker": "background.js" },
+  "host_permissions": ["<all_urls>"],
   "permissions": ["tabs", "bookmarks", "storage", "favicon", "sessions", "history", "clipboardWrite", "clipboardRead", "offscreen", "scripting", "activeTab"],
   "commands": {
     "open-tab-scope": {
