@@ -549,6 +549,15 @@ pageNavHintCharsInput.addEventListener("change", () => {
 
 // Tabs mode's B — see picker.js's own copy of this key for both
 // behaviors.
+const SESSION_BOOKMARK_ASK_NAME_KEY = "vimscopeSessionBookmarkAskName";
+const sessionBookmarkAskNameCheckbox = document.getElementById("session-bookmark-ask-name");
+chrome.storage.local.get(SESSION_BOOKMARK_ASK_NAME_KEY).then((result) => {
+  sessionBookmarkAskNameCheckbox.checked = !!result[SESSION_BOOKMARK_ASK_NAME_KEY];
+});
+sessionBookmarkAskNameCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [SESSION_BOOKMARK_ASK_NAME_KEY]: sessionBookmarkAskNameCheckbox.checked });
+});
+
 const BOOKMARK_TABS_MODE_KEY = "vimscopeBookmarkTabsMode";
 const bookmarkTabsModeSelect = document.getElementById("bookmark-tabs-mode");
 chrome.storage.local.get(BOOKMARK_TABS_MODE_KEY).then((result) => {

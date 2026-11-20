@@ -147,6 +147,10 @@ window.VimscopePicker = (function () {
   // tabs to bookmarks mode's Ctrl+D folder picker instead, to choose where
   // they go. See startBookmarkTabs().
   const BOOKMARK_TABS_MODE_KEY = "vimscopeBookmarkTabsMode";
+  // Options-page setting: whether tabs mode's b / Ctrl+B / ZZ ask for the
+  // new folder's name (prefilled with the timestamp) before saving.
+  // Default off — straight to a timestamp-named folder.
+  const SESSION_BOOKMARK_ASK_NAME_KEY = "vimscopeSessionBookmarkAskName";
   const DEFAULT_SCROLLOFF = 0;
 
   // Some sites (LeetCode, ChatGPT, etc.) enforce a Trusted Types CSP
@@ -2239,10 +2243,6 @@ window.VimscopePicker = (function () {
       openEntries(collectBookmarkEntries(node));
     }
 
-    // ? — see openKeymapPanel().
-    function openKeysPanel() {
-      keymapPanel = openKeysPanelOver(container, "bookmarks", keyTranslator, () => {
-        keymapPanel = null;
     // W — what Enter would open (the selection, a folder's bookmarks
     // recursively, or one bookmark), all together in a new window. Same
     // bulk-open strategy and threshold as Enter (openEntries()), and the
@@ -2282,6 +2282,10 @@ window.VimscopePicker = (function () {
       });
     }
 
+    // ? — see openKeymapPanel().
+    function openKeysPanel() {
+      keymapPanel = openKeysPanelOver(container, "bookmarks", keyTranslator, () => {
+        keymapPanel = null;
       });
     }
 
@@ -3595,16 +3599,16 @@ window.VimscopePicker = (function () {
         pendingBulkOpenConfirm = null;
         clearTimeout(pendingBulkOpenConfirmTimer);
       }
-      // Same idea for a pending bulk-delete (D) confirmation: only a
-      // repeat D confirms it, anything else cancels.
-      if (event.key !== "D" && pendingBulkDeleteConfirm) {
-        pendingBulkDeleteConfirm = false;
       // ...and for W's (openInNewWindow()), confirmed by a repeat W.
       if (event.key !== "W" && pendingNewWindowConfirm) {
         pendingNewWindowConfirm = null;
         clearTimeout(pendingNewWindowConfirmTimer);
         updateStatus(); // drop the "press W again" line even if nothing redraws
       }
+      // Same idea for a pending bulk-delete (D) confirmation: only a
+      // repeat D confirms it, anything else cancels.
+      if (event.key !== "D" && pendingBulkDeleteConfirm) {
+        pendingBulkDeleteConfirm = false;
         clearTimeout(pendingBulkDeleteConfirmTimer);
       }
 
@@ -3868,13 +3872,13 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           toggleFoldersOnly();
           break;
-        case "F":
-          event.preventDefault();
-          toggleFoldersOnlyPreview();
-          break;
         case "W":
           event.preventDefault();
           openInNewWindow();
+          break;
+        case "F":
+          event.preventDefault();
+          toggleFoldersOnlyPreview();
           break;
         case ".":
           // Only meaningful in Ctrl+D's placement mode — no key binds
@@ -4031,11 +4035,11 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingQuitConfirmTimer);
         clearTimeout(pendingBulkOpenConfirmTimer);
+        clearTimeout(pendingNewWindowConfirmTimer);
         clearTimeout(pendingBulkDeleteConfirmTimer);
         clearTimeout(idleFillTimer);
         cleanupFontSizing();
         container.removeEventListener("keydown", handleKey);
-        clearTimeout(pendingNewWindowConfirmTimer);
         cmdInputEl.removeEventListener("keydown", handleCommandInputKey);
       }
     };
@@ -5319,7 +5323,10 @@ window.VimscopePicker = (function () {
       if (result[BOOKMARK_TABS_MODE_KEY] === "folderPicker") bookmarkTabsMode = "folderPicker";
     });
     let folderNameMode = false;
-    let folderNameTargets = [];
+    // What Enter in the folder-name bar does with the typed name — set by
+    // whichever key opened it (B with a selection, or b/Ctrl+B/ZZ with the
+    // ask-for-a-name setting on).
+    let folderNameSubmit = null;
 
     function startBookmarkTabs() {
       const targets = getActionTargets().filter((t) => t.url);
@@ -5337,7 +5344,7 @@ window.VimscopePicker = (function () {
         bookmarkTabs(targets, null);
         return;
       }
-      folderNameTargets = targets;
+      folderNameSubmit = (name) => bookmarkTabs(targets, name);
       folderNameMode = true;
       folderNameInputEl.value = "";
       // The bar sits over the status line (same as every other prompt
@@ -5351,7 +5358,7 @@ window.VimscopePicker = (function () {
 
     function exitFolderNameMode() {
       folderNameMode = false;
-      folderNameTargets = [];
+      folderNameSubmit = null;
       folderNameBarEl.style.display = "none";
       container.focus();
     }
@@ -5362,14 +5369,87 @@ window.VimscopePicker = (function () {
         event.preventDefault();
         const name = folderNameInputEl.value.trim();
         if (!name) return;
-        const targets = folderNameTargets;
+        const submit = folderNameSubmit;
         exitFolderNameMode();
-        bookmarkTabs(targets, name);
+        if (submit) submit(name);
       } else if (event.key === "Escape") {
         event.preventDefault();
         exitFolderNameMode();
         renderList();
       }
+    }
+
+    // b / Ctrl+B / ZZ — bookmark every tab in this window, every tab in
+    // every window, or every tab here and then start over in a fresh
+    // window (ZZ, vim's save-and-quit). background.js's
+    // vimscope:bookmark_session does the work: one new folder under Other
+    // bookmarks, a subfolder per window for Ctrl+B. The folder is named
+    // with a sortable local timestamp, straight away — or, with the
+    // options page's ask-for-a-name setting, in the folder-name bar first,
+    // prefilled with that name.
+    let sessionAskName = false;
+    chrome.storage.local.get(SESSION_BOOKMARK_ASK_NAME_KEY).then((result) => {
+      sessionAskName = !!result[SESSION_BOOKMARK_ASK_NAME_KEY];
+    });
+    let pendingZ = false;
+    let pendingZTimer = null;
+
+    function sessionFolderName(kind) {
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      return `${kind === "all" ? "All windows" : "Tabs"} ${stamp}`;
+    }
+
+    function startSessionBookmark(kind) {
+      const name = sessionFolderName(kind);
+      if (!sessionAskName) {
+        saveSession(kind, name);
+        return;
+      }
+      folderNameSubmit = (typed) => saveSession(kind, typed);
+      folderNameMode = true;
+      folderNameInputEl.value = name;
+      folderNameInputEl.placeholder = "Folder name";
+      folderNameBarEl.style.display = "flex";
+      folderNameInputEl.focus();
+      folderNameInputEl.select();
+      statusEl.textContent = {
+        window: "Vimscope — name the folder for every tab in this window · Enter saves · Esc cancels",
+        all: "Vimscope — name the folder for every tab in every window · Enter saves · Esc cancels",
+        restart: "Vimscope — name the folder, then this window closes and a fresh one opens · Enter saves · Esc cancels"
+      }[kind];
+    }
+
+    function saveSession(kind, folderName) {
+      const message = {
+        type: "vimscope:bookmark_session",
+        scope: kind === "all" ? "all" : "window",
+        windowId: launchWindowId,
+        folderName,
+        restart: kind === "restart"
+      };
+      statusEl.textContent = kind === "restart" ? "Vimscope — bookmarking, then starting fresh…" : "Vimscope — bookmarking…";
+      chrome.runtime.sendMessage(message, (response) => {
+        if (destroyed) return;
+        if (kind === "restart") {
+          // This window is gone (an overlay picker went with it); a popup
+          // picker is still open over nothing, so close it too.
+          onRequestClose();
+          return;
+        }
+        bookmarksFlatCache = null;
+        renderList();
+        if (!response || !response.ok) {
+          statusEl.textContent = "Vimscope — bookmarking failed";
+        } else if (!response.count) {
+          statusEl.textContent = "Vimscope — nothing to bookmark (only blank tabs)";
+        } else {
+          statusEl.textContent = `Vimscope — bookmarked ${response.count} tab${response.count === 1 ? "" : "s"}${
+            response.windows > 1 ? ` from ${response.windows} windows` : ""
+          } into "${response.folderTitle}" in Other bookmarks`;
+        }
+      });
     }
 
     // Same apply_bookmark_ops message bookmarks mode's :w uses — a
@@ -6028,6 +6108,19 @@ window.VimscopePicker = (function () {
         return;
       }
 
+      // ZZ — see startSessionBookmark(). Anything but a second Z cancels.
+      if (pendingZ) {
+        pendingZ = false;
+        clearTimeout(pendingZTimer);
+        if (event.key === "Z") {
+          event.preventDefault();
+          startSessionBookmark("restart");
+        } else {
+          renderList();
+        }
+        return;
+      }
+
       // d/y operator+motion: dd/yy (whole cursor row), d{n}j/y{n}j and
       // d{n}k/y{n}k (n rows down/up inclusive of cursor, n defaulting to 1),
       // dgg/ygg (cursor to top inclusive) — mirrors vim's own operator+motion
@@ -6148,6 +6241,11 @@ window.VimscopePicker = (function () {
         toggleAllWindowsView();
         return;
       }
+      if (event.ctrlKey && event.key === "b") {
+        event.preventDefault();
+        startSessionBookmark("all");
+        return;
+      }
       if (event.shiftKey && /^Digit[1-9]$/.test(event.code)) {
         event.preventDefault();
         jumpToWindowHeader(Number(event.code.slice(5)));
@@ -6212,6 +6310,22 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           handlePaste("before");
           break;
+        case "b":
+          event.preventDefault();
+          startSessionBookmark("window");
+          break;
+        case "Z": {
+          event.preventDefault();
+          pendingZ = true;
+          clearTimeout(pendingZTimer);
+          pendingZTimer = setTimeout(() => {
+            pendingZ = false;
+            if (!destroyed) renderList();
+          }, CHORD_TIMEOUT_MS * 3);
+          const again = keyTranslator.keymap?.saveAndRestart || "Z";
+          statusEl.textContent = `Vimscope — ${again} again: bookmark every tab here, close this window and start fresh · any other key cancels`;
+          break;
+        }
         case "B":
           event.preventDefault();
           startBookmarkTabs();
@@ -6389,6 +6503,7 @@ window.VimscopePicker = (function () {
         keyTranslator.dispose();
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
+        clearTimeout(pendingZTimer);
         clearTimeout(pendingBulkCloseConfirmTimer);
         clearTimeout(liveRefreshTimer);
         cleanupFontSizing();

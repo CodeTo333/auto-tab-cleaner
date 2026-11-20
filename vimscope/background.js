@@ -260,6 +260,14 @@ async function undoRestoreMode(tabCount) {
     : result[UNDO_RESTORE_MODE_KEY] || DEFAULT_UNDO_RESTORE_MODE;
 }
 
+// "Other bookmarks" — Chromium's id "2"; falls back to the second (or
+// first) root folder if this profile's tree is shaped differently.
+async function otherBookmarksId() {
+  const [root] = await chrome.bookmarks.getTree();
+  const roots = root.children || [];
+  return (roots.find((r) => r.id === "2") || roots[1] || roots[0]).id;
+}
+
 // Recreates one closed tab (as recorded by vimscope:close_tabs etc.) with
 // the given strategy.
 async function reopenTab(t, mode) {
@@ -472,6 +480,59 @@ async function handleMessage(message, sender) {
       // The window's active tab loads regardless (and can't be discarded).
       for (const tab of created) if (!tab.active) afterCreate(tab.id, mode);
       return { ok: true, windowId: win.id };
+    }
+
+    // Tabs mode's b / Ctrl+B / ZZ — bookmark every tab in one window
+    // (scope "window") or in every normal window (scope "all") into one
+    // new folder under Other bookmarks, with a subfolder per window when
+    // there's more than one. Blank new-tab pages and Vimscope's own pages
+    // are skipped; a cached placeholder is bookmarked as its real page.
+    // restart (ZZ): then open a fresh window and close this one — recorded
+    // as a window_close, so u in the picker brings it back.
+    case "vimscope:bookmark_session": {
+      const windows =
+        message.scope === "all"
+          ? await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] })
+          : [await chrome.windows.get(message.windowId, { populate: true })];
+      const ownPrefix = chrome.runtime.getURL("");
+      const worthKeeping = (url) =>
+        url && url !== "about:blank" && !/^(chrome|brave|edge):\/\/newtab\/?$/i.test(url) && !url.startsWith(ownPrefix);
+      const perWindow = windows
+        .map((w) => ({
+          id: w.id,
+          tabs: (w.tabs || [])
+            .slice()
+            .sort((a, b) => a.index - b.index)
+            .map((t) => ({ url: unwrapLazyUrl(t.pendingUrl || t.url), title: t.title }))
+            .filter((t) => worthKeeping(t.url))
+        }))
+        .filter((w) => w.tabs.length);
+      let count = 0;
+      let folderTitle = null;
+      if (perWindow.length) {
+        const parentId = await otherBookmarksId();
+        const folder = await chrome.bookmarks.create({ parentId, title: message.folderName });
+        folderTitle = folder.title;
+        for (const [i, w] of perWindow.entries()) {
+          const target =
+            perWindow.length > 1 ? (await chrome.bookmarks.create({ parentId: folder.id, title: `Window ${i + 1}` })).id : folder.id;
+          for (const t of w.tabs) {
+            await chrome.bookmarks.create({ parentId: target, title: t.title || t.url, url: t.url });
+            count++;
+          }
+        }
+      }
+      if (message.restart) {
+        const old = windows[0];
+        const closing = (old.tabs || [])
+          .slice()
+          .sort((a, b) => a.index - b.index)
+          .map((t) => ({ url: t.url, title: t.title, pinned: t.pinned }));
+        await chrome.windows.create({ focused: true });
+        await chrome.windows.remove(old.id);
+        await recordAction({ type: "window_close", tabs: closing });
+      }
+      return { ok: true, count, folderTitle, windows: perWindow.length };
     }
 
     // The browser-level shortcuts (manifest "commands": Ctrl+Shift+K and
