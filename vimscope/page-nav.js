@@ -771,8 +771,8 @@
     if (response?.ok) showHud(response.muted ? "Tab muted" : "Tab unmuted");
   }
 
-  // ZZ / Ctrl+B (and the unbound "this window" action) — the same
-  // vimscope:bookmark_session tabs mode's b / Ctrl+B / ZZ send, with the
+  // ZZ / ZX / Ctrl+B (and the unbound "this window" action) — the same
+  // vimscope:bookmark_session tabs mode's b / Ctrl+B / ZZ / ZX send, with the
   // same timestamp folder name and the same "ask for the name first"
   // setting (options.html), asked here in the find bar.
   const SESSION_BOOKMARK_ASK_NAME_KEY = "vimscopeSessionBookmarkAskName";
@@ -788,16 +788,17 @@
     const name = sessionFolderName(kind);
     const result = await chrome.storage.local.get(SESSION_BOOKMARK_ASK_NAME_KEY);
     if (!result[SESSION_BOOKMARK_ASK_NAME_KEY]) return saveSession(kind, name);
-    startPrompt(kind === "restart" ? "folder (then start fresh):" : "folder:", name, (typed) => saveSession(kind, typed));
+    startPrompt(kind === "restart" ? "folder (then start fresh):" : kind === "close" ? "folder (then close):" : "folder:", name, (typed) => saveSession(kind, typed));
   }
 
   async function saveSession(kind, folderName) {
-    showHud(kind === "restart" ? "Bookmarking, then starting fresh…" : "Bookmarking…", true);
+    showHud(kind === "restart" ? "Bookmarking, then starting fresh…" : kind === "close" ? "Bookmarking, then closing…" : "Bookmarking…", true);
     const response = await send({
       type: "vimscope:bookmark_session",
       scope: kind === "all" ? "all" : "window",
       folderName,
-      restart: kind === "restart"
+      restart: kind === "restart",
+      close: kind === "close"
     });
     // After a restart this tab is gone along with its window.
     if (!response || !response.ok) showHud("Bookmarking failed");
@@ -1218,6 +1219,7 @@
     toggleMute: () => toggleMute(),
     searchTabs: () => vomnibar({ mode: "tabs" }),
     saveAndRestart: () => startSessionBookmark("restart"),
+    saveAndClose: () => startSessionBookmark("close"),
     bookmarkAllWindows: () => startSessionBookmark("all"),
     bookmarkWindow: () => startSessionBookmark("window"),
     openUrlNewTab: () => vomnibar({ mode: "omni", newTab: true }),

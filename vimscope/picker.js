@@ -5379,9 +5379,10 @@ window.VimscopePicker = (function () {
       }
     }
 
-    // b / Ctrl+B / ZZ — bookmark every tab in this window, every tab in
-    // every window, or every tab here and then start over in a fresh
-    // window (ZZ, vim's save-and-quit). background.js's
+    // b / Ctrl+B / ZZ / ZX — bookmark every tab in this window, every tab
+    // in every window, every tab here and then start over in a fresh
+    // window (ZZ, vim's save-and-quit), or every tab here and then just
+    // close this window (ZX). background.js's
     // vimscope:bookmark_session does the work: one new folder (end of the
     // Bookmarks bar by default, or Other bookmarks — an options-page
     // setting), a subfolder per window for Ctrl+B. The folder is named
@@ -5418,7 +5419,8 @@ window.VimscopePicker = (function () {
       statusEl.textContent = {
         window: "Vimscope — name the folder for every tab in this window · Enter saves · Esc cancels",
         all: "Vimscope — name the folder for every tab in every window · Enter saves · Esc cancels",
-        restart: "Vimscope — name the folder, then this window closes and a fresh one opens · Enter saves · Esc cancels"
+        restart: "Vimscope — name the folder, then this window closes and a fresh one opens · Enter saves · Esc cancels",
+        close: "Vimscope — name the folder, then this window closes · Enter saves · Esc cancels"
       }[kind];
     }
 
@@ -5428,12 +5430,14 @@ window.VimscopePicker = (function () {
         scope: kind === "all" ? "all" : "window",
         windowId: launchWindowId,
         folderName,
-        restart: kind === "restart"
+        restart: kind === "restart",
+        close: kind === "close"
       };
-      statusEl.textContent = kind === "restart" ? "Vimscope — bookmarking, then starting fresh…" : "Vimscope — bookmarking…";
+      statusEl.textContent =
+        kind === "restart" ? "Vimscope — bookmarking, then starting fresh…" : kind === "close" ? "Vimscope — bookmarking, then closing…" : "Vimscope — bookmarking…";
       chrome.runtime.sendMessage(message, (response) => {
         if (destroyed) return;
-        if (kind === "restart") {
+        if (kind === "restart" || kind === "close") {
           // This window is gone (an overlay picker went with it); a popup
           // picker is still open over nothing, so close it too.
           onRequestClose();
@@ -6116,6 +6120,9 @@ window.VimscopePicker = (function () {
         if (event.key === "Z") {
           event.preventDefault();
           startSessionBookmark("restart");
+        } else if (event.key === "X") {
+          event.preventDefault();
+          startSessionBookmark("close");
         } else {
           renderList();
         }
@@ -6324,7 +6331,10 @@ window.VimscopePicker = (function () {
             if (!destroyed) renderList();
           }, CHORD_TIMEOUT_MS * 3);
           const again = keyTranslator.keymap?.saveAndRestart || "Z";
-          statusEl.textContent = `Vimscope — ${again} again: bookmark every tab here, close this window and start fresh · any other key cancels`;
+          const closeKey = keyTranslator.keymap?.saveAndClose ?? "X";
+          statusEl.textContent = `Vimscope — ${again} again: bookmark every tab here, close this window and start fresh${
+            closeKey ? ` · ${closeKey}: bookmark every tab here and close this window` : ""
+          } · any other key cancels`;
           break;
         }
         case "B":

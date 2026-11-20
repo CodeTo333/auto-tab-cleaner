@@ -60,6 +60,7 @@
     { group: "Tabs", name: "toggleMute", label: "Mute / unmute this tab", key: "Ctrl+M" },
     { group: "Tabs", name: "searchTabs", label: "Search open tabs (vomnibar)", key: "T" },
     { group: "Tabs", name: "saveAndRestart", label: "ZZ: bookmark every tab in this window, then close it and start fresh", key: "Z Z" },
+    { group: "Tabs", name: "saveAndClose", label: "ZX: bookmark every tab in this window, then close it", key: "Z X" },
     { group: "Tabs", name: "bookmarkAllWindows", label: "Bookmark every tab in every window", key: "Ctrl+B" },
     { group: "Tabs", name: "bookmarkWindow", label: "Bookmark every tab in this window", key: "" },
     { group: "Vomnibar", name: "openUrlNewTab", label: "Open a URL, bookmark or history entry in a new tab", key: "O" },

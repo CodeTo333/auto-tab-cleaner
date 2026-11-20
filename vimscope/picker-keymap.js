@@ -57,6 +57,7 @@
       { group: "Editing", name: "bookmarkWindow", label: "Bookmark every tab in this window (new timestamped folder)", key: "b" },
       { group: "Editing", name: "bookmarkAllWindows", label: "Bookmark every tab in every window (new timestamped folder)", key: "Ctrl+B" },
       { group: "Editing", name: "saveAndRestart", label: "ZZ: bookmark every tab here, then close this window and start fresh", key: "Z" },
+      { group: "Editing", name: "saveAndClose", label: "ZX (Z, then this key): bookmark every tab here, then close this window", key: "X" },
       { group: "Editing", name: "undo", label: "Undo", key: "u" },
       { group: "Editing", name: "redo", label: "Redo", key: "Ctrl+R" },
       { group: "New tabs", name: "insertReplace", label: "Change the hovered tab's URL", key: "i" },

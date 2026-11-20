@@ -207,21 +207,22 @@
 
   <label>
     <input type="checkbox" id="session-bookmark-ask-name" />
-    <span>Ask for the folder name before bookmarking every tab (<code>b</code> / <code>Ctrl+B</code> / <code>ZZ</code>)</span>
+    <span>Ask for the folder name before bookmarking every tab (<code>b</code> / <code>Ctrl+B</code> / <code>ZZ</code> / <code>ZX</code>)</span>
   </label>
   <p class="hint">
     Off by default. In tabs mode, <code>b</code> bookmarks every tab in this window,
-    <code>Ctrl+B</code> every tab in every window (a subfolder per window), and <code>ZZ</code>
-    bookmarks every tab here, then closes this window and opens a fresh one (<code>u</code> in
-    the picker brings the old window back). <code>ZZ</code> and <code>Ctrl+B</code> work on the
-    page too, without the picker open. Each goes into a new folder named with the date and time
+    <code>Ctrl+B</code> every tab in every window (a subfolder per window), <code>ZZ</code>
+    bookmarks every tab here, then closes this window and opens a fresh one, and <code>ZX</code>
+    bookmarks every tab here and just closes this window (a fresh one opens only if it was your
+    last). <code>u</code> in the picker brings a closed window back. <code>ZZ</code>,
+    <code>ZX</code> and <code>Ctrl+B</code> work on the page too, without the picker open. Each goes into a new folder named with the date and time
     — e.g. <code>Tabs 2026-11-18 14:32</code> — straight away. Turn this on to see that name
     first and edit it (<code>Enter</code> saves, <code>Esc</code> cancels). Blank new-tab pages
     aren't bookmarked.
   </p>
 
   <label class="row">
-    <span>Where <code>b</code> / <code>Ctrl+B</code> / <code>ZZ</code> put the folder:</span>
+    <span>Where <code>b</code> / <code>Ctrl+B</code> / <code>ZZ</code> / <code>ZX</code> put the folder:</span>
     <select id="session-bookmark-location">
       <option value="bar">End of Bookmarks bar</option>
       <option value="other">Other bookmarks</option>

@@ -511,14 +511,14 @@ async function handleMessage(message, sender) {
       return { ok: true, windowId: win.id };
     }
 
-    // Tabs mode's b / Ctrl+B / ZZ — bookmark every tab in one window
+    // Tabs mode's b / Ctrl+B / ZZ / ZX — bookmark every tab in one window
     // (scope "window") or in every normal window (scope "all") into one
-    // new folder (Bookmarks bar by default — sessionBookmarkParent()), with a subfolder per window when
-    // there's more than one. Blank new-tab pages and Vimscope's own pages
+    // new folder (Bookmarks bar by default — sessionBookmarkParent()),
+    // with a subfolder per window when there's more than one. Blank new-tab pages and Vimscope's own pages
     // are skipped; a cached placeholder is bookmarked as its real page.
     // restart (ZZ): then open a fresh window and close this one — recorded
     // as a window_close, so u in the picker brings it back.
-    // Page navigation's ZZ / Ctrl+B send this too, without a windowId —
+    // Page navigation's ZZ / ZX / Ctrl+B send this too, without a windowId —
     // the sending tab's window is the one meant.
     case "vimscope:bookmark_session": {
       const windowId = message.windowId ?? sender.tab?.windowId;
@@ -558,10 +558,13 @@ async function handleMessage(message, sender) {
           }
         }
       }
-      if (message.restart) {
+      // close (ZX): the same, minus the fresh window — unless this is the
+      // last normal window, where closing it would quit the browser.
+      if (message.restart || message.close) {
         const old = windows[0];
         const closing = windowCloseTabs(old.tabs);
-        await chrome.windows.create({ focused: true });
+        const others = (await chrome.windows.getAll({ windowTypes: ["normal"] })).filter((w) => w.id !== old.id);
+        if (message.restart || !others.length) await chrome.windows.create({ focused: true });
         await closeWindowQuietly(old.id);
         await recordAction({ type: "window_close", tabs: closing });
       }
