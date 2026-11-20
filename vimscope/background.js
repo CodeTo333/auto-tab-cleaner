@@ -260,12 +260,19 @@ async function undoRestoreMode(tabCount) {
     : result[UNDO_RESTORE_MODE_KEY] || DEFAULT_UNDO_RESTORE_MODE;
 }
 
-// "Other bookmarks" — Chromium's id "2"; falls back to the second (or
-// first) root folder if this profile's tree is shaped differently.
-async function otherBookmarksId() {
+// Where b / Ctrl+B / ZZ put their folder — options.html, "bar" (the
+// default) or "other". Bookmarks bar is Chromium's id "1", Other
+// bookmarks "2"; falls back by position if this profile's tree is shaped
+// differently.
+const SESSION_BOOKMARK_LOCATION_KEY = "vimscopeSessionBookmarkLocation";
+
+async function sessionBookmarkParent() {
+  const result = await chrome.storage.local.get(SESSION_BOOKMARK_LOCATION_KEY);
+  const other = result[SESSION_BOOKMARK_LOCATION_KEY] === "other";
   const [root] = await chrome.bookmarks.getTree();
   const roots = root.children || [];
-  return (roots.find((r) => r.id === "2") || roots[1] || roots[0]).id;
+  const node = other ? roots.find((r) => r.id === "2") || roots[1] || roots[0] : roots.find((r) => r.id === "1") || roots[0];
+  return { id: node.id, name: other ? "Other bookmarks" : "the Bookmarks bar" };
 }
 
 // Recreates one closed tab (as recorded by vimscope:close_tabs etc.) with
@@ -484,7 +491,7 @@ async function handleMessage(message, sender) {
 
     // Tabs mode's b / Ctrl+B / ZZ — bookmark every tab in one window
     // (scope "window") or in every normal window (scope "all") into one
-    // new folder under Other bookmarks, with a subfolder per window when
+    // new folder (Bookmarks bar by default — sessionBookmarkParent()), with a subfolder per window when
     // there's more than one. Blank new-tab pages and Vimscope's own pages
     // are skipped; a cached placeholder is bookmarked as its real page.
     // restart (ZZ): then open a fresh window and close this one — recorded
@@ -509,8 +516,11 @@ async function handleMessage(message, sender) {
         .filter((w) => w.tabs.length);
       let count = 0;
       let folderTitle = null;
+      let locationName = null;
       if (perWindow.length) {
-        const parentId = await otherBookmarksId();
+        const parent = await sessionBookmarkParent();
+        const parentId = parent.id;
+        locationName = parent.name;
         const folder = await chrome.bookmarks.create({ parentId, title: message.folderName });
         folderTitle = folder.title;
         for (const [i, w] of perWindow.entries()) {
@@ -532,7 +542,7 @@ async function handleMessage(message, sender) {
         await chrome.windows.remove(old.id);
         await recordAction({ type: "window_close", tabs: closing });
       }
-      return { ok: true, count, folderTitle, windows: perWindow.length };
+      return { ok: true, count, folderTitle, locationName, windows: perWindow.length };
     }
 
     // The browser-level shortcuts (manifest "commands": Ctrl+Shift+K and

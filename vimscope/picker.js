@@ -5382,8 +5382,9 @@ window.VimscopePicker = (function () {
     // b / Ctrl+B / ZZ — bookmark every tab in this window, every tab in
     // every window, or every tab here and then start over in a fresh
     // window (ZZ, vim's save-and-quit). background.js's
-    // vimscope:bookmark_session does the work: one new folder under Other
-    // bookmarks, a subfolder per window for Ctrl+B. The folder is named
+    // vimscope:bookmark_session does the work: one new folder (end of the
+    // Bookmarks bar by default, or Other bookmarks — an options-page
+    // setting), a subfolder per window for Ctrl+B. The folder is named
     // with a sortable local timestamp, straight away — or, with the
     // options page's ask-for-a-name setting, in the folder-name bar first,
     // prefilled with that name.
@@ -5447,7 +5448,7 @@ window.VimscopePicker = (function () {
         } else {
           statusEl.textContent = `Vimscope — bookmarked ${response.count} tab${response.count === 1 ? "" : "s"}${
             response.windows > 1 ? ` from ${response.windows} windows` : ""
-          } into "${response.folderTitle}" in Other bookmarks`;
+          } into "${response.folderTitle}" in ${response.locationName}`;
         }
       });
     }

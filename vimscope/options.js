@@ -558,6 +558,15 @@ sessionBookmarkAskNameCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [SESSION_BOOKMARK_ASK_NAME_KEY]: sessionBookmarkAskNameCheckbox.checked });
 });
 
+const SESSION_BOOKMARK_LOCATION_KEY = "vimscopeSessionBookmarkLocation";
+const sessionBookmarkLocationSelect = document.getElementById("session-bookmark-location");
+chrome.storage.local.get(SESSION_BOOKMARK_LOCATION_KEY).then((result) => {
+  sessionBookmarkLocationSelect.value = result[SESSION_BOOKMARK_LOCATION_KEY] === "other" ? "other" : "bar";
+});
+sessionBookmarkLocationSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [SESSION_BOOKMARK_LOCATION_KEY]: sessionBookmarkLocationSelect.value });
+});
+
 const BOOKMARK_TABS_MODE_KEY = "vimscopeBookmarkTabsMode";
 const bookmarkTabsModeSelect = document.getElementById("bookmark-tabs-mode");
 chrome.storage.local.get(BOOKMARK_TABS_MODE_KEY).then((result) => {

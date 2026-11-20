@@ -809,6 +809,8 @@ User presses hotkey
   - `ZZ` (`saveAndRestart`; vim's save-and-quit, a `Z` prefix so one stray key can't close a window) bookmarks this window's tabs, opens a fresh window, closes this one, and records a `window_close` so `u` can bring it back.
   - All three go through new `vimscope:bookmark_session`: one folder under Other bookmarks (id "2", so repeated session saves don't fill the Bookmarks bar), named `Tabs YYYY-MM-DD HH:MM` / `All windows …`. New-tab pages and Vimscope's own pages are skipped, and cached placeholders are saved as their real page.
   - Options-page `vimscopeSessionBookmarkAskName` (default off) shows that name in the folder-name bar first, editable; B's bar now takes a submit callback so both share it.
+- **2026-11-19, at request**: fixes and follow-ups to the above.
+  - The session folder now goes at the end of the Bookmarks bar by default (*changed at request*; it was Other bookmarks). Options-page `vimscopeSessionBookmarkLocation` (`bar`/`other`) switches it, and the status/HUD messages name where it went.
 
 ## 14. Still Open
 
