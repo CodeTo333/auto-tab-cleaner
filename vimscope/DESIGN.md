@@ -811,6 +811,7 @@ User presses hotkey
   - Options-page `vimscopeSessionBookmarkAskName` (default off) shows that name in the folder-name bar first, editable; B's bar now takes a submit callback so both share it.
 - **2026-11-19, at request**: fixes and follow-ups to the above.
   - The session folder now goes at the end of the Bookmarks bar by default (*changed at request*; it was Other bookmarks). Options-page `vimscopeSessionBookmarkLocation` (`bar`/`other`) switches it, and the status/HUD messages name where it went.
+  - `ZZ` and `Ctrl+B` also work on the page, as page-nav actions `saveAndRestart`/`bookmarkAllWindows`. `bookmarkWindow` is there too, unbound by default, since bare `b` opens the bookmark picker. `vimscope:bookmark_session` falls back to the sender tab's window when no `windowId` is sent. With the ask-name setting on, the page asks in the find bar, which takes a prompt mode for this (`startPrompt()`).
 
 ## 14. Still Open
 

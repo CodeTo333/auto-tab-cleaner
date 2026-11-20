@@ -771,6 +771,43 @@
     if (response?.ok) showHud(response.muted ? "Tab muted" : "Tab unmuted");
   }
 
+  // ZZ / Ctrl+B (and the unbound "this window" action) — the same
+  // vimscope:bookmark_session tabs mode's b / Ctrl+B / ZZ send, with the
+  // same timestamp folder name and the same "ask for the name first"
+  // setting (options.html), asked here in the find bar.
+  const SESSION_BOOKMARK_ASK_NAME_KEY = "vimscopeSessionBookmarkAskName";
+
+  function sessionFolderName(kind) {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return `${kind === "all" ? "All windows" : "Tabs"} ${stamp}`;
+  }
+
+  async function startSessionBookmark(kind) {
+    const name = sessionFolderName(kind);
+    const result = await chrome.storage.local.get(SESSION_BOOKMARK_ASK_NAME_KEY);
+    if (!result[SESSION_BOOKMARK_ASK_NAME_KEY]) return saveSession(kind, name);
+    startPrompt(kind === "restart" ? "folder (then start fresh):" : "folder:", name, (typed) => saveSession(kind, typed));
+  }
+
+  async function saveSession(kind, folderName) {
+    showHud(kind === "restart" ? "Bookmarking, then starting fresh…" : "Bookmarking…", true);
+    const response = await send({
+      type: "vimscope:bookmark_session",
+      scope: kind === "all" ? "all" : "window",
+      folderName,
+      restart: kind === "restart"
+    });
+    // After a restart this tab is gone along with its window.
+    if (!response || !response.ok) showHud("Bookmarking failed");
+    else if (!response.count) showHud("Nothing to bookmark (only blank tabs)");
+    else
+      showHud(
+        `Bookmarked ${response.count} tab${response.count === 1 ? "" : "s"}${response.windows > 1 ? ` from ${response.windows} windows` : ""} into "${response.folderTitle}" in ${response.locationName}`
+      );
+  }
+
   function vomnibar(options) {
     globalThis.VimscopeVomnibar?.open(options);
   }
@@ -790,6 +827,10 @@
   let findInput = null;
   let findCount = null;
   let findBarOpen = false;
+  let findPrefix = null;
+  // Set while the bar is borrowed as a one-line prompt (ZZ / Ctrl+B's
+  // folder name) instead of finding: Enter hands it the text.
+  let promptSubmit = null;
   let find = null; // { query, ranges, index }
 
   function highlightsSupported() {
@@ -833,10 +874,13 @@
     const prefix = document.createElement("span");
     prefix.className = "prefix";
     prefix.textContent = "find:";
+    findPrefix = prefix;
     findInput = document.createElement("input");
     findInput.spellcheck = false;
     findInput.autocomplete = "off";
-    findInput.addEventListener("input", () => runFind(findInput.value));
+    findInput.addEventListener("input", () => {
+      if (!promptSubmit) runFind(findInput.value);
+    });
     findCount = document.createElement("span");
     findCount.className = "count";
     bar.append(prefix, findInput, findCount);
@@ -920,6 +964,8 @@
 
   function startFind() {
     ensureFindBar();
+    promptSubmit = null;
+    findPrefix.textContent = "find:";
     findHost.style.display = "block";
     findBarOpen = true;
     findInput.value = "";
@@ -927,10 +973,29 @@
     findInput.focus();
   }
 
+  function startPrompt(label, value, onSubmit) {
+    ensureFindBar();
+    promptSubmit = onSubmit;
+    findPrefix.textContent = label;
+    findHost.style.display = "block";
+    findBarOpen = true;
+    findInput.value = value;
+    findCount.textContent = "Enter saves · Esc cancels";
+    findInput.focus();
+    findInput.select();
+  }
+
   function closeFindBar(keep) {
     findBarOpen = false;
     findHost.style.display = "none";
     findInput.blur();
+    if (promptSubmit) {
+      const submit = promptSubmit;
+      promptSubmit = null;
+      const text = findInput.value.trim();
+      if (keep && text) submit(text);
+      return;
+    }
     if (keep && find && find.ranges.length) {
       selectFindMatch();
       // On a link, focus it too, so Enter follows it (as in Vimium).
@@ -1152,6 +1217,9 @@
     restoreTab: (n) => send({ type: "vimscope:restore_tab", count: n }),
     toggleMute: () => toggleMute(),
     searchTabs: () => vomnibar({ mode: "tabs" }),
+    saveAndRestart: () => startSessionBookmark("restart"),
+    bookmarkAllWindows: () => startSessionBookmark("all"),
+    bookmarkWindow: () => startSessionBookmark("window"),
     openUrlNewTab: () => vomnibar({ mode: "omni", newTab: true }),
     openBookmarkNewTab: () => vomnibar({ mode: "bookmarks", newTab: true }),
     searchHistory: () => vomnibar({ mode: "history", newTab: true }),

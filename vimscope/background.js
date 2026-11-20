@@ -496,11 +496,15 @@ async function handleMessage(message, sender) {
     // are skipped; a cached placeholder is bookmarked as its real page.
     // restart (ZZ): then open a fresh window and close this one — recorded
     // as a window_close, so u in the picker brings it back.
+    // Page navigation's ZZ / Ctrl+B send this too, without a windowId —
+    // the sending tab's window is the one meant.
     case "vimscope:bookmark_session": {
+      const windowId = message.windowId ?? sender.tab?.windowId;
+      if (message.scope !== "all" && windowId == null) return { ok: false };
       const windows =
         message.scope === "all"
           ? await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] })
-          : [await chrome.windows.get(message.windowId, { populate: true })];
+          : [await chrome.windows.get(windowId, { populate: true })];
       const ownPrefix = chrome.runtime.getURL("");
       const worthKeeping = (url) =>
         url && url !== "about:blank" && !/^(chrome|brave|edge):\/\/newtab\/?$/i.test(url) && !url.startsWith(ownPrefix);
