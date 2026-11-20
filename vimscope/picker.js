@@ -3209,7 +3209,36 @@ window.VimscopePicker = (function () {
       cmdInputEl.value = "";
       cmdBarEl.style.display = "flex";
       cmdInputEl.focus();
+      const CC = globalThis.VimscopeCustomCommands;
+      if (CC) {
+        if (!bookmarksCompleter) {
+          bookmarksCompleter = CC.createCompleter({
+            input: cmdInputEl,
+            anchor: cmdBarEl,
+            getCommands: () => bookmarksCustomCommands,
+            extra: BOOKMARKS_EX_COMMANDS,
+            isActive: () => cmdMode === "command" && cmdBarEl.style.display !== "none"
+          });
+        }
+        CC.load().then((list) => {
+          bookmarksCustomCommands = list;
+          bookmarksCompleter.update();
+        });
+        bookmarksCompleter.update();
+      }
     }
+
+    // : completion (custom-commands.js) — this mode's own commands first,
+    // then custom commands and steps, which run against the tab this
+    // picker was opened on (background.js's runCustomCommand()).
+    const BOOKMARKS_EX_COMMANDS = [
+      { name: "w", detail: "save changes" },
+      { name: "wq", detail: "save and close" },
+      { name: "q", detail: "close" },
+      { name: "q!", detail: "close, discarding changes" }
+    ];
+    let bookmarksCompleter = null;
+    let bookmarksCustomCommands = [];
 
     // i — creates a new, empty bookmark folder at the cursor position in
     // the current folder, named from a quick prompt. Reuses the same
@@ -3237,6 +3266,7 @@ window.VimscopePicker = (function () {
 
     function exitCommandMode() {
       cmdBarEl.style.display = "none";
+      bookmarksCompleter?.hide();
       container.focus();
     }
 
@@ -3304,7 +3334,15 @@ window.VimscopePicker = (function () {
       } else if (cmd === "q!") {
         onRequestClose();
       } else if (cmd) {
-        setStatusOverride(`Unknown command: :${cmd}`);
+        setStatusOverride(`Running :${cmd}…`);
+        chrome.runtime.sendMessage({ type: "vimscope:run_custom_command", line: cmd, windowId }, (response) => {
+          if (destroyed || !response) return;
+          setStatusOverride(
+            response.ok
+              ? `:${cmd} done (${response.ran} step${response.ran === 1 ? "" : "s"})`
+              : `:${cmd} failed — ${response.error || "unknown error"}`
+          );
+        });
       }
     }
 
@@ -3340,6 +3378,10 @@ window.VimscopePicker = (function () {
 
     function handleCommandInputKey(event) {
       event.stopPropagation();
+      if (cmdMode === "command" && bookmarksCompleter?.handleKey(event)) {
+        event.preventDefault();
+        return;
+      }
       if (cmdMode === "search" && event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
         toggleFoldersOnly();
@@ -5359,12 +5401,64 @@ window.VimscopePicker = (function () {
     function exitFolderNameMode() {
       folderNameMode = false;
       folderNameSubmit = null;
+      folderNameIsCommandLine = false;
+      folderNamePrefixEl.textContent = "New folder name:";
+      tabsCompleter?.hide();
       folderNameBarEl.style.display = "none";
       container.focus();
     }
 
+    // : — a custom command (keybindings page), or steps typed in directly
+    // (`:close-others; new-tab 2`), run by background.js against the tab
+    // this picker was opened on. Borrows the folder-name bar, with
+    // custom-commands.js's completion dropdown under it. The list updates
+    // itself as tabs open and close, so the picker stays open.
+    let folderNameIsCommandLine = false;
+    let tabsCompleter = null;
+    let customCommands = [];
+    function startCommandLine() {
+      const CC = globalThis.VimscopeCustomCommands;
+      if (!CC) return;
+      CC.load().then((list) => {
+        customCommands = list;
+        tabsCompleter?.update();
+      });
+      if (!tabsCompleter) {
+        tabsCompleter = CC.createCompleter({
+          input: folderNameInputEl,
+          anchor: folderNameBarEl,
+          getCommands: () => customCommands,
+          isActive: () => folderNameIsCommandLine
+        });
+      }
+      folderNameIsCommandLine = true;
+      folderNameSubmit = (line) => runCommandLine(line);
+      folderNameMode = true;
+      folderNamePrefixEl.textContent = ":";
+      folderNameInputEl.value = "";
+      folderNameInputEl.placeholder = "custom command or steps · Tab completes · Enter runs · Esc cancels";
+      folderNameBarEl.style.display = "flex";
+      folderNameInputEl.focus();
+      tabsCompleter.update();
+    }
+
+    function runCommandLine(line) {
+      statusEl.textContent = "Vimscope — running :" + line + "…";
+      chrome.runtime.sendMessage({ type: "vimscope:run_custom_command", line, windowId: launchWindowId }, (response) => {
+        if (destroyed) return;
+        if (!response) return;
+        statusEl.textContent = response.ok
+          ? `Vimscope — :${line} done (${response.ran} step${response.ran === 1 ? "" : "s"})`
+          : `Vimscope — :${line} failed — ${response.error || "unknown error"}`;
+      });
+    }
+
     function handleFolderNameKey(event) {
       event.stopPropagation();
+      if (folderNameIsCommandLine && tabsCompleter?.handleKey(event)) {
+        event.preventDefault();
+        return;
+      }
       if (event.key === "Enter") {
         event.preventDefault();
         const name = folderNameInputEl.value.trim();
@@ -6321,6 +6415,10 @@ window.VimscopePicker = (function () {
         case "b":
           event.preventDefault();
           startSessionBookmark("window");
+          break;
+        case ":":
+          event.preventDefault();
+          startCommandLine();
           break;
         case "Z": {
           event.preventDefault();

@@ -22,10 +22,16 @@
   // 0/$ (firstTabBare/lastTabBare) while that setting is off.
   let bindings = [];
 
+  // Custom commands (custom-commands.js) with a key — bound alongside the
+  // built-in actions, as "custom:<name>".
+  const CC = globalThis.VimscopeCustomCommands;
+  let customCommands = [];
+
   function rebuildBindings() {
     bindings = Object.entries(keymap)
       .filter(([name]) => bareTabJumps || !km.BARE_TAB_JUMP_ACTIONS.includes(name))
       .map(([name, binding]) => ({ name, tokens: km.splitBinding(binding) }))
+      .concat(customCommands.map((c) => ({ name: "custom:" + c.name, tokens: km.splitBinding(c.key) })))
       .filter((b) => b.tokens.length);
   }
 
@@ -33,7 +39,8 @@
     if (km.ENABLED_KEY in result) enabled = result[km.ENABLED_KEY] !== false;
     if (km.KEYMAP_KEY in result) keymap = km.resolveKeymap(result[km.KEYMAP_KEY]);
     if (km.BARE_TAB_JUMPS_KEY in result) bareTabJumps = result[km.BARE_TAB_JUMPS_KEY] !== false;
-    if (km.KEYMAP_KEY in result || km.BARE_TAB_JUMPS_KEY in result) rebuildBindings();
+    if (CC && CC.STORAGE_KEY in result) customCommands = CC.normalize(result[CC.STORAGE_KEY]);
+    if (km.KEYMAP_KEY in result || km.BARE_TAB_JUMPS_KEY in result || (CC && CC.STORAGE_KEY in result)) rebuildBindings();
     if (Number.isFinite(result[km.SCROLL_STEP_KEY]) && result[km.SCROLL_STEP_KEY] > 0) {
       scrollStep = result[km.SCROLL_STEP_KEY];
     }
@@ -53,7 +60,8 @@
     km.SCROLL_STEP_KEY,
     km.SMOOTH_SCROLL_KEY,
     km.HINT_CHARS_KEY,
-    km.BARE_TAB_JUMPS_KEY
+    km.BARE_TAB_JUMPS_KEY,
+    ...(CC ? [CC.STORAGE_KEY] : [])
   ];
   chrome.storage.local.get(SETTINGS_KEYS).then((result) => applySettings({ [km.KEYMAP_KEY]: undefined, ...result }));
   // Live, same as the site list — toggling this off or rebinding a key
@@ -832,6 +840,10 @@
   // Set while the bar is borrowed as a one-line prompt (ZZ / Ctrl+B's
   // folder name) instead of finding: Enter hands it the text.
   let promptSubmit = null;
+  // The : line's completion dropdown (custom-commands.js), made on first
+  // use; only active while the bar is the : line.
+  let commandCompleter = null;
+  let promptIsCommandLine = false;
   let find = null; // { query, ranges, index }
 
   function highlightsSupported() {
@@ -974,19 +986,48 @@
     findInput.focus();
   }
 
-  function startPrompt(label, value, onSubmit) {
+  function startPrompt(label, value, onSubmit, isCommandLine = false) {
     ensureFindBar();
     promptSubmit = onSubmit;
+    promptIsCommandLine = isCommandLine;
+    commandCompleter?.hide();
     findPrefix.textContent = label;
     findHost.style.display = "block";
     findBarOpen = true;
     findInput.value = value;
-    findCount.textContent = "Enter saves · Esc cancels";
+    findCount.textContent = isCommandLine ? "Tab completes · Enter runs" : "Enter saves · Esc cancels";
     findInput.focus();
     findInput.select();
+    if (isCommandLine) {
+      if (!commandCompleter && CC) {
+        commandCompleter = CC.createCompleter({
+          input: findInput,
+          anchor: findInput.closest(".bar"),
+          below: false,
+          getCommands: () => customCommands,
+          isActive: () => promptIsCommandLine && findBarOpen
+        });
+      }
+      commandCompleter?.update();
+    }
+  }
+
+  // : — runs a custom command, or steps typed in directly
+  // (`:close-others; new-tab 2`), in background.js.
+  function startCommandLine() {
+    if (!CC) return;
+    startPrompt(":", "", (line) => runCommandLine(line), true);
+  }
+
+  async function runCommandLine(line) {
+    const response = await send({ type: "vimscope:run_custom_command", line });
+    if (!response) return; // this tab closed along the way
+    if (!response.ok) showHud(response.error ? "Command failed — " + response.error : "Command failed");
   }
 
   function closeFindBar(keep) {
+    commandCompleter?.hide();
+    promptIsCommandLine = false;
     findBarOpen = false;
     findHost.style.display = "none";
     findInput.blur();
@@ -1041,6 +1082,10 @@
   function handleFindBarKey(event) {
     event.stopPropagation();
     if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    if (promptIsCommandLine && commandCompleter?.handleKey(event)) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Enter" || event.key === "Escape") {
       event.preventDefault();
       closeFindBar(event.key === "Enter");
@@ -1245,7 +1290,8 @@
       insertMode = true;
       showHud("-- INSERT -- (Esc to leave)", true);
     },
-    keymapPanel: () => openKeymapPanel()
+    keymapPanel: () => openKeymapPanel(),
+    commandLine: () => startCommandLine()
   };
 
   // ---------------------------------------------------------------------
@@ -1385,7 +1431,8 @@
     const n = count ? Math.min(parseInt(count, 10), 999) : 1;
     pending = [];
     count = "";
-    ACTION_HANDLERS[match](n, event);
+    if (match.startsWith("custom:")) runCommandLine(match.slice("custom:".length));
+    else ACTION_HANDLERS[match](n, event);
     return true;
   }
 

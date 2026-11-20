@@ -152,6 +152,52 @@
       border-color: #cba6f7;
       color: #1e1e2e;
     }
+    .cc-card {
+      border: 1px solid #45475a;
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin: 12px 0;
+    }
+    .cc-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .cc-head input.cc-name {
+      width: 12em;
+      text-align: left;
+      cursor: text;
+    }
+    .cc-card textarea.cc-steps {
+      min-height: 3.5em;
+      margin-top: 8px;
+    }
+    .cc-status {
+      font-size: 12px;
+      margin-top: 4px;
+      min-height: 1.2em;
+    }
+    .cc-status.ok {
+      color: #a6e3a1;
+    }
+    .cc-status.bad {
+      color: #f38ba8;
+    }
+    .cc-ref dl {
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: 2px 12px;
+      font-size: 12px;
+      margin: 4px 0 12px;
+    }
+    .cc-ref dt {
+      color: #89b4fa;
+    }
+    .cc-ref h3 {
+      font-size: 13px;
+      margin: 12px 0 2px;
+    }
     textarea {
       display: block;
       width: 100%;
@@ -308,6 +354,27 @@
 
   <hr />
 
+  <h2 id="custom-commands">Custom commands</h2>
+  <p class="hint">
+    Your own commands, each a list of steps run one after another — e.g. a command named
+    <code>fresh</code> with the steps <code>close-others; new-tab 2</code>. Give one a key (it
+    works on pages, like the page-navigation keys above), or run it from the <code>:</code>
+    command line on a page, in tabs mode or in bookmarks mode — names complete as you type
+    (<code>Tab</code> / <code>Shift+Tab</code>). You can also type steps straight into the
+    <code>:</code> line without saving them as a command (<code>:close-right 3; new-tab</code>).
+    Steps are separated by <code>;</code> or new lines; a step can name another custom command.
+    Steps act on the tab you ran the command from. Tabs closed by a command come back with
+    <code>u</code> in the picker. Changes save as you type.
+  </p>
+  <div id="custom-commands-list"></div>
+  <p><button type="button" id="custom-command-add">Add a command</button></p>
+  <details class="cc-ref">
+    <summary>Steps you can use</summary>
+    <div id="custom-steps-ref"></div>
+  </details>
+
+  <hr />
+
   <h2>Sites</h2>
   <p class="hint">
     Turn the page keys (the picker bindings and page navigation above) off on sites with their own single-key shortcuts (YouTube's
@@ -341,6 +408,7 @@
   <script src="site-match.js"></script>
   <script src="page-nav-keymap.js"></script>
   <script src="picker-keymap.js"></script>
+  <script src="custom-commands.js"></script>
   <script src="keybindings.js"></script>
 </body>
 </html>

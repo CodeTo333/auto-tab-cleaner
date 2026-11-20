@@ -523,3 +523,224 @@ window.addEventListener("focus", renderBrowserShortcuts);
 document.getElementById("open-shortcuts-page").addEventListener("click", () => {
   chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
 });
+
+
+// ---------------------------------------------------------------------
+// Custom commands (custom-commands.js) — named step lists, saved as you
+// type. Their keys are page-navigation-style sequences, recorded the same
+// way as the page-navigation fields above.
+const customCommands = globalThis.VimscopeCustomCommands;
+const customListEl = document.getElementById("custom-commands-list");
+let customState = [];
+let customSaveTimer = null;
+// Set while this page is the one writing, so its own storage change
+// doesn't rebuild the cards under the cursor.
+let customSaving = false;
+
+function saveCustomCommands() {
+  clearTimeout(customSaveTimer);
+  customSaveTimer = setTimeout(() => {
+    customSaving = true;
+    chrome.storage.local
+      .set({ [customCommands.STORAGE_KEY]: customState.map(({ name, steps, key }) => ({ name, steps, key })) })
+      .finally(() => setTimeout(() => (customSaving = false), 50));
+  }, 300);
+}
+
+// Key clashes with the page-navigation keys, the picker trigger keys and
+// other custom commands: the same rules as keymapWarnings() — a binding
+// that's equal to, or starts with, another can't fire as things stand.
+function customKeyWarning(command) {
+  const tokens = pageNavKeymap.splitBinding(command.key);
+  if (!tokens.length) return "";
+  const triggers = Object.values(inputs).map((input) => input.value).filter(Boolean);
+  if (triggers.includes(tokens[0])) return `${tokens[0]} opens the picker, so this key never reaches the command`;
+  const others = [
+    ...pageNavKeymap.ACTIONS.map((a) => ({ label: a.label, tokens: pageNavKeymap.splitBinding(pageNavKeymapState[a.name]) })),
+    ...customState.filter((c) => c !== command).map((c) => ({ label: `custom command "${c.name}"`, tokens: pageNavKeymap.splitBinding(c.key) }))
+  ].filter((o) => o.tokens.length);
+  for (const o of others) {
+    const shorter = o.tokens.length <= tokens.length ? o.tokens : tokens;
+    const longer = shorter === o.tokens ? tokens : o.tokens;
+    if (!shorter.every((t, i) => t === longer[i])) continue;
+    if (o.tokens.length === tokens.length) return `same key as "${o.label}"`;
+    return o.tokens.length < tokens.length
+      ? `"${o.label}" (${o.tokens.join(" ")}) runs first, so this never fires`
+      : `this runs before "${o.label}" (${o.tokens.join(" ")}) can`;
+  }
+  return "";
+}
+
+function renderCustomStatus(card, command) {
+  const names = customState.map((c) => c.name);
+  const nameError = customCommands.nameError(command.name, names.filter((n, i) => customState[i] !== command));
+  const parsed = customCommands.parse(command.steps, names);
+  const keyWarning = customKeyWarning(command);
+  const status = card.querySelector(".cc-status");
+  const problems = [nameError && "Name: " + nameError, ...parsed.errors, keyWarning && "Key: " + keyWarning].filter(Boolean);
+  if (problems.length) {
+    status.className = "cc-status bad";
+    status.textContent = problems.join(" · ");
+  } else if (!parsed.steps.length) {
+    status.className = "cc-status";
+    status.textContent = "Add some steps.";
+  } else {
+    status.className = "cc-status ok";
+    status.textContent = `✓ ${parsed.steps.length} step${parsed.steps.length === 1 ? "" : "s"} — run with :${command.name}${command.key ? " or " + command.key : ""}`;
+  }
+}
+
+function renderAllCustomStatuses() {
+  customListEl.querySelectorAll(".cc-card").forEach((card, i) => renderCustomStatus(card, customState[i]));
+}
+
+function attachCustomKeyRecorder(command, input) {
+  let recorded = [];
+  let commitTimer = null;
+  const show = () => (input.value = command.key || "(no key)");
+  function commit() {
+    clearTimeout(commitTimer);
+    if (!recorded.length) return;
+    command.key = recorded.join(" ");
+    recorded = [];
+    show();
+    saveCustomCommands();
+    renderAllCustomStatuses();
+  }
+  input.addEventListener("focus", () => {
+    recorded = [];
+    input.placeholder = "press keys…";
+  });
+  input.addEventListener("blur", () => {
+    if (recorded.length) commit();
+    else show();
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      recorded = [];
+      show();
+      input.blur();
+      return;
+    }
+    if (IGNORED_KEYS.has(event.key)) return;
+    if (event.key === "Enter" && recorded.length) {
+      commit();
+      return;
+    }
+    if ((event.key === "Backspace" || event.key === "Delete") && !recorded.length) {
+      command.key = "";
+      show();
+      saveCustomCommands();
+      renderAllCustomStatuses();
+      return;
+    }
+    recorded.push(pageNavKeymap.tokenFromEvent(event));
+    input.value = recorded.join(" ") + " …";
+    clearTimeout(commitTimer);
+    commitTimer = setTimeout(commit, PAGE_NAV_COMMIT_DELAY_MS);
+  });
+  show();
+}
+
+function buildCustomCard(command) {
+  const card = document.createElement("div");
+  card.className = "cc-card";
+  const head = document.createElement("div");
+  head.className = "cc-head";
+  const name = document.createElement("input");
+  name.type = "text";
+  name.className = "cc-name";
+  name.placeholder = "name";
+  name.spellcheck = false;
+  name.autocomplete = "off";
+  name.value = command.name;
+  name.addEventListener("input", () => {
+    command.name = name.value.trim().toLowerCase();
+    saveCustomCommands();
+    renderAllCustomStatuses();
+  });
+  const keyLabel = document.createElement("span");
+  keyLabel.textContent = "key:";
+  const key = document.createElement("input");
+  key.type = "text";
+  key.readOnly = true;
+  key.title = "Click, then type a key or key sequence · Backspace clears · Escape cancels";
+  attachCustomKeyRecorder(command, key);
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "Delete";
+  remove.addEventListener("click", () => {
+    customState = customState.filter((c) => c !== command);
+    card.remove();
+    saveCustomCommands();
+    renderAllCustomStatuses();
+  });
+  head.append(name, keyLabel, key, remove);
+  const steps = document.createElement("textarea");
+  steps.className = "cc-steps";
+  steps.spellcheck = false;
+  steps.placeholder = "close-others; new-tab 2";
+  steps.value = command.steps;
+  steps.addEventListener("input", () => {
+    command.steps = steps.value;
+    saveCustomCommands();
+    renderAllCustomStatuses();
+  });
+  const status = document.createElement("div");
+  status.className = "cc-status";
+  card.append(head, steps, status);
+  return card;
+}
+
+function renderCustomCommands() {
+  customListEl.replaceChildren(...customState.map(buildCustomCard));
+  renderAllCustomStatuses();
+}
+
+function renderStepReference() {
+  const ref = document.getElementById("custom-steps-ref");
+  let group = null;
+  let dl = null;
+  for (const step of customCommands.STEPS) {
+    if (step.group !== group) {
+      group = step.group;
+      const h = document.createElement("h3");
+      h.textContent = group;
+      dl = document.createElement("dl");
+      ref.append(h, dl);
+    }
+    const dt = document.createElement("dt");
+    dt.textContent = step.name + (step.args ? " " + step.args : "");
+    const dd = document.createElement("dd");
+    dd.style.margin = "0";
+    dd.textContent = step.help;
+    dl.append(dt, dd);
+  }
+}
+
+if (customCommands) {
+  renderStepReference();
+  document.getElementById("custom-command-add").addEventListener("click", () => {
+    const command = { name: "", steps: "", key: "" };
+    customState.push(command);
+    const card = buildCustomCard(command);
+    customListEl.append(card);
+    renderAllCustomStatuses();
+    card.querySelector(".cc-name").focus();
+  });
+  customCommands.load().then((list) => {
+    customState = list;
+    renderCustomCommands();
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    if (changes[pageNavKeymap.KEYMAP_KEY]) renderAllCustomStatuses();
+    if (!changes[customCommands.STORAGE_KEY] || customSaving) return;
+    if (customListEl.contains(document.activeElement)) return;
+    customState = customCommands.normalize(changes[customCommands.STORAGE_KEY].newValue);
+    renderCustomCommands();
+  });
+}

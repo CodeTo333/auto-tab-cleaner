@@ -81,6 +81,7 @@
     { group: "History & URL", name: "goToRoot", label: "Go to the site's root", key: "g U" },
     { group: "Inputs & modes", name: "focusInput", label: "Focus the first text input", key: "g i" },
     { group: "Inputs & modes", name: "insertMode", label: "Insert mode (pass every key to the page until Escape)", key: "i" },
+    { group: "Inputs & modes", name: "commandLine", label: "Command line — run a custom command, or steps typed in (Tab completes)", key: ":" },
     { group: "Inputs & modes", name: "keymapPanel", label: "Show and rebind these page-navigation keys", key: "?" }
   ];
 

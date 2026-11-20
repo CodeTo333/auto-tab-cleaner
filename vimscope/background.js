@@ -1,3 +1,7 @@
+// custom-commands.js — the custom-command step catalog and parser, shared
+// with the content scripts (see runCustomCommand() below).
+importScripts("custom-commands.js");
+
 const PICKER_WIDTH = 760;
 const PICKER_HEIGHT = 480;
 
@@ -571,6 +575,12 @@ async function handleMessage(message, sender) {
       return { ok: true, count, folderTitle, locationName, windows: perWindow.length };
     }
 
+    // A custom command (keybindings page) or steps typed at a : line —
+    // see runCustomCommand(). windowId: the picker's window (a popup
+    // picker's own tab isn't the one meant); otherwise the sender's tab.
+    case "vimscope:run_custom_command":
+      return runCustomCommand(message, sender);
+
     // The browser-level shortcuts (manifest "commands": Ctrl+Shift+K and
     // co.) — for the ? panel's "Browser shortcuts" set, since content
     // scripts can't reach chrome.commands. An empty shortcut means the
@@ -1034,6 +1044,266 @@ function trimStack(stack, cap) {
   return stack;
 }
 
+// ---------------------------------------------------------------------
+// Custom commands: a : line (or a custom command's key) → its steps, run
+// one after another against "this tab" — the tab it was run from, which
+// moves along as steps open, switch or close tabs. Closes go through
+// vimscope:close_tabs / close_window, so u in the picker brings them back
+// (one undo per step). Stops at the first step that fails.
+async function runCustomCommand(message, sender) {
+  const CC = globalThis.VimscopeCustomCommands;
+  const commands = await CC.load();
+  const resolved = CC.resolveLine(message.line, commands);
+  if (resolved.error !== undefined) return { ok: false, error: resolved.error };
+  let ctx;
+  if (message.windowId != null) {
+    const [tab] = await chrome.tabs.query({ active: true, windowId: message.windowId });
+    ctx = { windowId: message.windowId, tabId: tab?.id };
+  } else if (sender.tab) {
+    ctx = { windowId: sender.tab.windowId, tabId: sender.tab.id };
+  } else {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    ctx = { windowId: tab?.windowId, tabId: tab?.id };
+  }
+  const byName = new Map(commands.map((c) => [c.name, c]));
+  let ran = 0;
+  async function runAll(steps, depth) {
+    for (const step of steps) {
+      if (step.custom) {
+        const command = byName.get(step.name);
+        if (depth >= CC.MAX_DEPTH) throw new Error(`${step.name}: custom commands nested too deep (a loop?)`);
+        const parsed = CC.parse(command.steps, [...byName.keys()]);
+        if (parsed.errors.length) throw new Error(`${step.name}: ${parsed.errors[0]}`);
+        await runAll(parsed.steps, depth + 1);
+        continue;
+      }
+      try {
+        await runStep(step, ctx);
+      } catch (err) {
+        throw new Error(`${step.name}: ${err.message || err}`);
+      }
+      ran++;
+    }
+  }
+  try {
+    await runAll(resolved.steps, 0);
+  } catch (err) {
+    return { ok: false, error: err.message, ran };
+  }
+  return { ok: true, ran };
+}
+
+// "This tab" as it stands now: the one ctx points at if it's still open,
+// else whatever's active in its window, else in the last focused window.
+async function customCurrentTab(ctx) {
+  if (ctx.tabId != null) {
+    try {
+      const tab = await chrome.tabs.get(ctx.tabId);
+      ctx.windowId = tab.windowId;
+      return tab;
+    } catch (err) {}
+  }
+  let tab = null;
+  if (ctx.windowId != null) [tab] = await chrome.tabs.query({ active: true, windowId: ctx.windowId }).catch(() => []);
+  if (!tab) [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab) throw new Error("no tab to act on");
+  ctx.tabId = tab.id;
+  ctx.windowId = tab.windowId;
+  return tab;
+}
+
+async function customCloseTabs(tabs) {
+  if (tabs.length) await handleMessage({ type: "vimscope:close_tabs", tabIds: tabs.map((t) => t.id) }, {});
+}
+
+async function customActivate(ctx, tab) {
+  await chrome.tabs.update(tab.id, { active: true });
+  ctx.tabId = tab.id;
+}
+
+async function runStep(step, ctx) {
+  const CC = globalThis.VimscopeCustomCommands;
+  const [a, b] = step.args;
+  const cur = await customCurrentTab(ctx);
+  const windowTabs = () => chrome.tabs.query({ windowId: ctx.windowId });
+  switch (step.name) {
+    case "new-tab": {
+      let last = null;
+      for (let i = 0; i < a; i++) {
+        last = await chrome.tabs.create({ windowId: ctx.windowId, index: cur.index + 1 + i, url: b ? CC.toUrl(b) : undefined, active: i === a - 1 });
+      }
+      if (last) ctx.tabId = last.id;
+      return;
+    }
+    case "go":
+      await chrome.tabs.update(cur.id, { url: CC.toUrl(a) });
+      return;
+    case "duplicate":
+      for (let i = 0; i < (a || 1); i++) await chrome.tabs.duplicate(cur.id);
+      return;
+    case "restore":
+      for (let i = 0; i < (a || 1); i++) {
+        try {
+          await chrome.sessions.restore();
+        } catch (err) {
+          break;
+        }
+      }
+      return;
+    case "new-window": {
+      const win = await chrome.windows.create({ url: a ? CC.toUrl(a) : undefined, focused: true });
+      const [tab] = await chrome.tabs.query({ windowId: win.id, active: true });
+      ctx.windowId = win.id;
+      ctx.tabId = tab?.id;
+      return;
+    }
+    case "close-tab": {
+      const tabs = await windowTabs();
+      await customCloseTabs(tabs.slice(cur.index, cur.index + (a || 1)));
+      return;
+    }
+    case "close-left": {
+      const left = (await windowTabs()).filter((t) => t.index < cur.index);
+      await customCloseTabs(a ? left.slice(-a) : left);
+      return;
+    }
+    case "close-right": {
+      const right = (await windowTabs()).filter((t) => t.index > cur.index);
+      await customCloseTabs(a ? right.slice(0, a) : right);
+      return;
+    }
+    case "close-others":
+      await customCloseTabs((await windowTabs()).filter((t) => t.id !== cur.id));
+      return;
+    case "close-all": {
+      const tabs = await windowTabs();
+      const fresh = await chrome.tabs.create({ windowId: ctx.windowId, active: true });
+      ctx.tabId = fresh.id;
+      await customCloseTabs(tabs);
+      return;
+    }
+    case "close-duplicates": {
+      const seen = new Set([cur.url]);
+      const dupes = [];
+      for (const t of await windowTabs()) {
+        if (t.id === cur.id) continue;
+        if (seen.has(t.url)) dupes.push(t);
+        else seen.add(t.url);
+      }
+      await customCloseTabs(dupes);
+      return;
+    }
+    case "close-window":
+      await handleMessage({ type: "vimscope:close_window", windowId: ctx.windowId }, {});
+      ctx.tabId = null;
+      ctx.windowId = null;
+      return;
+    case "tab": {
+      const tabs = await windowTabs();
+      const target = tabs[a > 0 ? Math.min(a, tabs.length) - 1 : Math.max(0, tabs.length + a)];
+      if (target) await customActivate(ctx, target);
+      return;
+    }
+    case "next-tab":
+    case "prev-tab": {
+      const tabs = await windowTabs();
+      const offset = (a || 1) * (step.name === "next-tab" ? 1 : -1);
+      const i = (((cur.index + offset) % tabs.length) + tabs.length) % tabs.length;
+      await customActivate(ctx, tabs[i]);
+      return;
+    }
+    case "move-left":
+      await chrome.tabs.move(cur.id, { index: Math.max(0, cur.index - (a || 1)) });
+      return;
+    case "move-right":
+      await chrome.tabs.move(cur.id, { index: cur.index + (a || 1) });
+      return;
+    case "move-first": {
+      const pinned = (await windowTabs()).filter((t) => t.pinned).length;
+      await chrome.tabs.move(cur.id, { index: cur.pinned ? 0 : pinned });
+      return;
+    }
+    case "move-last":
+      await chrome.tabs.move(cur.id, { index: -1 });
+      return;
+    case "move-to-new-window": {
+      const win = await chrome.windows.create({ tabId: cur.id, focused: true });
+      ctx.windowId = win.id;
+      return;
+    }
+    case "merge-windows": {
+      const others = (await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] })).filter((w) => w.id !== ctx.windowId);
+      for (const w of others) {
+        const ids = (w.tabs || []).sort((x, y) => x.index - y.index).map((t) => t.id);
+        if (ids.length) await chrome.tabs.move(ids, { windowId: ctx.windowId, index: -1 });
+      }
+      await chrome.windows.update(ctx.windowId, { focused: true });
+      await customActivate(ctx, cur);
+      return;
+    }
+    case "sort-tabs": {
+      const tabs = await windowTabs();
+      const pinned = tabs.filter((t) => t.pinned).length;
+      const key = (t) => String((a === "title" ? t.title : t.url) || "").toLowerCase();
+      const sorted = tabs.filter((t) => !t.pinned).sort((x, y) => key(x).localeCompare(key(y)));
+      for (let i = 0; i < sorted.length; i++) await chrome.tabs.move(sorted[i].id, { index: pinned + i });
+      return;
+    }
+    case "reload":
+      await chrome.tabs.reload(cur.id);
+      return;
+    case "reload-all":
+      for (const t of await windowTabs()) await chrome.tabs.reload(t.id);
+      return;
+    case "pin":
+    case "unpin":
+    case "toggle-pin":
+      await chrome.tabs.update(cur.id, { pinned: step.name === "toggle-pin" ? !cur.pinned : step.name === "pin" });
+      return;
+    case "mute":
+    case "unmute":
+      await chrome.tabs.update(cur.id, { muted: step.name === "mute" });
+      return;
+    case "mute-all":
+    case "unmute-all":
+      for (const t of await windowTabs()) await chrome.tabs.update(t.id, { muted: step.name === "mute-all" });
+      return;
+    case "unload-others":
+      for (const t of await windowTabs()) {
+        if (t.id === cur.id || t.active || t.discarded) continue;
+        await chrome.tabs.discard(t.id).catch(() => {});
+      }
+      return;
+    case "bookmark-window":
+    case "bookmark-all-windows":
+    case "save-and-restart":
+    case "save-and-close": {
+      const all = step.name === "bookmark-all-windows";
+      const response = await handleMessage(
+        {
+          type: "vimscope:bookmark_session",
+          scope: all ? "all" : "window",
+          windowId: ctx.windowId,
+          folderName: CC.sessionFolderName(all),
+          restart: step.name === "save-and-restart",
+          close: step.name === "save-and-close"
+        },
+        {}
+      );
+      if (!response?.ok) throw new Error("bookmarking failed");
+      if (step.name === "save-and-restart" || step.name === "save-and-close") {
+        ctx.tabId = null;
+        ctx.windowId = null;
+      }
+      return;
+    }
+    case "wait":
+      await new Promise((resolve) => setTimeout(resolve, a));
+      return;
+  }
+  throw new Error("not a step");
+}
+
 async function recordAction(entry) {
   const cap = await getUndoCap();
   const undoStack = await getStack(UNDO_KEY);
@@ -1209,7 +1479,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-nav.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
   try {
     await chrome.tabs.sendMessage(tabId, message);
