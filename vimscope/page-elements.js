@@ -1,0 +1,1166 @@
+(function () {
+  // Element browser for page navigation (page-nav.js's `e`): every link,
+  // button, video and audio element the page has loaded so far, as a list
+  // docked to the side of the page, moved through with the same keys as
+  // tabs and bookmarks mode. The cursor's element is scrolled into view and
+  // outlined on the page as you go, so the list doubles as a way to walk
+  // the page itself.
+  //
+  //   j/k ↓/↑ Ctrl+n/p   move (a count works: 5j)
+  //   gg / G             first / last
+  //   Ctrl+d / Ctrl+u    10 rows down / up
+  //   /                  fuzzy search (Enter keeps it, Esc clears it)
+  //   Tab / Shift+Tab    cycle All → Links → Media → Buttons (not when
+  //                      opened on one kind — browseLinks / browseMedia /
+  //                      browseButtons / browseAll lock the list to it)
+  //   Enter / l / o      follow the link, press the button, play/pause media
+  //   Shift+Enter / O    open the link (or image) in a new background tab
+  //                      (stays open)
+  //   Space              click it and stay open (Space again undoes a
+  //                      like); plays / pauses video and audio
+  //   p                  previews on/off (options page too)
+  //   m                  mute / unmute media
+  //   y                  copy the link's URL
+  //   f                  focus the element and close
+  //   r                  rescan now (it also rescans by itself as the page
+  //                      adds content — infinite scroll, lazy loading)
+  //   H / J / K / L      dock: toward the side the list is already on
+  //                      halves it that way (L L L: a quarter, then an
+  //                      eighth of the width, on the right; K K: the top
+  //                      quarter); toward the other side moves it there at
+  //                      the same size. _ full height, | full width, =
+  //                      back to the default size and place (options page,
+  //                      which can also make it reopen where you left it).
+  //   a                  auto-fit on/off: reshape around the highlighted
+  //                      element so the list never covers it (options too)
+  //   q / Esc            close (Esc clears a search first)
+  //
+  // page-nav.js routes every key here through handleKey() while it's open
+  // (handleModalKey), and hands over its element walker, click simulation
+  // and clipboard helpers so all of page navigation finds and clicks
+  // things the same way. resolveMove (the same one the ? panel gets) lets
+  // remapped page scroll keys move the cursor too.
+  //
+  // Loaded as a content script (manifest + background.js's executeScript
+  // backstop, so it can run twice in one tab — hence the guard).
+  if (globalThis.VimscopePageElements) return;
+
+  const MAX_ITEMS = 3000;
+  const HALF_PAGE = 10;
+  const RESCAN_THROTTLE_MS = 1000;
+  const FILTERS = ["all", "link", "media", "button"];
+  const MARGIN = 12;
+  const MIN_WIDTH = 220;
+  const MIN_HEIGHT = 100;
+  // Settings (options.html, "Element list"):
+  //   DEFAULT_DOCK_KEY  where and how big it opens — { x, w, y, h } below
+  //   REMEMBER_DOCK_KEY reopen where you last left it instead (default off)
+  //   AUTO_FIT_KEY      reshape around the highlighted element so the list
+  //                     never covers it (default off; a toggles it too)
+  // and DOCK_KEY, the last dock, for REMEMBER_DOCK_KEY.
+  const DOCK_KEY = "vimscopeElementsDock";
+  const DEFAULT_DOCK_KEY = "vimscopeElementsDefaultDock";
+  const REMEMBER_DOCK_KEY = "vimscopeElementsRememberDock";
+  const AUTO_FIT_KEY = "vimscopeElementsAutoFit";
+  // Previews beside each row (a mini copy of the button, the video's
+  // current frame, the image). Default on; p toggles it too.
+  const PREVIEWS_KEY = "vimscopeElementsPreviews";
+
+  // { x: "left" | "right" | "full", w: fraction of the width,
+  //   y: "top" | "bottom" | "full", h: fraction of the height }
+  // Built-in default: bottom-right, half the height, 40% of the width.
+  const BUILT_IN_DOCK = { x: "right", w: 0.4, y: "bottom", h: 0.5 };
+
+  function cleanDock(d) {
+    const out = { ...BUILT_IN_DOCK };
+    if (!d || typeof d !== "object") return out;
+    if (["left", "right", "full"].includes(d.x)) out.x = d.x;
+    if (["top", "bottom", "full"].includes(d.y)) out.y = d.y;
+    if (Number.isFinite(d.w) && d.w > 0 && d.w <= 1) out.w = d.w;
+    if (Number.isFinite(d.h) && d.h > 0 && d.h <= 1) out.h = d.h;
+    if (out.x === "full") out.w = 1;
+    if (out.y === "full") out.h = 1;
+    return out;
+  }
+
+  const settings = { defaultDock: { ...BUILT_IN_DOCK }, remember: false, autoFit: false, previews: true, lastDock: null };
+  function applySettings(r) {
+    if (!r) return;
+    if (DEFAULT_DOCK_KEY in r) settings.defaultDock = cleanDock(r[DEFAULT_DOCK_KEY]);
+    if (REMEMBER_DOCK_KEY in r) settings.remember = !!r[REMEMBER_DOCK_KEY];
+    if (AUTO_FIT_KEY in r) settings.autoFit = !!r[AUTO_FIT_KEY];
+    if (PREVIEWS_KEY in r) settings.previews = r[PREVIEWS_KEY] !== false;
+    if (DOCK_KEY in r) settings.lastDock = r[DOCK_KEY] ? cleanDock(r[DOCK_KEY]) : null;
+  }
+  try {
+    chrome.storage.local.get([DOCK_KEY, DEFAULT_DOCK_KEY, REMEMBER_DOCK_KEY, AUTO_FIT_KEY, PREVIEWS_KEY]).then(applySettings, () => {});
+    chrome.storage.onChanged?.addListener((changes, area) => {
+      if (area !== "local") return;
+      applySettings(Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v.newValue])));
+    });
+  } catch {
+    // No extension context (tests): the built-in defaults.
+  }
+  function store(values) {
+    try {
+      chrome.storage.local.set(values).catch(() => {});
+    } catch {
+      // As above.
+    }
+  }
+
+  const FILTER_LABELS = { all: "All", link: "Links", button: "Buttons", media: "Media" };
+  const KIND_LABELS = { link: "link", button: "button", media: "video" };
+  // Virtual list: rows are a fixed height and only the ones in (or near)
+  // the list's scroll window exist, so thousands of items cost the same
+  // as thirty.
+  const ROW_H = 28;
+  const OVERSCAN = 8;
+  const PREVIEW_MAX_W = 120;
+  const PREVIEW_MAX_H = ROW_H - 6;
+  // Images count as media when they stand on their own (not inside a
+  // listed link, which already covers them) and are either big enough to
+  // be content or animated (GIFs, YouTube's animated comment images).
+  const MIN_IMAGE = 40;
+  const ANIMATED_IMAGE = /\.gif(?:$|[?#])|animated|\.apng(?:$|[?#])/i;
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  const BUTTON_SELECTOR = [
+    "button",
+    "summary",
+    "input[type=button]",
+    "input[type=submit]",
+    "input[type=reset]",
+    "input[type=image]",
+    "[role=button]",
+    "[role=link]",
+    "[role=menuitem]",
+    "[role=tab]",
+    "[role=switch]",
+    "[role=checkbox]"
+  ].join(",");
+
+  const STYLE = `
+    .panel {
+      position: fixed; box-sizing: border-box;
+      display: flex; flex-direction: column; pointer-events: auto;
+      background: #1e1e2e; color: #cdd6f4; border: 1px solid #45475a; border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+    .header { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 8px 12px; border-bottom: 1px solid #313244; }
+    .title { color: #cba6f7; font-weight: bold; }
+    .filter { opacity: 0.5; }
+    .filter.on { opacity: 1; color: #1e1e2e; background: #cba6f7; border-radius: 3px; padding: 0 5px; }
+    .search { padding: 4px 12px; border-bottom: 1px solid #313244; color: #f9e2af; white-space: pre; overflow: hidden; }
+    .search .caret { display: inline-block; width: 0.6em; background: #f9e2af; animation: blink 1s steps(1) infinite; }
+    @keyframes blink { 50% { opacity: 0; } }
+    .list { flex: 1; overflow-y: auto; position: relative; }
+    .spacer { position: relative; }
+    .row {
+      position: absolute; left: 0; right: 0; height: ${ROW_H}px; box-sizing: border-box;
+      display: flex; gap: 8px; align-items: center; padding: 0 12px; cursor: pointer; white-space: nowrap;
+    }
+    .preview {
+      flex: none; display: flex; align-items: center; justify-content: center; position: relative;
+      max-width: ${PREVIEW_MAX_W}px; height: ${PREVIEW_MAX_H}px; overflow: hidden; pointer-events: none;
+    }
+    .preview:empty { display: none; }
+    .preview img.thumb, .preview canvas { max-height: ${PREVIEW_MAX_H}px; max-width: ${PREVIEW_MAX_W}px; border-radius: 3px; }
+    .row.active { background: #313244; }
+    .kind { flex: none; width: 4.2em; font-size: 0.8em; }
+    .kind.link { color: #89b4fa; }
+    .kind.button { color: #f9e2af; }
+    .kind.media { color: #f38ba8; }
+    .on-state { color: #a6e3a1; font-size: 0.85em; }
+    .text { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; max-width: 70%; }
+    .url { overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; opacity: 0.5; font-size: 0.9em; }
+    .empty { padding: 6px 12px; opacity: 0.5; }
+    .notice { padding: 4px 12px; color: #a6e3a1; border-top: 1px solid #313244; }
+    .notice:empty { display: none; }
+    .help { padding: 4px 12px; font-size: 0.8em; opacity: 0.45; border-top: 1px solid #313244; }
+    .mark {
+      position: fixed; pointer-events: none; border: 2px solid #f9e2af; border-radius: 4px;
+      background: rgba(249, 226, 175, 0.15); box-shadow: 0 0 0 2px rgba(30, 30, 46, 0.6);
+    }
+  `;
+
+  function collapse(text) {
+    return (text || "").replace(/\s+/g, " ").trim();
+  }
+
+  function formatTime(seconds) {
+    if (!Number.isFinite(seconds)) return "";
+    const s = Math.floor(seconds % 60);
+    const m = Math.floor(seconds / 60) % 60;
+    const h = Math.floor(seconds / 3600);
+    const ss = String(s).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+  }
+
+  function shortUrl(href) {
+    try {
+      const u = new URL(href);
+      const sameHost = u.host === location.host;
+      return (sameHost ? "" : u.host) + u.pathname + u.search + u.hash;
+    } catch {
+      return href;
+    }
+  }
+
+  function isAnimatedImage(el) {
+    return ANIMATED_IMAGE.test(el.currentSrc || el.src || "");
+  }
+
+  function kindOf(el) {
+    const tag = el.tagName;
+    if (tag === "VIDEO" || tag === "AUDIO" || tag === "IMG") return "media";
+    if (tag === "A" && el.hasAttribute("href")) {
+      const href = el.getAttribute("href").trim();
+      if (/^javascript:/i.test(href)) return "button";
+      return "link";
+    }
+    if (el.matches(BUTTON_SELECTOR)) return "button";
+    return null;
+  }
+
+  function labelOf(el, kind) {
+    if (el.tagName === "IMG") {
+      const name = collapse(el.alt) || collapse(el.title) || collapse(el.getAttribute("aria-label"));
+      return (name || (isAnimatedImage(el) ? "animated image" : "image")).slice(0, 150);
+    }
+    if (kind === "media") {
+      const name =
+        collapse(el.getAttribute("aria-label")) ||
+        collapse(el.title) ||
+        decodeURIComponent((el.currentSrc || el.src || "").split(/[?#]/)[0].split("/").pop() || "") ||
+        (el.tagName === "VIDEO" ? "video" : "audio");
+      return name.slice(0, 150);
+    }
+    const text =
+      collapse(el.getAttribute("aria-label")) ||
+      collapse(el.innerText) ||
+      collapse(el.value) ||
+      collapse(el.title) ||
+      collapse(el.querySelector?.("img[alt]")?.alt) ||
+      collapse(el.querySelector?.("[title]")?.title);
+    return text.slice(0, 200);
+  }
+
+  // Toggle buttons say whether they're on (a YouTube like, a checkbox),
+  // so a Space-click shows its result in the row.
+  function isOn(el) {
+    return el.getAttribute?.("aria-pressed") === "true" || el.getAttribute?.("aria-checked") === "true";
+  }
+
+  function mediaTag(el) {
+    if (el.tagName === "IMG") return isAnimatedImage(el) ? "gif" : "image";
+    return el.tagName.toLowerCase();
+  }
+
+  // ---- Previews ------------------------------------------------------
+  // A mini copy of a button: its subtree rebuilt with each node's computed
+  // style inlined (the copy lives in our shadow root, where the page's
+  // stylesheets don't reach), then scaled down to fit the row. Custom
+  // elements become plain div/span so the page's own component code never
+  // runs on the copies; SVG is kept as SVG, <use> resolved inline.
+  const MINI_PROPS = [
+    "display", "box-sizing", "width", "height", "min-width", "min-height",
+    "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "margin-top", "margin-right", "margin-bottom", "margin-left",
+    "border-top", "border-right", "border-bottom", "border-left", "border-radius",
+    "background-color", "background-image", "background-size", "background-position", "background-repeat",
+    "color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing",
+    "text-transform", "text-align", "white-space", "overflow", "text-overflow",
+    "flex-direction", "flex-wrap", "align-items", "justify-content", "gap", "flex-grow", "flex-shrink", "flex-basis", "order",
+    "grid-template-columns", "grid-template-rows",
+    "position", "top", "left", "right", "bottom", "transform", "opacity", "visibility", "vertical-align",
+    "fill", "stroke", "stroke-width", "object-fit"
+  ];
+  const SVG_PROPS = ["fill", "stroke", "stroke-width", "fill-rule", "opacity", "color", "width", "height", "display", "transform"];
+  const SKIP_TAGS = /^(script|style|link|meta|template|noscript|iframe|video|audio|object|embed|canvas|title)$/;
+
+  function cloneStyled(src, budget) {
+    if (src.nodeType === Node.TEXT_NODE) return document.createTextNode(src.textContent);
+    if (src.nodeType !== Node.ELEMENT_NODE || --budget.n < 0) return null;
+    const tag = src.localName;
+    if (SKIP_TAGS.test(tag)) return null;
+    const cs = getComputedStyle(src);
+    if (cs.display === "none") return null;
+    const svg = src.namespaceURI === SVG_NS;
+    let out;
+    if (svg && tag === "use") {
+      const ref = (src.getAttribute("href") || src.getAttribute("xlink:href") || "").replace(/^#/, "");
+      const target = ref && (src.getRootNode().getElementById?.(ref) || document.getElementById(ref));
+      out = document.createElementNS(SVG_NS, "g");
+      if (target) for (const child of target.childNodes) out.append(child.cloneNode(true));
+      return out;
+    }
+    if (svg) {
+      out = document.createElementNS(SVG_NS, tag);
+      for (const a of src.attributes) {
+        if (/^on/i.test(a.name) || a.name === "id" || a.name === "class" || a.name === "style") continue;
+        try {
+          out.setAttribute(a.name, a.value);
+        } catch {
+          // An attribute name SVG won't take; the copy just lacks it.
+        }
+      }
+    } else if (tag === "img") {
+      out = document.createElement("img");
+      out.src = src.currentSrc || src.src;
+      out.alt = "";
+    } else if (tag === "input") {
+      out = document.createElement("span");
+      out.textContent = src.value;
+    } else {
+      out = document.createElement(cs.display.startsWith("inline") ? "span" : "div");
+    }
+    for (const prop of svg ? SVG_PROPS : MINI_PROPS) out.style.setProperty(prop, cs.getPropertyValue(prop));
+    if (tag === "img" || tag === "input") return out;
+    const children =
+      tag === "slot" ? src.assignedNodes({ flatten: true }) : src.shadowRoot ? src.shadowRoot.childNodes : src.childNodes;
+    for (const child of children) {
+      const copy = cloneStyled(child, budget);
+      if (copy) out.append(copy);
+      if (budget.n < 0) break;
+    }
+    return out;
+  }
+
+  function miniOf(el) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const copy = cloneStyled(el, { n: 150 });
+    if (!copy) return null;
+    const scale = Math.min(1, PREVIEW_MAX_H / r.height, PREVIEW_MAX_W / r.width);
+    const wrap = document.createElement("div");
+    wrap.style.cssText = `position: relative; flex: none; overflow: hidden; width: ${r.width * scale}px; height: ${r.height * scale}px;`;
+    copy.style.position = "absolute";
+    copy.style.left = "0";
+    copy.style.top = "0";
+    copy.style.margin = "0";
+    copy.style.width = `${r.width}px`;
+    copy.style.height = `${r.height}px`;
+    copy.style.transformOrigin = "0 0";
+    copy.style.transform = `scale(${scale})`;
+    wrap.append(copy);
+    return wrap;
+  }
+
+  // A video's current frame (drawImage works on cross-origin video too —
+  // the canvas just becomes unreadable, which nothing here needs), else
+  // its poster.
+  function drawFrame(video, canvas) {
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (video.readyState < 2 || !vw || !vh) return false;
+    const h = PREVIEW_MAX_H;
+    const w = Math.min(PREVIEW_MAX_W, Math.round((vw / vh) * h));
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== w * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+    }
+    try {
+      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function thumbImg(src) {
+    const img = document.createElement("img");
+    img.className = "thumb";
+    img.src = src;
+    img.alt = "";
+    return img;
+  }
+
+  function buildPreview(item) {
+    const { el, kind } = item;
+    if (!el.isConnected) return null;
+    if (el.tagName === "VIDEO") {
+      const canvas = document.createElement("canvas");
+      if (drawFrame(el, canvas)) return canvas;
+      return el.poster ? thumbImg(el.poster) : null;
+    }
+    if (el.tagName === "IMG") return thumbImg(el.currentSrc || el.src);
+    if (kind === "button") return miniOf(el);
+    if (kind === "link") {
+      // Thumbnail links (a video's picture): the picture itself.
+      const img = el.querySelector("img");
+      const r = img?.getBoundingClientRect();
+      if (img && r && r.width >= 24 && r.height >= 24 && (img.currentSrc || img.src)) return thumbImg(img.currentSrc || img.src);
+    }
+    return null;
+  }
+
+  function mediaState(el) {
+    if (el.tagName === "IMG") return "";
+    const state = el.paused ? "paused" : "playing";
+    const muted = el.muted ? " · muted" : "";
+    const time = el.duration ? ` · ${formatTime(el.currentTime)}/${formatTime(el.duration)}` : "";
+    return state + muted + time;
+  }
+
+  // opts: { walkElements, isVisibleBox, simulateClick, copyText, send,
+  //         fuzzyScore, resolveMove, onClose }
+  function open(opts) {
+    const host = document.createElement("div");
+    host.id = "vimscope-elements-host";
+    host.style.cssText = "all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;";
+    // Closed, so walkElements() (which follows open shadow roots) never
+    // lists the browser's own rows, and the MutationObserver on the page
+    // never sees them change.
+    const shadow = host.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent = STYLE;
+    const mark = document.createElement("div");
+    mark.className = "mark";
+    const panelEl = document.createElement("div");
+    panelEl.className = "panel";
+    const headerEl = document.createElement("div");
+    headerEl.className = "header";
+    const searchEl = document.createElement("div");
+    searchEl.className = "search";
+    const listEl = document.createElement("div");
+    listEl.className = "list";
+    const noticeEl = document.createElement("div");
+    noticeEl.className = "notice";
+    const helpEl = document.createElement("div");
+    helpEl.className = "help";
+    helpEl.textContent =
+      "Enter open · Space click (stays open) · ⇧Enter/O new tab · y copy · / search · " +
+      (opts.locked ? "" : "Tab filter · ") +
+      "r rescan · HJKL dock · _ | full · = reset · a fit · p previews · q close";
+    panelEl.append(headerEl, searchEl, listEl, noticeEl, helpEl);
+    shadow.append(style, mark, panelEl);
+    document.documentElement.append(host);
+
+    const ui = {
+      closed: false,
+      items: [], // { el, kind, text, url }
+      visible: [], // indexes into items, in display order
+      cursor: 0, // position in visible
+      filter: FILTERS.includes(opts.filter) ? opts.filter : "all",
+      locked: !!opts.locked,
+      query: "",
+      searching: false,
+      pendingG: false,
+      count: "",
+      dirty: false,
+      lastScan: 0,
+      rescanTimer: null,
+      frame: 0
+    };
+
+    function collect() {
+      const items = [];
+      const included = new Set();
+      for (const el of opts.walkElements(document.documentElement)) {
+        if (items.length >= MAX_ITEMS) break;
+        const kind = kindOf(el);
+        if (!kind || el.disabled) continue;
+        if (!opts.isVisibleBox(el)) continue;
+        if (el.tagName === "IMG") {
+          // Inside a link we list: the link covers it (a thumbnail).
+          let inLink = false;
+          for (let a = el.parentElement, depth = 0; a && depth < 8; a = a.parentElement, depth++) {
+            if (included.has(a) && a.tagName === "A") {
+              inLink = true;
+              break;
+            }
+          }
+          if (inLink) continue;
+          const r = el.getBoundingClientRect();
+          if (!isAnimatedImage(el) && (r.width < MIN_IMAGE || r.height < MIN_IMAGE)) continue;
+        }
+        // A button inside a link (or a role=button inside a <button>) is
+        // one thing on screen; list the outer one.
+        if (kind !== "media") {
+          let nested = false;
+          for (let a = el.parentElement, depth = 0; a && depth < 6; a = a.parentElement, depth++) {
+            if (included.has(a)) {
+              nested = true;
+              break;
+            }
+          }
+          if (nested) continue;
+        }
+        const url = kind === "link" ? el.href : kind === "media" ? el.currentSrc || el.src || "" : "";
+        const text = labelOf(el, kind);
+        // A thumbnail link right before its title link (the same href) —
+        // one entry, labelled with whichever has the better text.
+        const prev = items[items.length - 1];
+        if (kind === "link" && prev && prev.kind === "link" && prev.url === url) {
+          if (text.length > prev.text.length) prev.text = text;
+          included.add(el);
+          continue;
+        }
+        if (kind === "link" && !text && !url) continue;
+        included.add(el);
+        items.push({ el, kind, text, url });
+      }
+      return items;
+    }
+
+    function itemHaystack(item) {
+      return `${item.text} ${item.url ? shortUrl(item.url) : ""}`;
+    }
+
+    function applyFilter(keepEl) {
+      const matches = [];
+      ui.items.forEach((item, i) => {
+        if (ui.filter !== "all" && item.kind !== ui.filter) return;
+        if (!ui.query) return matches.push({ i, score: 0 });
+        const score = opts.fuzzyScore(ui.query, itemHaystack(item));
+        if (score !== null) matches.push({ i, score });
+      });
+      // Searching sorts best match first, as tabs mode's / does; with no
+      // query the list stays in page order.
+      if (ui.query) matches.sort((a, b) => b.score - a.score || a.i - b.i);
+      ui.visible = matches.map((m) => m.i);
+      if (keepEl) {
+        const at = ui.visible.findIndex((i) => ui.items[i].el === keepEl);
+        if (at >= 0) ui.cursor = at;
+      }
+      ui.cursor = Math.max(0, Math.min(ui.cursor, ui.visible.length - 1));
+      buildRows();
+    }
+
+    function current() {
+      const i = ui.visible[ui.cursor];
+      return i === undefined ? null : ui.items[i];
+    }
+
+    function rowLabel(item) {
+      if (item.kind === "media" && item.el.tagName !== "IMG") return `${item.text} — ${mediaState(item.el)}`;
+      return item.text || (item.kind === "button" ? "(icon)" : "(no text)");
+    }
+
+    const spacer = document.createElement("div");
+    spacer.className = "spacer";
+    const emptyEl = document.createElement("div");
+    emptyEl.className = "empty";
+    listEl.append(spacer, emptyEl);
+    let rendered = new Map(); // position → row element
+    let renderQueued = false;
+    listEl.addEventListener(
+      "scroll",
+      () => {
+        if (renderQueued) return;
+        renderQueued = true;
+        requestAnimationFrame(() => {
+          renderQueued = false;
+          if (!ui.closed) renderWindow();
+        });
+      },
+      { passive: true }
+    );
+
+    function makeRow(pos) {
+      const item = ui.items[ui.visible[pos]];
+      const row = document.createElement("div");
+      row.className = "row" + (pos === ui.cursor ? " active" : "");
+      row.style.top = `${pos * ROW_H}px`;
+      const kind = document.createElement("span");
+      kind.className = `kind ${item.kind}`;
+      kind.textContent = item.kind === "media" ? mediaTag(item.el) : KIND_LABELS[item.kind];
+      const preview = document.createElement("span");
+      preview.className = "preview";
+      if (settings.previews) fillPreview(item, preview);
+      const text = document.createElement("span");
+      text.className = "text";
+      text.textContent = rowLabel(item);
+      const parts = [kind, preview, text];
+      if (item.kind !== "media" && isOn(item.el)) {
+        const on = document.createElement("span");
+        on.className = "on-state";
+        on.textContent = "✓ on";
+        parts.push(on);
+      }
+      const url = document.createElement("span");
+      url.className = "url";
+      url.textContent = item.kind === "link" ? shortUrl(item.url) : "";
+      parts.push(url);
+      row.append(...parts);
+      row.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        setCursor(pos);
+      });
+      row.addEventListener("dblclick", () => activate(false));
+      return row;
+    }
+
+    // Only the rows in the scroll window (plus a margin) exist.
+    function renderWindow() {
+      const top = listEl.scrollTop;
+      const height = listEl.clientHeight || 600;
+      const first = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
+      const last = Math.min(ui.visible.length - 1, Math.ceil((top + height) / ROW_H) + OVERSCAN);
+      const next = new Map();
+      const fragment = document.createDocumentFragment();
+      for (let pos = first; pos <= last; pos++) {
+        const row = makeRow(pos);
+        next.set(pos, row);
+        fragment.append(row);
+      }
+      spacer.replaceChildren(fragment);
+      rendered = next;
+      drainPreviews();
+    }
+
+    function buildRows() {
+      spacer.style.height = `${ui.visible.length * ROW_H}px`;
+      emptyEl.style.display = ui.visible.length ? "none" : "";
+      emptyEl.textContent = ui.items.length ? "No matches" : "No links, buttons or media on this page yet";
+      scrollRowIntoView();
+      renderWindow();
+      paintHeader();
+      paintCursor(true);
+    }
+
+    function scrollRowIntoView() {
+      const top = ui.cursor * ROW_H;
+      const height = listEl.clientHeight;
+      if (!height) return;
+      if (top < listEl.scrollTop) listEl.scrollTop = top;
+      else if (top + ROW_H > listEl.scrollTop + height) listEl.scrollTop = top + ROW_H - height;
+    }
+
+    // ---- Previews: built a few at a time between frames, cached per
+    // element, so scrolling the list never waits on them.
+    const previewCache = new WeakMap(); // element → preview node
+    let previewQueue = [];
+    let previewTimer = null;
+
+    function fillPreview(item, slot) {
+      const cached = previewCache.get(item.el);
+      if (cached !== undefined) {
+        if (cached) slot.append(cached);
+        return;
+      }
+      previewQueue.push({ item, slot });
+    }
+
+    function drainPreviews() {
+      if (previewTimer || !previewQueue.length) return;
+      previewTimer = setTimeout(() => {
+        previewTimer = null;
+        const until = performance.now() + 8;
+        while (previewQueue.length && performance.now() < until) {
+          const { item, slot } = previewQueue.shift();
+          if (!slot.isConnected) continue;
+          if (previewCache.has(item.el)) {
+            const cached = previewCache.get(item.el);
+            if (cached) slot.append(cached);
+            continue;
+          }
+          let node = null;
+          try {
+            node = buildPreview(item);
+          } catch {
+            node = null;
+          }
+          previewCache.set(item.el, node);
+          if (node) slot.append(node);
+        }
+        if (previewQueue.length) drainPreviews();
+      }, 0);
+    }
+
+    // Playing videos' frames move: redraw the rendered ones twice a second.
+    const frameTimer = setInterval(() => {
+      if (!settings.previews) return;
+      for (const pos of rendered.keys()) {
+        const item = ui.items[ui.visible[pos]];
+        if (!item || item.el.tagName !== "VIDEO" || item.el.paused) continue;
+        const node = previewCache.get(item.el);
+        if (node && node.tagName === "CANVAS") drawFrame(item.el, node);
+      }
+    }, 500);
+
+    function paintHeader() {
+      const counts = { all: ui.items.length, link: 0, button: 0, media: 0 };
+      for (const item of ui.items) counts[item.kind]++;
+      const title = document.createElement("span");
+      title.className = "title";
+      title.textContent = "Page elements";
+      const filters = (ui.locked ? [ui.filter] : FILTERS).map((f) => {
+        const span = document.createElement("span");
+        span.className = "filter" + (f === ui.filter ? " on" : "");
+        span.textContent = `${FILTER_LABELS[f]} ${counts[f]}`;
+        return span;
+      });
+      const position = document.createElement("span");
+      position.className = "filter";
+      position.textContent = ui.visible.length ? `${ui.cursor + 1}/${ui.visible.length}` : "0/0";
+      headerEl.replaceChildren(title, ...filters, position);
+      searchEl.style.display = ui.searching || ui.query ? "" : "none";
+      searchEl.textContent = "/" + ui.query;
+      if (ui.searching) {
+        const caret = document.createElement("span");
+        caret.className = "caret";
+        caret.textContent = " ";
+        searchEl.append(caret);
+      }
+    }
+
+    function paintCursor(scrollPage) {
+      const before = listEl.scrollTop;
+      scrollRowIntoView();
+      if (listEl.scrollTop !== before || !rendered.has(ui.cursor)) renderWindow();
+      else for (const [pos, row] of rendered) row.classList.toggle("active", pos === ui.cursor);
+      const item = current();
+      if (scrollPage && item && item.el.isConnected) {
+        item.el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      }
+      if (settings.autoFit) applyDock();
+      placeMark();
+      paintHeader();
+    }
+
+    function setCursor(pos) {
+      if (!ui.visible.length) return;
+      ui.cursor = Math.max(0, Math.min(ui.visible.length - 1, pos));
+      noticeEl.textContent = "";
+      paintCursor(true);
+    }
+
+    function move(delta) {
+      setCursor(ui.cursor + delta);
+    }
+
+    // The outline follows its element every frame — the page scrolls, the
+    // layout shifts, a sticky header moves things — without needing to
+    // know why.
+    function placeMark() {
+      const item = current();
+      const r = item && item.el.isConnected ? item.el.getBoundingClientRect() : null;
+      if (r && (r.width || r.height)) {
+        mark.style.display = "block";
+        mark.style.left = `${r.left - 3}px`;
+        mark.style.top = `${r.top - 3}px`;
+        mark.style.width = `${r.width + 2}px`;
+        mark.style.height = `${r.height + 2}px`;
+      } else {
+        mark.style.display = "none";
+      }
+    }
+
+    function trackMark() {
+      if (ui.closed) return;
+      placeMark();
+      ui.frame = requestAnimationFrame(trackMark);
+    }
+
+    function rescan() {
+      clearTimeout(ui.rescanTimer);
+      ui.rescanTimer = null;
+      ui.dirty = false;
+      ui.lastScan = Date.now();
+      const keep = current()?.el;
+      const before = ui.items.length;
+      ui.items = collect();
+      applyFilter(keep);
+      return ui.items.length - before;
+    }
+
+    // Lazy loading / infinite scroll: new content turns up as the cursor
+    // walks the page down. Rescan when the page's DOM changes, at most
+    // once a second, keeping the cursor on the same element.
+    const observer = new MutationObserver(() => {
+      if (ui.closed || ui.rescanTimer) return;
+      const wait = Math.max(0, RESCAN_THROTTLE_MS - (Date.now() - ui.lastScan));
+      ui.rescanTimer = setTimeout(rescan, wait);
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+
+    function notice(text) {
+      noticeEl.textContent = text;
+    }
+
+    // Re-read the cursor's element after acting on it — new label, new
+    // on/off state, a fresh preview — and redraw its row.
+    function refreshRow() {
+      const item = current();
+      if (!item) return;
+      if (item.el.isConnected) item.text = labelOf(item.el, item.kind);
+      if (item.el.tagName !== "VIDEO") previewCache.delete(item.el);
+      const row = rendered.get(ui.cursor);
+      if (row) {
+        const fresh = makeRow(ui.cursor);
+        row.replaceWith(fresh);
+        rendered.set(ui.cursor, fresh);
+        drainPreviews();
+      }
+    }
+
+    function toggleMedia(el) {
+      if (el.paused) {
+        const played = el.play();
+        if (played && played.catch) played.catch(() => notice("The page blocked playback"));
+      } else {
+        el.pause();
+      }
+      setTimeout(refreshRow, 50);
+    }
+
+    function activate(newTab) {
+      const item = current();
+      if (!item) return;
+      const { el, kind } = item;
+      if (!el.isConnected) {
+        notice("That element is gone — rescanning");
+        rescan();
+        return;
+      }
+      if (el.tagName === "VIDEO" || el.tagName === "AUDIO") return toggleMedia(el);
+      if (newTab) {
+        const url = kind === "link" ? el.href : el.tagName === "IMG" ? el.currentSrc || el.src : "";
+        if (/^(https?|file|ftp):/.test(url)) {
+          opts.send({ type: "vimscope:open_background_tab", url });
+          notice(`Opened in a background tab: ${shortUrl(url)}`);
+        } else {
+          notice("Only links and images open in a new tab");
+        }
+        return;
+      }
+      close();
+      opts.simulateClick(el);
+    }
+
+    // Space: click it where it is and stay open — like a button, Space
+    // again to unlike. Media plays / pauses instead.
+    function clickInPlace() {
+      const item = current();
+      if (!item) return;
+      const { el } = item;
+      if (!el.isConnected) {
+        notice("That element is gone — rescanning");
+        rescan();
+        return;
+      }
+      if (el.tagName === "VIDEO" || el.tagName === "AUDIO") return toggleMedia(el);
+      opts.simulateClick(el);
+      notice(`Clicked ${item.text ? `"${item.text.slice(0, 60)}"` : "it"} — Space again to click it again`);
+      // Give the page a moment to update the button (pressed state, label).
+      setTimeout(() => {
+        if (!ui.closed && current() === item) refreshRow();
+      }, 250);
+    }
+
+    function copyUrl() {
+      const item = current();
+      if (!item || !item.url) return notice("Nothing to copy here");
+      opts.copyText(item.url, "Copied");
+      notice(`Copied ${item.url}`);
+    }
+
+    function focusCurrent() {
+      const item = current();
+      close();
+      if (!item) return;
+      if (!item.el.hasAttribute("tabindex") && !/^(A|BUTTON|INPUT|SUMMARY|VIDEO|AUDIO)$/.test(item.el.tagName)) {
+        item.el.setAttribute("tabindex", "-1");
+      }
+      item.el.focus({ preventScroll: true });
+    }
+
+    function cycleFilter(step) {
+      if (ui.locked) return notice(`Showing ${FILTER_LABELS[ui.filter].toLowerCase()} only — e lists everything and cycles`);
+      const at = FILTERS.indexOf(ui.filter);
+      ui.filter = FILTERS[(at + step + FILTERS.length) % FILTERS.length];
+      const keep = current()?.el;
+      applyFilter(keep);
+      // The element you were on may not be in the new filter: land on the
+      // nearest one in page order instead of jumping to the top.
+      if (keep && current()?.el !== keep && !ui.query) {
+        const keepIndex = ui.items.findIndex((it) => it.el === keep);
+        const next = ui.visible.findIndex((i) => i >= keepIndex);
+        setCursor(next >= 0 ? next : ui.visible.length - 1);
+      }
+    }
+
+    function setQuery(text) {
+      ui.query = text;
+      ui.cursor = 0;
+      applyFilter(null);
+    }
+
+    function handleSearchKey(event) {
+      const k = event.key;
+      if (k === "Escape") {
+        ui.searching = false;
+        return setQuery("");
+      }
+      if (k === "Enter") {
+        ui.searching = false;
+        return paintHeader();
+      }
+      if (k === "ArrowDown" || (event.ctrlKey && (k === "j" || k === "n"))) return move(1);
+      if (k === "ArrowUp" || (event.ctrlKey && (k === "k" || k === "p"))) return move(-1);
+      if (k === "Backspace") {
+        if (!ui.query) {
+          ui.searching = false;
+          return paintHeader();
+        }
+        return setQuery(event.ctrlKey ? ui.query.replace(/\S*\s*$/, "") : ui.query.slice(0, -1));
+      }
+      if (event.ctrlKey && k === "u") return setQuery("");
+      if (event.ctrlKey && k === "w") return setQuery(ui.query.replace(/\S*\s*$/, ""));
+      if (k.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) setQuery(ui.query + k);
+    }
+
+    function handleKey(event) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (ui.closed || ["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) return;
+      if (ui.searching) return handleSearchKey(event);
+
+      const k = event.key;
+      const ctrl = event.ctrlKey && !event.altKey && !event.metaKey;
+      const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
+
+      if (ui.pendingG) {
+        ui.pendingG = false;
+        ui.count = "";
+        if (plain && k === "g") return setCursor(0);
+      }
+      if (plain && /^[0-9]$/.test(k) && (ui.count || k !== "0")) {
+        ui.count += k;
+        return;
+      }
+      const n = ui.count ? Math.min(parseInt(ui.count, 10), 9999) : 1;
+      ui.count = "";
+
+      if (k === "Escape") {
+        if (ui.query) return setQuery("");
+        return close();
+      }
+      if (plain && k === "q") return close();
+      if (k === "ArrowDown" || (plain && k === "j") || (ctrl && (k === "n" || k === "j"))) return move(n);
+      if (k === "ArrowUp" || (plain && k === "k") || (ctrl && (k === "p" || k === "k"))) return move(-n);
+      if (ctrl && k === "d") return move(HALF_PAGE * n);
+      if (ctrl && k === "u") return move(-HALF_PAGE * n);
+      if (ctrl && k === "f") return move(HALF_PAGE * 2 * n);
+      if (ctrl && k === "b") return move(-HALF_PAGE * 2 * n);
+      if (k === "Home") return setCursor(0);
+      if (k === "End" || (plain && k === "G")) return setCursor(ui.visible.length - 1);
+      if (plain && k === "g") {
+        ui.pendingG = true;
+        return;
+      }
+      if (plain && k === "/") {
+        ui.searching = true;
+        return paintHeader();
+      }
+      if (k === "Tab") return cycleFilter(event.shiftKey ? -1 : 1);
+      if (k === "Enter") return activate(event.shiftKey);
+      if (plain && (k === "l" || k === "o")) return activate(false);
+      if (plain && k === "O") return activate(true);
+      if (plain && k === " ") return clickInPlace();
+      if (plain && k === "p") {
+        settings.previews = !settings.previews;
+        store({ [PREVIEWS_KEY]: settings.previews });
+        renderWindow();
+        return notice(settings.previews ? "Previews on" : "Previews off");
+      }
+      if (plain && k === "m") {
+        const item = current();
+        if (!item || !/^(VIDEO|AUDIO)$/.test(item.el.tagName)) return notice("m mutes video and audio");
+        item.el.muted = !item.el.muted;
+        return refreshRow();
+      }
+      if (plain && k === "y") return copyUrl();
+      if (plain && k === "f") return focusCurrent();
+      if (plain && k === "r") {
+        const added = rescan();
+        return notice(added > 0 ? `${added} new` : "Rescanned");
+      }
+      if (plain && "HJKL".includes(k) && k.length === 1) return moveDock(k);
+      if (plain && (k === "=" || k === "|" || k === "_")) return expandDock(k);
+      if (plain && k === "a") {
+        settings.autoFit = !settings.autoFit;
+        store({ [AUTO_FIT_KEY]: settings.autoFit });
+        applyDock();
+        return notice(settings.autoFit ? "Auto-fit on: the list moves out of the way of what's highlighted" : "Auto-fit off");
+      }
+      // Remapped page scroll keys (the ? panel's resolver).
+      const result = opts.resolveMove ? opts.resolveMove(event) : null;
+      if (!result) return;
+      if (result.close) return close();
+      if (result.to === "top") return setCursor(0);
+      if (result.to === "bottom") return setCursor(ui.visible.length - 1);
+      if (result.delta) move(result.delta * n);
+    }
+
+    // The viewport without its scrollbars — what position: fixed lays out in.
+    const viewW = () => document.documentElement.clientWidth || window.innerWidth;
+    const viewH = () => document.documentElement.clientHeight || window.innerHeight;
+
+    let dock = cleanDock(settings.remember && settings.lastDock ? settings.lastDock : settings.defaultDock);
+
+    function saveDock() {
+      settings.lastDock = { ...dock };
+      store({ [DOCK_KEY]: dock });
+    }
+
+    // The dock's own rectangle, ignoring auto-fit.
+    function dockRect() {
+      const roomW = Math.max(1, viewW() - 2 * MARGIN);
+      const roomH = Math.max(1, viewH() - 2 * MARGIN);
+      const width = Math.min(roomW, Math.max(MIN_WIDTH, dock.w * roomW));
+      const height = Math.min(roomH, Math.max(MIN_HEIGHT, dock.h * roomH));
+      const left = dock.x === "left" || dock.x === "full" ? MARGIN : viewW() - MARGIN - width;
+      const top = dock.y === "top" || dock.y === "full" ? MARGIN : viewH() - MARGIN - height;
+      return { left, top, width, height };
+    }
+
+    const GAP = 8;
+    function overlaps(a, r) {
+      return (
+        a.left < r.right + GAP && a.left + a.width > r.left - GAP && a.top < r.bottom + GAP && a.top + a.height > r.top - GAP
+      );
+    }
+
+    // Auto-fit: if the dock would cover the highlighted element, shape the
+    // list into the biggest free space beside, above or below it instead —
+    // no bigger than the dock, pushed toward the dock's own sides.
+    function fitAround(base, r) {
+      if (!overlaps(base, r)) return base;
+      const W = viewW();
+      const H = viewH();
+      const regions = [
+        { left: MARGIN, top: MARGIN, right: r.left - GAP, bottom: H - MARGIN }, // left of it
+        { left: r.right + GAP, top: MARGIN, right: W - MARGIN, bottom: H - MARGIN }, // right
+        { left: MARGIN, top: MARGIN, right: W - MARGIN, bottom: r.top - GAP }, // above
+        { left: MARGIN, top: r.bottom + GAP, right: W - MARGIN, bottom: H - MARGIN } // below
+      ];
+      let best = null;
+      for (const g of regions) {
+        const roomW = g.right - g.left;
+        const roomH = g.bottom - g.top;
+        const width = Math.min(base.width, roomW);
+        const height = Math.min(base.height, roomH);
+        if (width < MIN_WIDTH || height < MIN_HEIGHT) continue;
+        const left = dock.x === "left" ? g.left : dock.x === "right" ? g.right - width : Math.max(g.left, Math.min(base.left, g.right - width));
+        const top = dock.y === "top" ? g.top : dock.y === "bottom" ? g.bottom - height : Math.max(g.top, Math.min(base.top, g.bottom - height));
+        const rect = { left, top, width, height };
+        if (!best || width * height > best.width * best.height) best = rect;
+      }
+      return best || base;
+    }
+
+    let lastPanelHeight = -1;
+    function applyDock() {
+      let rect = dockRect();
+      const item = current();
+      if (settings.autoFit && item && item.el.isConnected) {
+        const r = item.el.getBoundingClientRect();
+        if (r.width || r.height) rect = fitAround(rect, r);
+      }
+      const st = panelEl.style;
+      st.width = `${rect.width}px`;
+      st.height = `${rect.height}px`;
+      st.left = `${rect.left}px`;
+      st.top = `${rect.top}px`;
+      // Small docks keep their room for rows: no help line.
+      helpEl.style.display = rect.width < 400 || rect.height < 260 ? "none" : "";
+      // The list's height changed: a different set of rows is in view.
+      if (rect.height !== lastPanelHeight) {
+        lastPanelHeight = rect.height;
+        scrollRowIntoView();
+        if (!ui.closed) renderWindow();
+      }
+    }
+
+    // Toward the side it's on: halve that way. Toward the other: move
+    // there, same size. Full width / height counts as neither side, so
+    // from there it halves straight away.
+    function moveDock(k) {
+      const horizontal = k === "H" || k === "L";
+      const side = { H: "left", L: "right", K: "top", J: "bottom" }[k];
+      const axis = horizontal ? "x" : "y";
+      const size = horizontal ? "w" : "h";
+      if (dock[axis] === side || dock[axis] === "full") {
+        const room = (horizontal ? viewW() : viewH()) - 2 * MARGIN;
+        const half = dock[size] / 2;
+        if (half * room < (horizontal ? MIN_WIDTH : MIN_HEIGHT)) {
+          return notice(horizontal ? "It can't get any narrower" : "It can't get any shorter");
+        }
+        dock[size] = half;
+      }
+      dock[axis] = side;
+      notice("");
+      saveDock();
+      applyDock();
+    }
+
+    // Vim's Ctrl-W keys: _ full height, | full width, = back to the
+    // default size and place from settings.
+    function expandDock(k) {
+      if (k === "_") Object.assign(dock, { y: "full", h: 1 });
+      if (k === "|") Object.assign(dock, { x: "full", w: 1 });
+      if (k === "=") dock = cleanDock(settings.defaultDock);
+      notice("");
+      saveDock();
+      applyDock();
+    }
+
+    window.addEventListener("resize", applyDock);
+
+    function close() {
+      if (ui.closed) return;
+      window.removeEventListener("resize", applyDock);
+      ui.closed = true;
+      observer.disconnect();
+      clearTimeout(ui.rescanTimer);
+      cancelAnimationFrame(ui.frame);
+      clearInterval(frameTimer);
+      clearTimeout(previewTimer);
+      host.remove();
+      opts.onClose();
+    }
+
+    // Start where you are: the first element at or below the top of the
+    // viewport, not the top of the page.
+    ui.items = collect();
+    ui.lastScan = Date.now();
+    applyFilter(null);
+    const firstOnScreen = ui.visible.findIndex((i) => ui.items[i].el.getBoundingClientRect().bottom > 0);
+    ui.cursor = Math.max(0, firstOnScreen);
+    applyDock();
+    paintCursor(false);
+    trackMark();
+
+    return {
+      handleKey,
+      close,
+      rescan,
+      isOpen: () => !ui.closed,
+      // For tests.
+      get items() {
+        return ui.items;
+      },
+      get current() {
+        return current();
+      },
+      get filter() {
+        return ui.filter;
+      },
+      get panelRect() {
+        return panelEl.getBoundingClientRect();
+      },
+      get renderedRows() {
+        return [...rendered.values()];
+      }
+    };
+  }
+
+  globalThis.VimscopePageElements = { open };
+})();

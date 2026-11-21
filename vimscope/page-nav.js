@@ -724,7 +724,7 @@
   let panel = null;
   let panelPending = [];
 
-  // Used by the ? panel: a keydown run
+  // Shared by the ? panel and the element browser (e): a keydown run
   // through the page keymap — so a remapped j/k/gg/G/d/u moves the
   // cursor, sequences included — plus Ctrl+d / Ctrl+u, which move half a
   // screen of rows in tabs and bookmarks mode and so do here too, whatever
@@ -762,6 +762,41 @@
         panel = null;
       },
       resolveMove: resolveListMove
+    });
+  }
+
+  // e — page-elements.js's list of every link, button and video on the
+  // page. Owns the keyboard until closed, like the panel.
+  let elementBrowser = null;
+
+  // filter: "all" | "link" | "media" | "button"; locked: the list stays
+  // on that one kind (browseLinks & co.) instead of Tab cycling (e).
+  function openElementBrowser(filter = "all", locked = false) {
+    const browser = globalThis.VimscopePageElements;
+    if (elementBrowser || !browser) return;
+    panelPending = [];
+    hideHud();
+    elementBrowser = browser.open({
+      filter,
+      locked,
+      walkElements,
+      isVisibleBox,
+      simulateClick,
+      copyText: (text) => copyText(text, "Copied"),
+      send,
+      fuzzyScore: (q, h) => {
+        const fuzzy = globalThis.VimscopePicker?.fuzzyScore;
+        if (fuzzy) return fuzzy(q, h);
+        return h.toLowerCase().includes(q.toLowerCase()) ? 1 : null;
+      },
+      resolveMove: (event) => {
+        const result = resolveListMove(event);
+        // The ? key is the panel's own close key; here it's just a key.
+        return result && result.close ? null : result;
+      },
+      onClose: () => {
+        elementBrowser = null;
+      }
     });
   }
 
@@ -1316,6 +1351,11 @@
       showHud("-- INSERT -- (Esc to leave)", true);
     },
     keymapPanel: () => openKeymapPanel(),
+    browseElements: () => openElementBrowser(),
+    browseAll: () => openElementBrowser("all", true),
+    browseLinks: () => openElementBrowser("link", true),
+    browseMedia: () => openElementBrowser("media", true),
+    browseButtons: () => openElementBrowser("button", true),
     commandLine: () => startCommandLine()
   };
 
@@ -1367,6 +1407,11 @@
     if (panel) {
       consume(event);
       if (!MODIFIER_KEYS.has(event.key)) panel.handleKey(event);
+      return true;
+    }
+    if (elementBrowser) {
+      consume(event);
+      if (!MODIFIER_KEYS.has(event.key)) elementBrowser.handleKey(event);
       return true;
     }
     if (globalThis.VimscopeVomnibar?.isOpen()) {
@@ -1466,7 +1511,7 @@
   // then also keeps the matching keyup/keypress from the page. Insert mode
   // isn't included: passing keys through to the page is its whole point.
   function ownsKeyboard() {
-    return !!(panel || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
+    return !!(panel || elementBrowser || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
   }
 
   globalThis.VimscopePageNav = { handleModalKey, handleEditableEscape, hasPending, handleKey, ownsKeyboard };
