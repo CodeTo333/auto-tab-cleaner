@@ -595,3 +595,68 @@ chrome.storage.local.get(BOOKMARKS_CONFIRM_UNSAVED_KEY).then((result) => {
 bookmarksConfirmUnsavedCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [BOOKMARKS_CONFIRM_UNSAVED_KEY]: bookmarksConfirmUnsavedCheckbox.checked });
 });
+
+// Page navigation's element list (page-elements.js): default dock, reopen
+// where last left, auto-fit. The dock is stored as fractions
+// ({ x, w, y, h }); the page shows percentages.
+const ELEMENTS_DEFAULT_DOCK_KEY = "vimscopeElementsDefaultDock";
+const ELEMENTS_REMEMBER_DOCK_KEY = "vimscopeElementsRememberDock";
+const ELEMENTS_AUTO_FIT_KEY = "vimscopeElementsAutoFit";
+const ELEMENTS_BUILT_IN_DOCK = { x: "right", w: 0.4, y: "bottom", h: 0.5 };
+const elementsDockX = document.getElementById("elements-dock-x");
+const elementsDockW = document.getElementById("elements-dock-w");
+const elementsDockY = document.getElementById("elements-dock-y");
+const elementsDockH = document.getElementById("elements-dock-h");
+const elementsRememberDock = document.getElementById("elements-remember-dock");
+const elementsAutoFit = document.getElementById("elements-auto-fit");
+const ELEMENTS_PREVIEWS_KEY = "vimscopeElementsPreviews";
+const elementsPreviews = document.getElementById("elements-previews");
+
+function paintElementsDock(dock) {
+  const d = { ...ELEMENTS_BUILT_IN_DOCK, ...(dock || {}) };
+  elementsDockX.value = d.x;
+  elementsDockY.value = d.y;
+  elementsDockW.value = Math.round(d.w * 100);
+  elementsDockH.value = Math.round(d.h * 100);
+  elementsDockW.disabled = d.x === "full";
+  elementsDockH.disabled = d.y === "full";
+}
+
+function saveElementsDock() {
+  const pct = (input, fallback) => {
+    const n = Math.round(Number(input.value));
+    return Number.isFinite(n) && n >= 10 && n <= 100 ? n / 100 : fallback;
+  };
+  const dock = {
+    x: elementsDockX.value,
+    w: elementsDockX.value === "full" ? 1 : pct(elementsDockW, ELEMENTS_BUILT_IN_DOCK.w),
+    y: elementsDockY.value,
+    h: elementsDockY.value === "full" ? 1 : pct(elementsDockH, ELEMENTS_BUILT_IN_DOCK.h)
+  };
+  paintElementsDock(dock);
+  chrome.storage.local.set({ [ELEMENTS_DEFAULT_DOCK_KEY]: dock });
+}
+
+chrome.storage.local.get([ELEMENTS_DEFAULT_DOCK_KEY, ELEMENTS_REMEMBER_DOCK_KEY, ELEMENTS_AUTO_FIT_KEY, ELEMENTS_PREVIEWS_KEY]).then((result) => {
+  elementsPreviews.checked = result[ELEMENTS_PREVIEWS_KEY] !== false;
+  paintElementsDock(result[ELEMENTS_DEFAULT_DOCK_KEY]);
+  elementsRememberDock.checked = !!result[ELEMENTS_REMEMBER_DOCK_KEY];
+  elementsAutoFit.checked = !!result[ELEMENTS_AUTO_FIT_KEY];
+});
+for (const el of [elementsDockX, elementsDockY]) el.addEventListener("change", saveElementsDock);
+for (const el of [elementsDockW, elementsDockH]) el.addEventListener("change", saveElementsDock);
+elementsRememberDock.addEventListener("change", () => {
+  chrome.storage.local.set({ [ELEMENTS_REMEMBER_DOCK_KEY]: elementsRememberDock.checked });
+});
+elementsAutoFit.addEventListener("change", () => {
+  chrome.storage.local.set({ [ELEMENTS_AUTO_FIT_KEY]: elementsAutoFit.checked });
+});
+elementsPreviews.addEventListener("change", () => {
+  chrome.storage.local.set({ [ELEMENTS_PREVIEWS_KEY]: elementsPreviews.checked });
+});
+// a / p inside the list flip auto-fit / previews; keep the checkboxes in step.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (ELEMENTS_AUTO_FIT_KEY in changes) elementsAutoFit.checked = !!changes[ELEMENTS_AUTO_FIT_KEY].newValue;
+  if (ELEMENTS_PREVIEWS_KEY in changes) elementsPreviews.checked = changes[ELEMENTS_PREVIEWS_KEY].newValue !== false;
+});

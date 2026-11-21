@@ -669,6 +669,55 @@
     very right, <code>50</code>% the middle.
   </p>
 
+  <h3 style="margin: 18px 0 6px">Element list (<code>e</code> on a page)</h3>
+  <label class="row">
+    <span>Opens on the</span>
+    <select id="elements-dock-x">
+      <option value="right">right</option>
+      <option value="left">left</option>
+      <option value="full">full width</option>
+    </select>
+    <span>at</span>
+    <input type="number" id="elements-dock-w" min="10" max="100" step="5" style="width: 5em" />
+    <span style="flex: none">% wide</span>
+  </label>
+  <label class="row">
+    <span>and the</span>
+    <select id="elements-dock-y">
+      <option value="bottom">bottom</option>
+      <option value="top">top</option>
+      <option value="full">full height</option>
+    </select>
+    <span>at</span>
+    <input type="number" id="elements-dock-h" min="10" max="100" step="5" style="width: 5em" />
+    <span style="flex: none">% tall</span>
+  </label>
+  <p class="hint">
+    Default: bottom right, 40% wide, 50% tall. Inside the list, <code>H</code>/<code>J</code>/<code>K</code>/<code>L</code>
+    move and halve it, <code>_</code> makes it full height, <code>|</code> full width, and
+    <code>=</code> puts it back to this.
+  </p>
+  <label>
+    <input type="checkbox" id="elements-remember-dock" />
+    <span>Reopen it where I last left it, instead of the default above</span>
+  </label>
+  <label>
+    <input type="checkbox" id="elements-auto-fit" />
+    <span>Auto-fit: reshape the list around the highlighted link, button or video so it never covers it</span>
+  </label>
+  <p class="hint">
+    Off by default. When the list would sit on top of what's highlighted, it moves and shrinks
+    into the biggest free space beside, above or below it instead (never bigger than your dock
+    size). <code>a</code> inside the list turns this on and off too.
+  </p>
+  <label>
+    <input type="checkbox" id="elements-previews" />
+    <span>Show a preview beside each row — a mini copy of the button, the video's frame, the image</span>
+  </label>
+  <p class="hint">
+    On by default. <code>p</code> inside the list turns this on and off too.
+  </p>
+
   <hr />
 
   <p><a href="recently-deleted.html">View recently deleted bookmarks (7-day safety net) →</a></p>
