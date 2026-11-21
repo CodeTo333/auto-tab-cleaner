@@ -951,7 +951,7 @@
     findInput.spellcheck = false;
     findInput.autocomplete = "off";
     findInput.addEventListener("input", () => {
-      if (!promptSubmit) runFind(findInput.value);
+      if (!promptSubmit) scheduleFind();
     });
     findCount = document.createElement("span");
     findCount.className = "count";
@@ -960,27 +960,86 @@
     document.documentElement.append(findHost);
   }
 
-  function collectFindRanges(query) {
-    const caseSensitive = /[A-Z]/.test(query);
-    const needle = caseSensitive ? query : query.toLowerCase();
-    const ranges = [];
-    const visible = new Map();
+  // The page's text, indexed once per find (s) and reused for every
+  // keystroke: the old way walked every text node and ran closest() on
+  // each one per keystroke, which made the first characters — which
+  // match nearly everything — crawl. Now: one walk that skips
+  // script/style subtrees whole, a MutationObserver that marks the index
+  // stale (rebuilt at most once a second; removed nodes are skipped
+  // meanwhile), narrowing — a query that extends the last one only
+  // searches the nodes that matched it — and visibility cached per
+  // element for the find.
+  const FIND_SKIP = new Set(["script", "style", "noscript", "template", "textarea"]);
+  let findIndex = null; // { entries, dirty, builtAt, visible, last }
+  let findObserver = null;
+
+  function buildFindIndex() {
+    const entries = [];
     const root = document.body || document.documentElement;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
-        const parent = node.parentElement;
-        if (!parent || parent.closest("script, style, noscript, template, textarea")) return NodeFilter.FILTER_REJECT;
-        return NodeFilter.FILTER_ACCEPT;
+        if (node.nodeType === 1) {
+          return FIND_SKIP.has(node.localName) || node === findHost ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+        }
+        return node.data.length && /\S/.test(node.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
       }
     });
-    for (let node = walker.nextNode(); node && ranges.length < MAX_FIND_MATCHES; node = walker.nextNode()) {
-      const text = caseSensitive ? node.data : node.data.toLowerCase();
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) entries.push({ node, src: null, lower: null });
+    findIndex = { entries, dirty: false, builtAt: performance.now(), visible: new Map(), last: null };
+    if (!findObserver) {
+      findObserver = new MutationObserver(() => {
+        if (findIndex) findIndex.dirty = true;
+      });
+    }
+    findObserver.disconnect();
+    findObserver.observe(root, { childList: true, subtree: true, characterData: true });
+  }
+
+  function dropFindIndex() {
+    findObserver?.disconnect();
+    findIndex = null;
+  }
+
+  function entryText(entry, caseSensitive) {
+    const data = entry.node.data;
+    if (caseSensitive) return data;
+    if (entry.src !== data) {
+      entry.src = data;
+      entry.lower = data.toLowerCase();
+    }
+    return entry.lower;
+  }
+
+  function collectFindRanges(query) {
+    if (!findIndex || (findIndex.dirty && performance.now() - findIndex.builtAt > 1000)) buildFindIndex();
+    const caseSensitive = /[A-Z]/.test(query);
+    const needle = caseSensitive ? query : query.toLowerCase();
+    const last = findIndex.last;
+    // Narrow: every node holding "abc" also held "ab".
+    const pool =
+      last && last.caseSensitive === caseSensitive && needle.startsWith(last.needle) && last.builtAt === findIndex.builtAt
+        ? last.hits
+        : findIndex.entries;
+    const hits = [];
+    const ranges = [];
+    const visible = findIndex.visible;
+    for (const entry of pool) {
+      const node = entry.node;
+      if (!node.isConnected) continue;
+      const text = entryText(entry, caseSensitive);
       let i = text.indexOf(needle);
       if (i < 0) continue;
+      hits.push(entry);
+      if (ranges.length >= MAX_FIND_MATCHES) continue;
       const el = node.parentElement;
-      if (!visible.has(el)) visible.set(el, el.checkVisibility ? el.checkVisibility() : !!el.getClientRects().length);
-      if (!visible.get(el)) continue;
-      while (i >= 0) {
+      if (!el) continue;
+      let shown = visible.get(el);
+      if (shown === undefined) {
+        shown = el.checkVisibility ? el.checkVisibility() : !!el.getClientRects().length;
+        visible.set(el, shown);
+      }
+      if (!shown) continue;
+      while (i >= 0 && ranges.length < MAX_FIND_MATCHES) {
         const range = document.createRange();
         range.setStart(node, i);
         range.setEnd(node, i + needle.length);
@@ -988,7 +1047,22 @@
         i = text.indexOf(needle, i + needle.length);
       }
     }
+    findIndex.last = { needle, caseSensitive, hits, builtAt: findIndex.builtAt };
     return ranges;
+  }
+
+  // The first match whose bottom is below the top of the viewport —
+  // matches are in document order, so a binary search mostly works and
+  // reads a handful of rects instead of one per match above the fold.
+  function firstMatchInView(ranges) {
+    let lo = 0;
+    let hi = ranges.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ranges[mid].getBoundingClientRect().bottom > 0) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo < ranges.length ? lo : 0;
   }
 
   function paintFind() {
@@ -1010,6 +1084,28 @@
     range.startContainer.parentElement?.scrollIntoView({ block: "center", inline: "nearest" });
   }
 
+  // Typing never waits on a search: runs are coalesced to one per frame,
+  // and one- or two-character queries (which match nearly everything)
+  // wait a beat in case more is coming, as the browser's own Ctrl+F does.
+  let findTimer = 0;
+  function scheduleFind() {
+    clearTimeout(findTimer);
+    const query = findInput.value;
+    const delay = query.length === 1 ? 140 : query.length === 2 ? 70 : 0;
+    findTimer = setTimeout(() => {
+      findTimer = 0;
+      if (findBarOpen && !promptSubmit) runFind(findInput.value);
+    }, delay);
+  }
+
+  // Run any search still waiting (Enter right after typing).
+  function flushFind() {
+    if (!findTimer) return;
+    clearTimeout(findTimer);
+    findTimer = 0;
+    runFind(findInput.value);
+  }
+
   // Live, while typing: start from the first match at or below the top of
   // the viewport, so the page doesn't jump back to the top.
   function runFind(query) {
@@ -1019,8 +1115,7 @@
       return;
     }
     const ranges = collectFindRanges(query);
-    let index = ranges.findIndex((r) => r.getBoundingClientRect().bottom > 0);
-    if (index < 0) index = 0;
+    const index = firstMatchInView(ranges);
     find = { query, ranges, index };
     paintFind();
     if (ranges.length) scrollToRange(ranges[index]);
@@ -1043,6 +1138,13 @@
     findInput.value = "";
     findCount.textContent = "";
     findInput.focus();
+    // Index the text once the bar is up, while you start typing.
+    dropFindIndex();
+    const build = () => {
+      if (findBarOpen && !promptSubmit && !findIndex) buildFindIndex();
+    };
+    if (globalThis.requestIdleCallback) requestIdleCallback(build, { timeout: 120 });
+    else setTimeout(build, 30);
   }
 
   function startPrompt(label, value, onSubmit, isCommandLine = false) {
@@ -1085,6 +1187,10 @@
   }
 
   function closeFindBar(keep) {
+    if (!promptSubmit && keep) flushFind();
+    clearTimeout(findTimer);
+    findTimer = 0;
+    dropFindIndex();
     commandCompleter?.hide();
     promptIsCommandLine = false;
     findBarOpen = false;
@@ -1122,6 +1228,7 @@
     if (!find.ranges.length || find.ranges.some((r) => !r.startContainer.isConnected)) {
       find.ranges = collectFindRanges(find.query);
       find.index = 0;
+      if (!findBarOpen) dropFindIndex();
     }
     const total = find.ranges.length;
     if (!total) {
