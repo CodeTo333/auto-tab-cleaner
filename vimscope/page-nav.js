@@ -724,6 +724,32 @@
   let panel = null;
   let panelPending = [];
 
+  // Used by the ? panel: a keydown run
+  // through the page keymap — so a remapped j/k/gg/G/d/u moves the
+  // cursor, sequences included — plus Ctrl+d / Ctrl+u, which move half a
+  // screen of rows in tabs and bookmarks mode and so do here too, whatever
+  // the page keymap says (half-page scrolling on the page itself is d/u).
+  function resolveListMove(event) {
+    const token = km.tokenFromEvent(event);
+    const seq = [...panelPending, token];
+    const match = lookup(seq);
+    if (match === "prefix") {
+      panelPending = seq;
+      return { pending: true };
+    }
+    panelPending = [];
+    const moves = { scrollDown: 1, scrollUp: -1, scrollHalfDown: 10, scrollHalfUp: -10 };
+    if (match in moves) return { delta: moves[match] };
+    if (match === "scrollToTop") return { to: "top" };
+    if (match === "scrollToBottom") return { to: "bottom" };
+    if (match === "keymapPanel") return { close: true };
+    if (token === "Ctrl+D") return { delta: 10 };
+    if (token === "Ctrl+U") return { delta: -10 };
+    if (token === "Ctrl+F") return { delta: 20 };
+    if (token === "Ctrl+B") return { delta: -20 };
+    return null;
+  }
+
   function openKeymapPanel() {
     const panels = globalThis.VimscopeKeysPanel;
     if (panel || !panels) return;
@@ -735,21 +761,7 @@
       onClose: () => {
         panel = null;
       },
-      resolveMove(event) {
-        const seq = [...panelPending, km.tokenFromEvent(event)];
-        const match = lookup(seq);
-        if (match === "prefix") {
-          panelPending = seq;
-          return { pending: true };
-        }
-        panelPending = [];
-        const moves = { scrollDown: 1, scrollUp: -1, scrollHalfDown: 10, scrollHalfUp: -10 };
-        if (match in moves) return { delta: moves[match] };
-        if (match === "scrollToTop") return { to: "top" };
-        if (match === "scrollToBottom") return { to: "bottom" };
-        if (match === "keymapPanel") return { close: true };
-        return null;
-      }
+      resolveMove: resolveListMove
     });
   }
 
