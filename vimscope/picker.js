@@ -868,12 +868,12 @@ window.VimscopePicker = (function () {
     return tag;
   }
 
-  function paintVisualIndicator(statusEl, outlineEl, active, { foldersOnly = false, superSearch = false, dupesHidden = null } = {}) {
+  function paintVisualIndicator(statusEl, outlineEl, active, { foldersOnly = false, superSearch = false, dupesHidden = null, dupesKey = "." } = {}) {
     const tags = [];
     if (active) tags.push(statusTag("-- VISUAL LINE --", "#cba6f7"));
     if (foldersOnly) tags.push(statusTag("▸ FOLDERS ONLY", "#f5ff00"));
     if (superSearch) tags.push(statusTag("SUPER SEARCH", "#89dceb"));
-    if (dupesHidden != null) tags.push(statusTag(`${dupesHidden} DUPLICATE${dupesHidden === 1 ? "" : "S"} HIDDEN · . shows them`, "#fab387"));
+    if (dupesHidden != null) tags.push(statusTag(`${dupesHidden} DUPLICATE${dupesHidden === 1 ? "" : "S"} HIDDEN · ${dupesKey} shows them`, "#fab387"));
     statusEl.prepend(...tags);
     // Outline matches whichever tag is showing (visual line and folders-only
     // never coincide — Shift-V is blocked while bookmarks are hidden).
@@ -907,6 +907,14 @@ window.VimscopePicker = (function () {
     const binding = keyTranslator.keymap && keyTranslator.keymap[name];
     if (binding && binding.length === 1) return binding;
     return kind === "regex" ? ">" : "/";
+  }
+
+  // The key an action is bound to right now, for hints and messages —
+  // so they follow a rebind. "(unbound)" if it has none.
+  function boundKey(keyTranslator, name) {
+    const keymap = keyTranslator && keyTranslator.keymap;
+    const b = keymap && name in keymap ? keymap[name] : null;
+    return b || (keymap && name in keymap ? "(unbound)" : "?");
   }
 
   function setUpKeyTranslator(mode) {
@@ -969,6 +977,7 @@ window.VimscopePicker = (function () {
 
     let folderStack = []; // root -> ... -> current folder, each a bookmarks.BookmarkTreeNode
     const keyTranslator = setUpKeyTranslator("bookmarks");
+    const K = (name) => boundKey(keyTranslator, name);
     let jumpHints = null;
     let keymapPanel = null;
     let hintSettings = DEFAULT_HINT_SETTINGS;
@@ -1450,8 +1459,8 @@ window.VimscopePicker = (function () {
       render();
       setStatusOverride(
         foldersOnlyPreviewBookmarks
-          ? "Folders-only preview now shows bookmarks too (F to show only folders)"
-          : "Folders-only preview now shows only folders (F to show bookmarks too)"
+          ? `Folders-only preview now shows bookmarks too (${K("foldersOnlyPreview")} to show only folders)`
+          : `Folders-only preview now shows only folders (${K("foldersOnlyPreview")} to show bookmarks too)`
       );
     }
 
@@ -1513,9 +1522,9 @@ window.VimscopePicker = (function () {
       if (!isViewFiltered()) return false;
       setStatusOverride(
         foldersOnly
-          ? "Can't edit while bookmarks are hidden — press f to show them first"
+          ? `Can't edit while bookmarks are hidden — press ${K("foldersOnly")} to show them first`
           : bookmarkPage && hidePlacementBookmarks && !visibleNodes
-          ? "Can't edit while non-folder items are hidden — press . to show them first"
+          ? `Can't edit while non-folder items are hidden — press ${K("togglePlacementBookmarks")} to show them first`
           : "Can't edit while a search is narrowing/covering the list — clear it first (Escape)"
       );
       return true;
@@ -1847,7 +1856,7 @@ window.VimscopePicker = (function () {
         const hidden = node.children.length;
         setHTML(
           previewEl,
-          `${pathHtml}<div class="empty">No subfolders (${hidden} bookmark${hidden === 1 ? "" : "s"} hidden — F shows them)</div>`
+          `${pathHtml}<div class="empty">No subfolders (${hidden} bookmark${hidden === 1 ? "" : "s"} hidden — ${escapeHtml(K("foldersOnlyPreview"))} shows them)</div>`
         );
         return;
       }
@@ -1876,7 +1885,7 @@ window.VimscopePicker = (function () {
     function updateStatus() {
       if (statusOverride) {
         statusEl.textContent = statusOverride;
-        paintVisualIndicator(statusEl, layoutEl, visualModeActive, { foldersOnly: hidingBookmarks(), dupesHidden });
+        paintVisualIndicator(statusEl, layoutEl, visualModeActive, { foldersOnly: hidingBookmarks(), dupesHidden, dupesKey: K("togglePlacementBookmarks") });
         return;
       }
       const children = currentChildren();
@@ -1913,7 +1922,7 @@ window.VimscopePicker = (function () {
       }
       const regexOn = (cmdMode === "search" ? searchKind : committedQuery ? committedKind : null) === "regex";
       if (showRegexHint(regexOn ? String(regexNarrow) : null)) {
-        filterLabel += regexNarrow ? " — only matches shown (R shows all)" : " — R shows only matches";
+        filterLabel += regexNarrow ? ` — only matches shown (${K("toggleRegexNarrow")} shows all)` : ` — ${K("toggleRegexNarrow")} shows only matches`;
       }
       // Ctrl+D placement mode (see its own declarations above) — replaces
       // the usual "N items" framing with what's actually happening here:
@@ -1930,7 +1939,7 @@ window.VimscopePicker = (function () {
       statusEl.textContent = `Vimscope — ${bookmarkPage ? "choose a folder" : "bookmarks"} — ${pathLabel} — ${
         children.length
       } ${hidingBookmarks() ? "folder" : "item"}${children.length === 1 ? "" : "s"}${filterLabel}${selectionLabel}${bufferLabel}`;
-      paintVisualIndicator(statusEl, layoutEl, visualModeActive, { foldersOnly: hidingBookmarks(), dupesHidden });
+      paintVisualIndicator(statusEl, layoutEl, visualModeActive, { foldersOnly: hidingBookmarks(), dupesHidden, dupesKey: K("togglePlacementBookmarks") });
     }
 
     // Shows a message in place of the normal path/count status line until
@@ -2451,7 +2460,7 @@ window.VimscopePicker = (function () {
       if (!entries.length) return;
       if (entries.length > bulkOpenConfirmThreshold && pendingNewWindowConfirm !== target) {
         pendingNewWindowConfirm = target;
-        const again = keyTranslator.keymap?.openInNewWindow || "W";
+        const again = K("openInNewWindow");
         setStatusOverride(
           `This will open ${entries.length} tabs in a new window — press ${again} again to confirm, or any other key to cancel`
         );
@@ -3130,7 +3139,7 @@ window.VimscopePicker = (function () {
       if (count > bulkDeleteConfirmThreshold) {
         pendingBulkDeleteConfirm = true;
         setStatusOverride(
-          `This will delete ${count} bookmark${count === 1 ? "" : "s"} — press D again to confirm, or any other key to cancel`
+          `This will delete ${count} bookmark${count === 1 ? "" : "s"} — press ${K("deleteToEnd")} again to confirm, or any other key to cancel`
         );
         pendingBulkDeleteConfirmTimer = setTimeout(() => {
           pendingBulkDeleteConfirm = false;
@@ -4266,8 +4275,8 @@ window.VimscopePicker = (function () {
             render();
           } else {
             const note = regexNarrow
-              ? "Regex search (>) now shows only matches (R shows all)"
-              : "Regex search (>) now shows every row, matches marked (R shows only matches)";
+              ? `Regex search (${K("searchRegex")}) now shows only matches (${K("toggleRegexNarrow")} shows all)`
+              : `Regex search (${K("searchRegex")}) now shows every row, matches marked (${K("toggleRegexNarrow")} shows only matches)`;
             setStatusOverride(note);
             setTimeout(() => {
               if (destroyed || statusOverride !== note) return;
@@ -4283,7 +4292,7 @@ window.VimscopePicker = (function () {
           // folder. A selection is kept.
           event.preventDefault();
           if (visibleNodes === null) {
-            setStatusOverride("Q goes back to where a search started — no search is active");
+            setStatusOverride(`${K("returnFromSearch")} goes back to where a search started — no search is active`);
             break;
           }
           {
@@ -4434,6 +4443,7 @@ window.VimscopePicker = (function () {
     // isHeaderRow()) instead of tabs alone.
     let allWindowsView = false;
     const keyTranslator = setUpKeyTranslator("tabs");
+    const K = (name) => boundKey(keyTranslator, name);
     let jumpHints = null;
     let keymapPanel = null;
     let hintSettings = DEFAULT_HINT_SETTINGS;
@@ -4867,7 +4877,7 @@ window.VimscopePicker = (function () {
               const relativeHtml = relativeNumbersEnabled ? `<span class="rownum relative"></span>` : "";
 
               const markers = [];
-              if (pendingCloseTabId === tab.id) markers.push("pending close — pick a replacement, or p/P to move");
+              if (pendingCloseTabId === tab.id) markers.push(`pending close — pick a replacement, or ${K("pasteAfter")}/${K("pasteBefore")} to move`);
               if (isCut) markers.push("cut");
               const markerHtml = markers.length
                 ? `<span class="marker">${escapeHtml(markers.join(" · "))}</span>`
@@ -4934,13 +4944,13 @@ window.VimscopePicker = (function () {
       }
       const regexOn = (searchMode ? searchKind : committedQuery ? committedKind : null) === "regex";
       if (showRegexHint(regexOn ? String(regexNarrow) : null)) {
-        filterLabel += regexNarrow ? " — only matches shown (R shows all)" : " — R shows only matches";
+        filterLabel += regexNarrow ? ` — only matches shown (${K("toggleRegexNarrow")} shows all)` : ` — ${K("toggleRegexNarrow")} shows only matches`;
       }
       const selectionLabel = selectedIds.size > 0 ? ` — ${selectedIds.size} selected` : "";
       const bufferLabel = buffer ? ` — buffer: ${buffer.kind} (${buffer.items.length})` : "";
-      const pendingLabel = pendingCloseTabId != null ? " — pending close (pick a replacement, or p/P to move)" : "";
+      const pendingLabel = pendingCloseTabId != null ? ` — pending close (pick a replacement, or ${K("pasteAfter")}/${K("pasteBefore")} to move)` : "";
       const pendingCloseAllLabel = pendingBulkCloseConfirm
-        ? ` — press D again to close ${pendingBulkCloseConfirmCount} tabs, or any other key to cancel`
+        ? ` — press ${K("closeToEnd")} again to close ${pendingBulkCloseConfirmCount} tabs, or any other key to cancel`
         : "";
       // Real tab count only — allTabs.length would otherwise also count
       // window-header rows in all-windows view.
@@ -7026,7 +7036,9 @@ window.VimscopePicker = (function () {
             renderList();
           } else {
             showNote(
-              regexNarrow ? "Regex search (>) now shows only matches (R shows all)" : "Regex search (>) now shows every tab, matches marked (R shows only matches)",
+              regexNarrow
+                ? `Regex search (${K("searchRegex")}) now shows only matches (${K("toggleRegexNarrow")} shows all)`
+                : `Regex search (${K("searchRegex")}) now shows every tab, matches marked (${K("toggleRegexNarrow")} shows only matches)`,
               REGEX_HINT_MS
             );
           }

@@ -979,7 +979,7 @@
     if (!response?.ok) return;
     showHud(
       response.action === "pause"
-        ? `Paused ${response.count} other tab${response.count === 1 ? "" : "s"} · g p again resumes`
+        ? `Paused ${response.count} other tab${response.count === 1 ? "" : "s"} · ${bindingOf("pauseOtherMedia")} again resumes`
         : response.action === "play"
           ? `Resumed ${response.count} tab${response.count === 1 ? "" : "s"}`
           : "Nothing to pause or resume in other tabs"
@@ -1338,7 +1338,7 @@
 
   function stepFind(direction, n) {
     if (!find || !find.query) {
-      showHud("No find query — press s to find");
+      showHud(`No find query — press ${bindingOf("find")} to find`);
       return;
     }
     // The page changed underneath (matches removed or re-rendered): look
@@ -1904,6 +1904,7 @@
         await chrome.storage.local.set({ [shared ? km.SHARED_MARKS_KEY : km.MARKS_KEY]: now });
       },
       openKeys: () => openKeymapPanel("marks"),
+      pageKeys: { setMark: bindingOf("setMark"), jumpMark: bindingOf("jumpMark") },
       onClose: () => {
         marksList = null;
       }

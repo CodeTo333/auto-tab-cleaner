@@ -79,7 +79,7 @@
     { group: "Links", name: "browseMedia", label: "List just the page's videos, audio and images", key: "" },
     { group: "Links", name: "browseButtons", label: "List just the page's buttons", key: "" },
     { group: "Links", name: "browseInputs", label: "List just the page's input boxes — Enter puts the cursor in one", key: "I" },
-    { group: "Links", name: "walkInputs", label: "Walk the page's input boxes with j / k, no list (outlined on the page) — i, Enter or Space puts the cursor in one", key: "" },
+    { group: "Links", name: "walkInputs", label: "Walk the page's input boxes one by one, no list (outlined on the page) — Enter puts the cursor in one", key: "" },
     { group: "Links", name: "mediaMenu", label: "Settings for the video or audio on the page — speed, captions, quality, volume, the player's own buttons (lf-style columns)", key: "g m" },
     { group: "Links", name: "copyLinkUrl", label: "Copy a link's URL (hints)", key: "y f" },
     { group: "Links", name: "openClipboard", label: "Open the clipboard's URL (or search for its text)", key: "p" },
@@ -123,9 +123,9 @@
     { group: "Inputs & modes", name: "focusInput", label: "Focus the first text input", key: "g i" },
     { group: "Inputs & modes", name: "insertMode", label: "Insert mode (pass every key to the page until Escape)", key: "i" },
     { group: "Inputs & modes", name: "commandLine", label: "Command line — run a custom command, or steps typed in (Tab completes)", key: ":" },
-    { group: "Marks", name: "setMark", label: "Set a mark: m, then any key — remembers where you are on the page", key: "m" },
-    { group: "Marks", name: "jumpMark", label: "Go to a mark: \", then its key (\"\" goes back to where you were before)", key: "\"" },
-    { group: "Marks", name: "listMarks", label: "List your marks — j/k through them, Enter goes to one, . this page's with preview, p preview, % a t sort, dd deletes", key: "M" },
+    { group: "Marks", name: "setMark", label: "Set a mark: this key, then any key — remembers where you are on the page", key: "m" },
+    { group: "Marks", name: "jumpMark", label: "Go to a mark: this key, then the mark's key (this key twice goes back to where you were before)", key: "\"" },
+    { group: "Marks", name: "listMarks", label: "List your marks — browse them like tabs mode, go to one, preview, sort, delete (its keys: ? inside it)", key: "M" },
     { group: "Inputs & modes", name: "keymapPanel", label: "Show and rebind these page-navigation keys", key: "?" }
   ];
 

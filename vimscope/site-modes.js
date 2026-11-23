@@ -732,7 +732,7 @@
       name.className = "name";
       name.textContent = mode.name;
       const pos = document.createTextNode(
-        s.items.length ? ` ${s.cursor + 1}/${s.items.length}  ` : " — none on screen yet (j scrolls down to load them)  "
+        s.items.length ? ` ${s.cursor + 1}/${s.items.length}  ` : ` — none on screen yet (${builtinKey(BUILTINS.find((b) => b.name === "down"))} scrolls down to load them)  `
       );
       hud.append(name, pos);
       const item = current();

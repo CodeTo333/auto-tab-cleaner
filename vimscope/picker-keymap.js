@@ -75,7 +75,7 @@
       { group: "Selecting & searching", name: "searchFuzzy", label: "Fuzzy filter", key: "/" },
       { group: "Selecting & searching", name: "searchRegex", label: "Regex search", key: ">" },
       { group: "Selecting & searching", name: "toggleRegexNarrow", label: "Regex search (>): show only matches, or every tab with matches marked", key: "R" },
-      { group: "Selecting & searching", name: "superSearch", label: "Super search: / also searches the text on each open page (S again turns it off)", key: "S" },
+      { group: "Selecting & searching", name: "superSearch", label: "Super search: the fuzzy search also looks at the text on each open page (again: off)", key: "S" },
       { group: "Selecting & searching", name: "nextMatch", label: "Next match", key: "n" },
       { group: "Selecting & searching", name: "prevMatch", label: "Previous match", key: "N" },
       { group: "Closing", name: "keymapPanel", label: "Show and rebind this mode's keys", key: "?" },

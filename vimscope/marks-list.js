@@ -118,6 +118,7 @@
   async function loadKeys() {
     if (!pk()) return;
     const { keymap, order } = await pk().loadKeymap("marks");
+    settings.keymap = keymap;
     settings.translate = pk().createTranslator("marks", keymap, order);
   }
   try {
@@ -134,6 +135,13 @@
   } catch {
     // No extension context (tests): the built-in defaults.
   }
+  // The key an action is bound to right now, for the hints — they follow
+  // a rebind. "(unbound)" if it has none.
+  function K(name) {
+    const keymap = settings.keymap || (pk() ? pk().defaultKeymap("marks") : {});
+    return keymap[name] || "(unbound)";
+  }
+
   function store(values) {
     try {
       chrome.storage.local.set(values).catch(() => {});
@@ -373,17 +381,18 @@
         head.append(el);
       };
       tag("sort", SORT_TAGS[s.sort]);
-      if (s.thisPage) tag("page", "THIS PAGE · . for all");
-      if (s.preview) tag("preview", s.thisPage ? "PREVIEW ON: moving takes you there · . turns it off" : "PREVIEW ON: moving takes you there · p turns it off");
+      if (s.thisPage) tag("page", `THIS PAGE · ${K("thisPage")} for all`);
+      if (s.preview) tag("preview", `PREVIEW ON: moving takes you there · ${s.thisPage ? K("thisPage") : K("preview")} turns it off`);
 
       rowsEl.textContent = "";
       if (!list.length) {
         const empty = document.createElement("div");
         empty.className = "empty";
+        const pageKeys = opts.pageKeys || { setMark: "m", jumpMark: '"' };
         empty.textContent = !s.all.length
-          ? 'No marks yet — m then a key sets one, " then the key jumps to it'
+          ? `No marks yet — ${pageKeys.setMark} then a key sets one, ${pageKeys.jumpMark} then the key jumps to it`
           : s.thisPage && !s.all.some((e) => e.here)
-            ? "No marks on this page — . shows them all"
+            ? `No marks on this page — ${K("thisPage")} shows them all`
             : "No marks match";
         rowsEl.append(empty);
       }
@@ -435,16 +444,28 @@
       } else {
         const help = document.createElement("span");
         help.className = "help";
-        help.textContent =
-          `j/k · Enter go · . this page · p preview · sort: % position, a alphabetical, A ASCII, t chronological · / filter${
-            s.query ? ` (/${s.query})` : ""
-          } · dd/dG delete${s.deleted.length ? " · u undo" : ""} · Space hide · HJKL place · ? keys · q ${s.moved ? "back" : "close"}`;
+        help.textContent = [
+          `${K("moveDown")}/${K("moveUp")}`,
+          `Enter/${K("go")} go`,
+          `${K("thisPage")} this page`,
+          `${K("preview")} preview`,
+          `sort: ${K("sortPosition")} position, ${K("sortAlpha")} alphabetical, ${K("sortAscii")} ASCII, ${K("sortTime")} chronological`,
+          `${K("filter")} filter${s.query ? ` (/${s.query})` : ""}`,
+          `${K("delete")}${K("delete")}/${K("delete")}${K("jumpBottom")} delete`,
+          s.deleted.length ? `${K("undo")} undo` : "",
+          `${K("hide")} hide`,
+          `${K("dockLeft")}${K("dockDown")}${K("dockUp")}${K("dockRight")} place`,
+          `${K("keymapPanel")} keys`,
+          `${K("quit")} ${s.moved ? "back" : "close"}`
+        ]
+          .filter(Boolean)
+          .join(" · ");
         foot.append(help);
       }
 
       mini.classList.toggle("on", s.hidden);
       const cur = current();
-      mini.textContent = `Marks ${list.length ? s.cursor + 1 : 0}/${list.length}${cur ? ` · ${cur.key}` : ""}${s.preview ? " · preview" : ""} · Space shows`;
+      mini.textContent = `Marks ${list.length ? s.cursor + 1 : 0}/${list.length}${cur ? ` · ${cur.key}` : ""}${s.preview ? " · preview" : ""} · ${K("hide")} shows`;
     }
 
     // With preview on, every move goes to the mark it lands on.
@@ -518,7 +539,7 @@
 
     function togglePreview() {
       s.preview = !s.preview;
-      s.note = s.preview ? "Preview on — moving goes to the mark · p turns it off" : "Preview off — Enter goes to a mark";
+      s.note = s.preview ? `Preview on — moving goes to the mark · ${K("preview")} turns it off` : "Preview off — Enter goes to a mark";
       paint();
       previewCurrent();
     }
@@ -533,7 +554,7 @@
       s.all = s.all.filter((e) => !gone.includes(e));
       s.deleted.push(gone);
       s.cursor = lo;
-      s.note = gone.length === 1 ? `Deleted mark ${gone[0].key} — u brings it back` : `Deleted ${gone.length} marks — u brings them back`;
+      s.note = gone.length === 1 ? `Deleted mark ${gone[0].key} — ${K("undo")} brings it back` : `Deleted ${gone.length} marks — ${K("undo")} brings them back`;
       opts.onDelete(gone);
       paint();
       previewCurrent();
