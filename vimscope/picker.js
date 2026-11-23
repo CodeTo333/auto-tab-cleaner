@@ -942,6 +942,88 @@ window.VimscopePicker = (function () {
     return holder;
   }
 
+  // The Ko-fi button (supporter.js), in the layout's normal flow, never
+  // over the rows: at the right end of both modes' bottom strip (the
+  // cursor row's title, and its URL or "504 items"). Hidden by a supporter
+  // key (just the button — the strip stays) — and the
+  // "donate" key, unbound by default. That action has no default key for
+  // translate() to turn a press into, so the raw press is checked against
+  // its binding before translating.
+  function setUpDonate(keyTranslator, parent, hideEl) {
+    const support = globalThis.VimscopeSupport;
+    if (!support) {
+      if (hideEl) hideEl.style.display = "none";
+      return { handleKey: () => false, dispose() {} };
+    }
+    const button = support.makeButton();
+    button.classList.add("vimscope-kofi-corner");
+    // Muted for the picker (the settings pages keep Ko-fi's bright blue):
+    // a step lighter than the picker's own purple-navy (#1e1e2e), same hue
+    // and saturation (a plain white wash greys it), so it's visibly a
+    // button when you look at it but doesn't draw the eye.
+    const BG = "#29293f";
+    const BG_HOVER = "#30304a";
+    button.style.background = BG;
+    // Text and cup a greyed-out blue-grey, so they read like the rest of
+    // the picker's dim text rather than a call to action.
+    const FG = "#8a90a8";
+    const CUP = "#959cb5";
+    button.style.color = FG;
+    button.style.border = "1px solid #45475a";
+    button.style.boxShadow = "none";
+    for (const path of button.querySelectorAll("svg path")) {
+      // The cup 8% brighter than the text.
+      if (path.getAttribute("fill") === "#ffffff") path.setAttribute("fill", CUP);
+      if (path.getAttribute("stroke") === "#ffffff") path.setAttribute("stroke", CUP);
+      if (path.getAttribute("fill") === "#ff5e5b") path.setAttribute("fill", "#b58f99");
+    }
+    // The picture: 80% of its saturation, then washed toward the picker's
+    // own purple-navy background (#1e1e2e) by a translucent layer on top.
+    const pfp = button.querySelector("img");
+    if (pfp) {
+      pfp.style.filter = "saturate(0.8)";
+      const frame = document.createElement("span");
+      frame.style.cssText = "position:relative;flex:none;display:block;border-radius:50%;overflow:hidden";
+      const tint = document.createElement("span");
+      tint.style.cssText = "position:absolute;inset:0;border-radius:50%;background:rgba(30,30,46,0.23);pointer-events:none";
+      pfp.replaceWith(frame);
+      frame.append(pfp, tint);
+    }
+    button.addEventListener("mouseenter", () => (button.style.background = BG_HOVER));
+    button.addEventListener("mouseleave", () => (button.style.background = BG));
+    const toHide = hideEl || button;
+    // style.display, not .hidden: both carry an inline display, which
+    // would beat [hidden]'s display: none.
+    const shownDisplay = toHide.style.display;
+    const setHidden = (hidden) => {
+      toHide.style.display = hidden ? "none" : shownDisplay;
+    };
+    setHidden(true);
+    // Clicking it mustn't take focus from the picker's own keys.
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    parent.append(button);
+    const stop = support.watch((saved) => {
+      setHidden(support.hides(saved, "picker"));
+    });
+    const keymaps = globalThis.VimscopePickerKeymap;
+    return {
+      button,
+      handleKey(event) {
+        const binding = keyTranslator.keymap && keyTranslator.keymap.donate;
+        if (!binding || !keymaps || event.repeat) return false;
+        if (keymaps.tokenFromEvent(event) !== binding) return false;
+        event.preventDefault();
+        event.stopPropagation();
+        support.openDonatePage();
+        return true;
+      },
+      dispose() {
+        stop();
+        button.remove();
+      }
+    };
+  }
+
   function createBookmarksPicker({ container, windowId, onRequestClose, bookmarkPage }) {
     // Folders at or below this size are rendered in full, exactly as
     // before — no windowing overhead at all for the common case. Above it,
@@ -978,6 +1060,7 @@ window.VimscopePicker = (function () {
     let folderStack = []; // root -> ... -> current folder, each a bookmarks.BookmarkTreeNode
     const keyTranslator = setUpKeyTranslator("bookmarks");
     const K = (name) => boundKey(keyTranslator, name);
+    let donate = null; // setUpDonate(), once the container's filled
     let jumpHints = null;
     let keymapPanel = null;
     let hintSettings = DEFAULT_HINT_SETTINGS;
@@ -1386,9 +1469,10 @@ window.VimscopePicker = (function () {
         <div class="bm-list"></div>
         <div class="bm-preview"></div>
       </div>
-      <div class="bm-detail"></div>
+      <div class="bm-detail" style="display:flex;align-items:center;gap:10px"><div class="bm-detail-text" style="flex:1 1 auto;min-width:0"></div></div>
     `
     );
+    donate = setUpDonate(keyTranslator, container.querySelector(".bm-detail"));
     const statusEl = container.querySelector(".status");
     // Placement mode's banner (Ctrl+D, its bare page-key alternative, or
     // tabs mode's B in its "folderPicker" setting):
@@ -1411,7 +1495,7 @@ window.VimscopePicker = (function () {
     const listEl = container.querySelector(".bm-list");
     const layoutEl = container.querySelector(".bm-layout");
     const previewEl = container.querySelector(".bm-preview");
-    const detailEl = container.querySelector(".bm-detail");
+    const detailEl = container.querySelector(".bm-detail-text");
 
     function currentFolder() {
       return folderStack[folderStack.length - 1];
@@ -3869,6 +3953,7 @@ window.VimscopePicker = (function () {
         keymapPanel.handleKey(event);
         return;
       }
+      if (donate && donate.handleKey(event)) return;
       event = keyTranslator.translate(event, { digitsAreCount: pendingCount !== "" || pendingOperator !== null });
       event.stopPropagation();
       scheduleIdleFill();
@@ -4380,6 +4465,7 @@ window.VimscopePicker = (function () {
         destroyed = true;
         if (keymapPanel) keymapPanel.close();
         keyTranslator.dispose();
+        donate?.dispose();
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingQuitConfirmTimer);
@@ -4444,6 +4530,7 @@ window.VimscopePicker = (function () {
     let allWindowsView = false;
     const keyTranslator = setUpKeyTranslator("tabs");
     const K = (name) => boundKey(keyTranslator, name);
+    let donate = null; // setUpDonate(), once the container's filled
     let jumpHints = null;
     let keymapPanel = null;
     let hintSettings = DEFAULT_HINT_SETTINGS;
@@ -4658,8 +4745,13 @@ window.VimscopePicker = (function () {
         <div class="suggestions-panel" style="display:none"></div>
       </div>
       <div class="list"></div>
+      <div class="bm-detail tabs-detail" style="display:flex;align-items:center;gap:10px"><div class="bm-detail-text" style="flex:1 1 auto;min-width:0"></div></div>
     `
     );
+    // The bottom strip, like bookmarks mode's: the cursor row's full title
+    // and URL (renderDetail()), and the Ko-fi button at its right end.
+    const tabsDetailEl = container.querySelector(".tabs-detail .bm-detail-text");
+    donate = setUpDonate(keyTranslator, container.querySelector(".tabs-detail"));
     const statusEl = container.querySelector(".status");
     const searchBarEl = container.querySelector(".search-bar");
     const searchPrefixEl = container.querySelector(".search-prefix");
@@ -4971,6 +5063,7 @@ window.VimscopePicker = (function () {
       paintVisualIndicator(statusEl, listEl, visualModeActive, { superSearch });
       scrollActiveIntoView();
       updateRelativeNumbers(); // fills in the blank spans left above, viewport-bounded
+      renderDetail();
     }
 
     // Vim-style scrolloff (options-page setting, shared with bookmarks
@@ -5065,6 +5158,27 @@ window.VimscopePicker = (function () {
       if (nextEl) nextEl.classList.add("active");
       if (nextEl) scrollActiveIntoView();
       updateRelativeNumbers();
+      renderDetail();
+    }
+
+    // The bottom strip's text: the hovered tab's full title, and its URL on
+    // the line below (a window header: its label and the window's name).
+    function renderDetail() {
+      const row = visibleTabs[cursor];
+      let title = "—";
+      let sub = "";
+      if (row && isHeaderRow(row)) {
+        title = (row.windowNumber != null ? `Window ${row.windowNumber}` : "Window") + ` — ${row.tabCount} tab${row.tabCount === 1 ? "" : "s"}`;
+        sub = row.windowName || "";
+      } else if (row) {
+        title = row.title || "(untitled)";
+        sub = row.url || "";
+      }
+      setHTML(
+        tabsDetailEl,
+        `<div class="bm-detail-title">${escapeHtml(title)}</div><div class="bm-detail-url">${escapeHtml(sub) || "&nbsp;"}</div>`
+      );
+      tabsDetailEl.title = sub ? `${title}\n${sub}` : title;
     }
 
     function moveCursor(delta) {
@@ -6695,6 +6809,7 @@ window.VimscopePicker = (function () {
         keymapPanel.handleKey(event);
         return;
       }
+      if (donate && donate.handleKey(event)) return;
       event = keyTranslator.translate(event, { digitsAreCount: pendingCount !== "" || pendingOperator !== null });
       event.stopPropagation();
 
@@ -7155,6 +7270,7 @@ window.VimscopePicker = (function () {
         destroyed = true;
         if (keymapPanel) keymapPanel.close();
         keyTranslator.dispose();
+        donate?.dispose();
         clearTimeout(pendingGTimer);
         clearTimeout(pendingOperatorTimer);
         clearTimeout(pendingZTimer);

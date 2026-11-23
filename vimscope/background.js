@@ -9,6 +9,7 @@ importScripts("video-stamps.js");
 importScripts("picker-keymap.js");
 importScripts("page-nav-keymap.js");
 importScripts("github-sync.js");
+importScripts("supporter.js");
 
 const PICKER_WIDTH = 760;
 const PICKER_HEIGHT = 480;
@@ -1078,6 +1079,18 @@ async function handleMessage(message, sender) {
 
     case "vimscope:page_texts":
       return pageTexts();
+
+    // The donate key/button in a content script (no chrome.tabs there).
+    case "vimscope:open_donate":
+      await chrome.tabs.create({ url: globalThis.VimscopeSupport.KOFI_URL, active: true, ...(sender && sender.tab ? { index: sender.tab.index + 1, windowId: sender.tab.windowId } : {}) });
+      return { ok: true };
+
+    case "vimscope:stamps_get":
+    case "vimscope:stamps_add":
+    case "vimscope:stamps_update":
+    case "vimscope:stamps_remove":
+    case "vimscope:stamps_restore":
+      return stampsMessage(message);
 
     case "vimscope:pause_other_media":
       return pauseOtherMedia(sender.tab?.id ?? null);
@@ -2217,7 +2230,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
   try {
     await chrome.tabs.sendMessage(tabId, message);
@@ -2294,3 +2307,18 @@ async function openPopupWindow(mode, windowId, startInSearch, startInInsert, boo
 // GitHub backup schedules: alarms, on-change waits, catching up a missed
 // midnight.
 globalThis.VimscopeGithubSync?.initBackground();
+
+// The saved supporter key (supporter.js; options page) checked again here,
+// at startup and whenever it changes: pages only read its stored tier, so
+// one that doesn't verify is dropped and the donate buttons come back.
+async function recheckSupporterKey(saved) {
+  const VSup = globalThis.VimscopeSupport;
+  if (!saved) return;
+  const p = await VSup.verifyKey(saved.key);
+  if (!p) await chrome.storage.local.remove(VSup.STORAGE_KEY);
+  else if (p.tier !== saved.tier || p.to !== saved.to) await chrome.storage.local.set({ [VSup.STORAGE_KEY]: { key: saved.key, tier: p.tier, to: p.to } });
+}
+globalThis.VimscopeSupport.loadSaved().then(recheckSupporterKey);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[globalThis.VimscopeSupport.STORAGE_KEY]) recheckSupporterKey(changes[globalThis.VimscopeSupport.STORAGE_KEY].newValue);
+});

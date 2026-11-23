@@ -30,13 +30,17 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["custom-commands.js", "picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"],
+      "js": ["custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"],
       "run_at": "document_start"
     }
   ],
   "web_accessible_resources": [
     {
       "resources": ["_favicon/*"],
+      "matches": ["<all_urls>"]
+    },
+    {
+      "resources": ["images/kofi-pfp.png"],
       "matches": ["<all_urls>"]
     }
   ]

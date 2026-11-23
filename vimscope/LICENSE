@@ -1,0 +1,70 @@
+Vimscope License (source-available, donation notice must stay)
+
+Copyright (c) 2026 kotu (https://ko-fi.com/kotu)
+
+This is a source-available license, not an OSI-approved open source
+license: you can read, use, change and share Vimscope freely, but the
+donation buttons have to stay unless you pay to remove them.
+
+1. Permission
+
+   Anyone who gets a copy of Vimscope (the "Software") may use, copy,
+   modify, merge, publish and distribute it, and copies or forks of it,
+   free of charge, as long as they follow the conditions below.
+
+2. The donation buttons must stay
+
+   The Software shows Ko-fi donation buttons linking to
+   https://ko-fi.com/kotu:
+     - a large one, with the Ko-fi card, at the bottom of its settings
+       pages (the options page, the keybindings page and the recently
+       deleted page), and
+     - a small one in the bottom right corner of tabs mode and bookmarks
+       mode.
+
+   Every copy, modified version or fork of the Software, whether private
+   or distributed, must keep those buttons visible, working, and linking
+   to https://ko-fi.com/kotu, in substantially the same places. You may not
+   remove, hide, disable, cover, redirect or bypass them. That includes
+   changing or getting around the supporter key check, or forging keys.
+
+   There are only two exceptions:
+
+   a. Supporter keys. A supporter key issued by the copyright holder may
+      hide the buttons the way the Software allows: a $10 key hides the
+      buttons in tabs mode and bookmarks mode, and a $50 key hides all of
+      them. A key is for the person it was issued to, on their own devices,
+      and may not be shared, published or transferred.
+
+   b. Fork license. You may make and distribute a copy, modified version
+      or fork without the donation buttons only if you have bought a fork
+      license from the copyright holder (one-time $1000 per fork), with
+      its terms confirmed in writing. Ask through https://ko-fi.com/kotu.
+
+3. Notices
+
+   This license and the copyright notice above must be included in all
+   copies and substantial portions of the Software, and must stay with any
+   fork.
+
+4. Contributions
+
+   Anything you contribute back to the Software (for example a pull
+   request) is provided under this license. You also allow the copyright
+   holder to include it in copies sold under a fork license.
+
+5. Ending the license
+
+   If you break these terms, your permission under this license ends
+   automatically. It is restored if you fix the breach within 30 days
+   of being told about it.
+
+6. No warranty
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

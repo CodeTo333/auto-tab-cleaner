@@ -1117,10 +1117,28 @@
 
   <p><a href="keybindings.html">Configure key bindings (opening the picker, keys inside it, page navigation) and the sites they're turned off on →</a></p>
 
+  <hr />
+
+  <section id="supporter-key-box">
+    <h2>Supporter key</h2>
+    <p class="hint">
+      Donate on <a href="https://ko-fi.com/kotu" target="_blank" rel="noopener">Ko-fi</a> and put your email in the
+      message to get a key: <strong>$10</strong> hides the donate button in tabs mode and bookmarks mode,
+      <strong>$50</strong> hides it there and on these settings pages too. Paste the key here.
+    </p>
+    <label class="row">
+      <input type="text" id="supporter-key" placeholder="VS1.…" spellcheck="false" autocomplete="off" style="flex:1" />
+      <button type="button" id="supporter-key-save">Use key</button>
+      <button type="button" id="supporter-key-remove" hidden>Remove key</button>
+    </label>
+    <p class="status" id="supporter-key-status"></p>
+  </section>
+
   <script src="page-nav-keymap.js"></script>
   <script src="picker-keymap.js"></script>
   <script src="github-sync.js"></script>
   <script src="options.js"></script>
   <script src="options-github.js"></script>
+  <script src="supporter.js" data-settings></script>
 </body>
 </html>

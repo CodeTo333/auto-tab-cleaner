@@ -2,6 +2,20 @@
 
 Vim-motion tab & bookmark picker for Brave (Manifest V3). See [DESIGN.md](./DESIGN.md) for the full spec.
 
+## Support and license
+
+Vimscope is free. If you use it, you can support it on [Ko-fi](https://ko-fi.com/kotu): there's the Ko-fi card and a big donate button at the bottom of the settings pages, and a small one at the right end of the bottom strip in tabs mode and bookmarks mode (click it, or bind the `donate` key, unbound by default, on the keybindings page or with `?`).
+
+A supporter key hides them: **$10** for tabs mode and bookmarks mode, **$50** for those and the settings pages. Donate on Ko-fi with your email in the message, and paste the key you get under Options → Supporter key.
+
+The code is source-available under [LICENSE](./LICENSE): you can use, change and share it, forks included, but every copy has to keep the donate buttons. A fork without them needs a $1000 fork license (ask on Ko-fi).
+
+Tabs mode's bottom strip, under a line like bookmarks mode's, shows the hovered tab's full title and, below it, its full URL (on a window header: the window and its name).
+
+The profile picture on the buttons and the card is `images/kofi-pfp.png`, a copy: Ko-fi has no public link to it, so replace that file when it changes. Any image works; it's shown cut to a circle.
+
+Making keys (maintainer only): `node tools/supporter-key.mjs make picker "who"` ($10) or `make all "who"` ($50), then send them the printed `VS1.…` line. `check VS1.…` tests a key. The signing key lives in `~/.config/vimscope/supporter-private.jwk`, outside the repo. Back it up, because keys can't be made without it.
+
 ## Branch: `vimscope-content-script-experiment`
 
 You're on the experimental branch, not `main`. This adds a **persistent content script** (`global-hotkeys.js`, loaded on every page at `document_start` via a `content_scripts` manifest entry matching `<all_urls>`) that listens for bare, unmodified keys anywhere — `/` opens the picker straight into fuzzy search, `o` opens it in normal tabs mode, `b` opens the bookmarks picker, `d` bookmarks the current page and lets you pick a folder for it — no hotkey needed, Vimium-style. It backs off automatically when focus is in an editable field (input/textarea/contenteditable), same convention Vimium itself uses, but that's a heuristic, not a guarantee: sites that bind these same keys themselves via their own keydown listener can still collide in principle, though the listener runs in the **capture phase** specifically to win that race in the common case (site scripts typically register their own handler in the bubble phase; capture-phase + running at `document_start` means ours sees the keystroke, and the true pre-keystroke focus state, before theirs gets a chance to react and steal focus). `main`'s three `chrome.commands` hotkeys (`Ctrl+Shift+K`/`B`/`F`) still work unchanged on this branch too, and also backstop the persistent listener onto a tab if the static injection didn't happen there (a tab left open since before an extension reload, or a site like YouTube that navigates via its own in-app routing without a real page load in between). `Ctrl+D` (bookmark the current page) is this branch's own fourth hotkey, without a `main`-branch equivalent — see below for why `d` exists as a bare-key alternative to it.
