@@ -1185,6 +1185,13 @@
         item.el.muted = !item.el.muted;
         return refreshRow();
       }
+      if (plain && k === "s") {
+        const item = current();
+        if (!item || !/^(VIDEO|AUDIO)$/.test(item.el.tagName) || !opts.openMediaMenu) return notice("s opens a video or audio's settings");
+        const el = item.el;
+        close();
+        return opts.openMediaMenu(el);
+      }
       if (plain && k === "y") return copyUrl();
       if (plain && k === "f") return focusCurrent();
       if (plain && k === "r") {

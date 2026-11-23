@@ -1,6 +1,7 @@
 // custom-commands.js — the custom-command step catalog and parser, shared
 // with the content scripts (see runCustomCommand() below).
 importScripts("custom-commands.js");
+importScripts("media-menu.js");
 
 const PICKER_WIDTH = 760;
 const PICKER_HEIGHT = 480;
@@ -503,6 +504,22 @@ async function handleMessage(message, sender) {
     }
     // page-nav.js's F link hints — opened right after the sender tab, in
     // the background, same as Vimium's F (and a middle-click).
+    // media-menu.js's YouTube settings: the player object only exists in
+    // the page's own JavaScript world, so run ytPlayerOp there.
+    case "vimscope:yt_player": {
+      if (!sender.tab) return { ok: false };
+      try {
+        const [res] = await chrome.scripting.executeScript({
+          target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] },
+          world: "MAIN",
+          func: globalThis.VimscopeMediaMenu.ytPlayerOp,
+          args: [message.op, message.arg ?? null]
+        });
+        return { ok: true, result: res ? res.result ?? null : null };
+      } catch (error) {
+        return { ok: false, error: String(error) };
+      }
+    }
     // A site mode's ? panel: "o" edits the mode's steps here.
     case "vimscope:open_keybindings": {
       const hash = /^[\w-]+$/.test(message.hash || "") ? "#" + message.hash : "";
@@ -1643,7 +1660,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "page-nav.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "media-menu.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
   try {
     await chrome.tabs.sendMessage(tabId, message);

@@ -392,7 +392,7 @@
   // Element walking — over open shadow roots too, since plenty of sites'
   // real buttons/links live inside web components.
 
-  const OUR_HOST_IDS = new Set(["vimscope-overlay-host", "vimscope-site-mode-host", "vimscope-elements-host", "vimscope-text-cursor-host"]);
+  const OUR_HOST_IDS = new Set(["vimscope-overlay-host", "vimscope-site-mode-host", "vimscope-elements-host", "vimscope-media-menu-host", "vimscope-text-cursor-host"]);
 
   function* walkElements(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
@@ -828,6 +828,7 @@
       walkElements,
       isVisibleBox,
       simulateClick,
+      openMediaMenu: (el) => openMediaMenu(el),
       copyText: (text) => copyText(text, "Copied"),
       send,
       fuzzyScore: (q, h) => {
@@ -852,6 +853,25 @@
   // A site mode (site-modes.js) — its key, on one of its sites. Owns the
   // keyboard until Esc, like the element browser.
   let siteMode = null;
+
+  // g m / s on a video in the e list: media-menu.js's lf-style settings.
+  let mediaMenu = null;
+  function openMediaMenu(target = null) {
+    const MM = globalThis.VimscopeMediaMenu;
+    if (!MM || mediaMenu) return;
+    panelPending = [];
+    hideHud();
+    mediaMenu = MM.open({
+      target,
+      simulateClick,
+      send,
+      notify: (text) => showHud(text),
+      labelOf: (el) => globalThis.VimscopePageElements?.labelOf(el, "button") || "",
+      onClose: () => {
+        mediaMenu = null;
+      }
+    });
+  }
 
   // index: a saved mode, or a mode object (walkInputs' built-in one).
   function startSiteMode(index) {
@@ -1598,6 +1618,7 @@
     browseMedia: () => openElementBrowser("media", true),
     browseButtons: () => openElementBrowser("button", true),
     browseInputs: () => openElementBrowser("input", true),
+    mediaMenu: () => openMediaMenu(),
     walkInputs: () => SM && startSiteMode(SM.INPUTS_MODE),
     commandLine: () => startCommandLine(),
   };
@@ -1656,6 +1677,11 @@
     if (elementBrowser) {
       consume(event);
       if (!MODIFIER_KEYS.has(event.key)) elementBrowser.handleKey(event);
+      return true;
+    }
+    if (mediaMenu) {
+      consume(event);
+      if (!MODIFIER_KEYS.has(event.key)) mediaMenu.handleKey(event);
       return true;
     }
     if (textCursor) {
@@ -1766,7 +1792,7 @@
   // then also keeps the matching keyup/keypress from the page. Insert mode
   // isn't included: passing keys through to the page is its whole point.
   function ownsKeyboard() {
-    return !!(panel || elementBrowser || siteMode || textCursor || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
+    return !!(panel || elementBrowser || siteMode || mediaMenu || textCursor || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
   }
 
   globalThis.VimscopePageNav = { handleModalKey, handleEditableEscape, hasPending, handleKey, ownsKeyboard };
