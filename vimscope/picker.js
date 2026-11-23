@@ -3554,16 +3554,32 @@ window.VimscopePicker = (function () {
       } else if (cmd === "q!") {
         onRequestClose();
       } else if (cmd) {
-        setStatusOverride(`Running :${cmd}…`);
-        chrome.runtime.sendMessage({ type: "vimscope:run_custom_command", line: cmd, windowId }, (response) => {
-          if (destroyed || !response) return;
-          setStatusOverride(
-            response.ok
-              ? `:${cmd} done (${response.ran} step${response.ran === 1 ? "" : "s"})`
-              : `:${cmd} failed — ${response.error || "unknown error"}`
-          );
-        });
+        runCustomLine(cmd, false);
       }
+    }
+
+    // A custom command / steps. reload-all & co. come back asking first:
+    // the warning goes in the command bar, and only y runs it.
+    let confirmLine = null;
+    function runCustomLine(cmd, confirmed) {
+      setStatusOverride(`Running :${cmd}…`);
+      chrome.runtime.sendMessage({ type: "vimscope:run_custom_command", line: cmd, windowId, confirmed }, (response) => {
+        if (destroyed || !response) return;
+        if (response.needsConfirm) {
+          confirmLine = cmd;
+          setStatusOverride(`⚠ ${response.warning}`);
+          enterCommandMode();
+          cmdMode = "confirm";
+          cmdPrefixEl.textContent = "Go ahead? y/n:";
+          bookmarksCompleter?.hide();
+          return;
+        }
+        setStatusOverride(
+          response.ok
+            ? `:${cmd} done (${response.ran} step${response.ran === 1 ? "" : "s"})`
+            : `:${cmd} failed — ${response.error || "unknown error"}`
+        );
+      });
     }
 
     // Creates a new, empty folder ({ title, children: [], __pendingCreate,
@@ -3618,7 +3634,12 @@ window.VimscopePicker = (function () {
         exitCommandMode();
         if (mode === "newFolder") createFolder(value);
         else if (mode === "renamePlacement") insertPlacement(value);
-        else runCommand(value);
+        else if (mode === "confirm") {
+          const line = confirmLine;
+          confirmLine = null;
+          if (line && /^y(es)?$/i.test(value)) runCustomLine(line, true);
+          else setStatusOverride("Cancelled");
+        } else runCommand(value);
       } else if (event.key === "Escape") {
         event.preventDefault();
         if (cmdMode === "search") {
@@ -5833,11 +5854,29 @@ window.VimscopePicker = (function () {
       tabsCompleter.update();
     }
 
-    function runCommandLine(line) {
+    function runCommandLine(line, confirmed = false) {
       statusEl.textContent = "Vimscope — running :" + line + "…";
-      chrome.runtime.sendMessage({ type: "vimscope:run_custom_command", line, windowId: launchWindowId }, (response) => {
+      // The selection, for reload / hard-reload / load with no tab numbers.
+      const selectedTabIds = selectedIds.size ? [...selectedIds] : undefined;
+      chrome.runtime.sendMessage({ type: "vimscope:run_custom_command", line, windowId: launchWindowId, selectedTabIds, confirmed }, (response) => {
         if (destroyed) return;
         if (!response) return;
+        if (response.needsConfirm) {
+          // reload-all & co.: the warning in the bar, run only on a yes.
+          tabsCompleter?.hide();
+          folderNameIsCommandLine = false;
+          folderNameSubmit = (answer) => {
+            if (/^y(es)?$/i.test(answer)) runCommandLine(line, true);
+            else showNote("Vimscope — cancelled");
+          };
+          folderNameMode = true;
+          folderNamePrefixEl.textContent = `⚠ ${response.warning} Go ahead? y/n:`;
+          folderNameInputEl.value = "";
+          folderNameInputEl.placeholder = "y + Enter goes ahead · anything else cancels";
+          folderNameBarEl.style.display = "flex";
+          folderNameInputEl.focus();
+          return;
+        }
         showNote(response.ok
           ? `Vimscope — :${line} done (${response.ran} step${response.ran === 1 ? "" : "s"})`
           : `Vimscope — :${line} failed — ${response.error || "unknown error"}`);

@@ -43,8 +43,12 @@
     { group: "Tabs", name: "move-to-new-window", args: "", help: "Move this tab into a new window of its own" },
     { group: "Tabs", name: "merge-windows", args: "", help: "Move every other window's tabs into this window" },
     { group: "Tabs", name: "sort-tabs", args: "[url|title]", help: "Sort this window's unpinned tabs by URL (default) or title" },
-    { group: "Tabs", name: "reload", args: "", help: "Reload this tab" },
-    { group: "Tabs", name: "reload-all", args: "", help: "Reload every tab in this window" },
+    { group: "Reload & load", name: "reload", args: "[tabs]", help: "Reload this tab — or tabs by number (reload 2 5 7-9), or in tabs mode the selected tabs" },
+    { group: "Reload & load", name: "hard-reload", args: "[tabs]", help: "Reload skipping the cache, like Ctrl+Shift+R — this tab, tabs by number, or tabs mode's selection" },
+    { group: "Reload & load", name: "load", args: "[tabs]", help: "Fully load asleep (discarded) and cached-placeholder tabs — this tab, tabs by number, or tabs mode's selection" },
+    { group: "Reload & load", name: "reload-all", args: "[everywhere]", help: "Reload every tab in this window (everywhere: in every window) — asks first" },
+    { group: "Reload & load", name: "hard-reload-all", args: "[everywhere]", help: "Reload every tab skipping the cache, like Ctrl+Shift+R, in this window (everywhere: every window) — asks first" },
+    { group: "Reload & load", name: "load-all", args: "[everywhere]", help: "Fully load every asleep or cached-placeholder tab in this window (everywhere: every window) — asks first" },
     { group: "Tabs", name: "pin", args: "", help: "Pin this tab" },
     { group: "Tabs", name: "unpin", args: "", help: "Unpin this tab" },
     { group: "Tabs", name: "toggle-pin", args: "", help: "Pin or unpin this tab" },
@@ -307,9 +311,63 @@
       ...commands.map((c) => ({ name: c.name, detail: c.steps.replace(/\s*\n\s*/g, "; "), kind: "custom" })),
       ...STEPS.map((s) => ({ name: s.name, detail: (s.args ? s.args + " — " : "") + s.help, kind: "step" }))
     ];
-    const prefix = all.filter((i) => i.name.startsWith(q));
-    const inner = all.filter((i) => !i.name.startsWith(q) && i.name.includes(q));
-    return { start: start + lead, items: [...prefix, ...inner] };
+    const ranked = [];
+    all.forEach((item, order) => {
+      const rank = matchRank(q, item.name.toLowerCase());
+      if (rank) ranked.push({ item, order, rank });
+    });
+    ranked.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.order - b.order);
+    return { start: start + lead, items: ranked.map((r) => r.item) };
+  }
+
+  // How well a typed word suggests a name — only for the dropdown (running
+  // still needs the exact name). → [tier, tiebreak] (lower is better) or
+  // null. Tiers: starts with it, contains it, the same ignoring - and _
+  // (loadall → load-all), its letters in order (ldall → load-all), then
+  // a typo or two (realod-all → reload-all).
+  function matchRank(q, name) {
+    if (!q) return [0, 0];
+    if (name.startsWith(q)) return [0, 0];
+    if (name.includes(q)) return [1, name.indexOf(q)];
+    const nq = q.replace(/[-_\s]/g, "");
+    const nn = name.replace(/[-_\s]/g, "");
+    if (!nq) return null;
+    if (nn.startsWith(nq)) return [2, 0];
+    if (nn.includes(nq)) return [3, nn.indexOf(nq)];
+    if (nq.length >= 2) {
+      let i = 0;
+      let gaps = 0;
+      for (let j = 0; j < nn.length && i < nq.length; j++) {
+        if (nn[j] === nq[i]) i++;
+        else if (i > 0) gaps++;
+      }
+      if (i === nq.length && nn[0] === nq[0]) return [4, gaps];
+    }
+    if (nq.length >= 3) {
+      const allowed = nq.length >= 5 ? 2 : 1;
+      let best = Infinity;
+      // Against the name's start (still typing) and the whole name.
+      for (const len of new Set([nq.length - 1, nq.length, nq.length + 1, nn.length])) {
+        if (len > 0 && len <= nn.length) best = Math.min(best, typoDistance(nq, nn.slice(0, len)));
+      }
+      if (best <= allowed) return [5, best];
+    }
+    return null;
+  }
+
+  // Edit distance counting a swap of two neighbours as one edit (realod →
+  // reload), as typos usually are.
+  function typoDistance(a, b) {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) {
+      for (let j = 1; j <= b.length; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+    return d[a.length][b.length];
   }
 
   // The : line's dropdown. input: the text field; anchor: the element the
@@ -520,6 +578,7 @@
     nameError,
     resolveLine,
     completions,
+    matchRank,
     createCompleter,
     addToHistory,
     HISTORY_KEY

@@ -1508,7 +1508,15 @@ async function runCustomCommand(message, sender) {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     ctx = { windowId: tab?.windowId, tabId: tab?.id };
   }
+  if (Array.isArray(message.selectedTabIds)) ctx.selectedTabIds = message.selectedTabIds.filter((id) => Number.isInteger(id));
   const byName = new Map(commands.map((c) => [c.name, c]));
+  // reload-all / hard-reload-all / load-all can load a great many pages at
+  // once: nothing runs until the caller has shown a warning and the user
+  // has said yes (confirmed: true).
+  if (!message.confirmed) {
+    const heavy = await heavyStepsIn(resolved.steps, byName, CC, ctx);
+    if (heavy) return { ok: false, needsConfirm: true, warning: heavy, ran: 0 };
+  }
   let ran = 0;
   async function runAll(steps, depth) {
     for (const step of steps) {
@@ -1534,6 +1542,42 @@ async function runCustomCommand(message, sender) {
     return { ok: false, error: err.message, ran };
   }
   return { ok: true, ran };
+}
+
+// The -all reload/load steps a line would run (through custom commands
+// too) → a warning naming how many tabs they'd load, or null.
+const HEAVY_STEPS = new Set(["reload-all", "hard-reload-all", "load-all"]);
+async function heavyStepsIn(steps, byName, CC, ctx, depth = 0) {
+  let tabs = 0;
+  let found = false;
+  const walk = async (list, d) => {
+    for (const step of list) {
+      if (step.custom) {
+        const command = byName.get(step.name);
+        if (!command || d >= CC.MAX_DEPTH) continue;
+        const parsed = CC.parse(command.steps, [...byName.keys()]);
+        if (!parsed.errors.length) await walk(parsed.steps, d + 1);
+        continue;
+      }
+      if (!HEAVY_STEPS.has(step.name)) continue;
+      found = true;
+      const everywhere = !!step.args[0];
+      let list2 = [];
+      try {
+        list2 = everywhere ? await chrome.tabs.query({}) : await chrome.tabs.query({ windowId: ctx.windowId });
+      } catch (err) {}
+      if (step.name === "load-all") {
+        list2 = list2.filter((t) => t.discarded || t.status === "unloaded" || (t.url || "").startsWith(LAZY_TAB_URL_PREFIX));
+      }
+      tabs = Math.max(tabs, list2.length);
+    }
+  };
+  await walk(steps, depth);
+  if (!found) return null;
+  return (
+    `This loads ${tabs} tab${tabs === 1 ? "" : "s"} at once, which can severely slow down or crash your computer. ` +
+    "Only go ahead if it can handle that many."
+  );
 }
 
 // "This tab" as it stands now: the one ctx points at if it's still open,
@@ -1562,6 +1606,53 @@ async function customCloseTabs(tabs) {
 async function customActivate(ctx, tab) {
   await chrome.tabs.update(tab.id, { active: true });
   ctx.tabId = tab.id;
+}
+
+// reload / hard-reload / load's tabs: the numbers given (positions in
+// this window, as tab <n> counts them; −1 the last), else tabs mode's
+// selection (ctx.selectedTabIds, from its : line), else this tab.
+async function customTargetTabs(ctx, cur, numbers) {
+  if (numbers.length) {
+    const tabs = (await chrome.tabs.query({ windowId: ctx.windowId })).sort((x, y) => x.index - y.index);
+    const out = [];
+    for (const n of numbers) {
+      const t = n > 0 ? tabs[n - 1] : tabs[tabs.length + n];
+      if (!t) throw new Error(`there's no tab ${n} (this window has ${tabs.length})`);
+      if (!out.includes(t)) out.push(t);
+    }
+    return out;
+  }
+  if (ctx.selectedTabIds && ctx.selectedTabIds.length) {
+    const out = [];
+    for (const id of ctx.selectedTabIds) {
+      try {
+        out.push(await chrome.tabs.get(id));
+      } catch (err) {}
+    }
+    return out;
+  }
+  return [cur];
+}
+
+// kind "reload", "hard-reload" (bypassing the cache) or "load": the real
+// page for a cached placeholder (lazy.html), a reload for an asleep
+// (discarded) tab, and nothing for a tab that's already loaded. A cached
+// placeholder is always swapped for its real page — reloading it would
+// only reload the placeholder.
+// quiet: skip a tab that fails (closed meanwhile, can't be reloaded)
+// rather than stopping — the -all steps, so one bad tab doesn't stop the
+// rest. Named tabs and this tab report the failure.
+async function reloadOrLoadTab(tab, kind, quiet = false) {
+  const lazy = tab.url && tab.url.startsWith(LAZY_TAB_URL_PREFIX) ? unwrapLazyUrl(tab.url) : null;
+  try {
+    if (lazy && lazy !== tab.url) await chrome.tabs.update(tab.id, { url: lazy });
+    else if (kind === "load") {
+      if (tab.discarded || tab.status === "unloaded") await chrome.tabs.reload(tab.id);
+    } else if (kind === "hard-reload") await chrome.tabs.reload(tab.id, { bypassCache: true });
+    else await chrome.tabs.reload(tab.id);
+  } catch (err) {
+    if (!quiet) throw err;
+  }
 }
 
 async function runStep(step, ctx) {
@@ -1693,11 +1784,20 @@ async function runStep(step, ctx) {
       return;
     }
     case "reload":
-      await chrome.tabs.reload(cur.id);
+    case "hard-reload":
+    case "load": {
+      const tabs = await customTargetTabs(ctx, cur, a || []);
+      for (const t of tabs) await reloadOrLoadTab(t, step.name);
       return;
+    }
     case "reload-all":
-      for (const t of await windowTabs()) await chrome.tabs.reload(t.id);
+    case "hard-reload-all":
+    case "load-all": {
+      const tabs = a ? await chrome.tabs.query({}) : await windowTabs();
+      const kind = step.name.replace("-all", "");
+      for (const t of tabs) await reloadOrLoadTab(t, kind, true);
       return;
+    }
     case "pin":
     case "unpin":
     case "toggle-pin":

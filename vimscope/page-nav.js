@@ -1290,9 +1290,17 @@
     startPrompt(":", "", (line) => runCommandLine(line), true);
   }
 
-  async function runCommandLine(line) {
-    const response = await send({ type: "vimscope:run_custom_command", line });
+  async function runCommandLine(line, confirmed = false) {
+    const response = await send({ type: "vimscope:run_custom_command", line, confirmed });
     if (!response) return; // this tab closed along the way
+    if (response.needsConfirm) {
+      // reload-all & co.: say what it'd do, and only run on a yes.
+      startPrompt(`⚠ ${response.warning} Go ahead? y/n:`, "", (answer) => {
+        if (/^y(es)?$/i.test(answer)) runCommandLine(line, true);
+        else showHud("Cancelled");
+      });
+      return;
+    }
     if (!response.ok) showHud(response.error ? "Command failed — " + response.error : "Command failed");
   }
 

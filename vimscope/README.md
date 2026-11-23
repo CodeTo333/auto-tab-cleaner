@@ -255,3 +255,18 @@ The `e` element list gets the same "centre"/"middle" placement choice.
 
 **Fixed, at request — marks list percentages**: a mark's percentage could read differently depending on the tab you opened `M` from. This page's marks were re-measured live, while other pages' used the value saved with the mark. Every row now shows the saved value. Old marks without one are measured on their own page. Sorting within a page uses the marks' exact positions.
 
+**Added, at request — reload and load commands (`:`)**:
+- **This tab, tab numbers or tabs mode's selection.** `reload`, `hard-reload` (skips the cache, like `Ctrl+Shift+R`) and `load` (fully loads tabs that are asleep or still a cached placeholder, and leaves loaded ones alone) each act on this tab. With tab numbers (`hard-reload 2 5 7-9`, `-1` for the last) they act on those tabs in this window. From tabs mode's `:` with tabs selected, they act on the selection.
+- **Whole windows.** `reload-all`, `hard-reload-all` and `load-all` cover this window, or every window with `everywhere` (`:load-all everywhere`).
+
+A cached placeholder (`lazy.html`) is always swapped for its real page, never reloaded as a placeholder. In the `-all` versions, a tab that can't be reloaded is skipped; single tabs report the error. The old `reload` (this tab) and `reload-all` (this window) keep working as before.
+
+**Changed, at request — marks list and the `-all` commands**:
+- **Instant cross-tab preview.** Moving onto another page's mark now switches tabs straight away (the 200 ms wait is gone).
+- **Short sort notes.** After a sort key, the green note shows for half a second and then the key help comes back.
+- **Undo shows everything again.** Deleting several marks and undoing showed only 3 of them until you moved, because a sized-to-fit list measured how many rows fit from its own shrunken height. It now measures from its maximum height, so everything that fits shows again.
+- **Pink relative numbers.** They now use tabs mode's colour (options → relative number colour, default pink `#f38ba8`).
+- **`-all` commands ask first.** `reload-all`, `hard-reload-all` and `load-all` (and any custom command containing one) no longer run straight away. The command line shows "⚠ This loads N tabs at once, which can severely slow down or crash your computer. Only go ahead if it can handle that many. Go ahead? y/n". Only `y` (or `yes`) and Enter runs it; anything else cancels. This works on a page's `:` and in tabs and bookmarks mode's `:`. Nothing in the line runs until you've answered. N counts this window's tabs, or every window's with `everywhere`. For `load-all` it counts only the tabs that still need loading.
+
+**Changed, at request — fuzzy `:` suggestions**: the `:` dropdown (page, tabs mode, bookmarks mode) now also suggests names that match loosely. First come names that start with what's typed, then names that contain it. Then the same two matches ignoring `-` and `_` (`loadall` → `load-all`, `hardreload` → `hard-reload`), then names with the typed letters in order (`hrdreloadall` → `hard-reload-all`), then names within a typo or two (`realod` → `reload`, `clsoe` → `close-…`; one from 3 letters, two from 5). This applies to custom commands and to the word after a `;`. Running a line still needs the exact name: Tab fills it in from the suggestion.
+
