@@ -270,3 +270,51 @@ A cached placeholder (`lazy.html`) is always swapped for its real page, never re
 
 **Changed, at request — fuzzy `:` suggestions**: the `:` dropdown (page, tabs mode, bookmarks mode) now also suggests names that match loosely. First come names that start with what's typed, then names that contain it. Then the same two matches ignoring `-` and `_` (`loadall` → `load-all`, `hardreload` → `hard-reload`), then names with the typed letters in order (`hrdreloadall` → `hard-reload-all`), then names within a typo or two (`realod` → `reload`, `clsoe` → `close-…`; one from 3 letters, two from 5). This applies to custom commands and to the word after a `;`. Running a line still needs the exact name: Tab fills it in from the suggestion.
 
+## Later: the `:` command line reaching other extensions and DevTools
+
+Notes for later, from a discussion on 2026-11-22. Nothing here is built yet. The goal: `:` commands that use another extension's features (say `:color-picker` for a color-dropper extension) or open DevTools (`:console`, `:selection-tool` for picking an element). Here is what Chrome allows, what doesn't work, and the routes that do.
+
+### Calling another extension (`:color-picker` and the like)
+
+**What doesn't work:**
+- **Messaging it directly.** `chrome.runtime.sendMessage(otherExtensionId, …)` only works if that extension lists vimscope under `externally_connectable` in its manifest and listens with `chrome.runtime.onMessageExternal`. Almost none do, color droppers included. So this only helps with extensions that choose to offer it, or ones you write yourself.
+- **Using its keyboard shortcut or toolbar button.** An extension can't trigger another extension's `commands` shortcuts or click its toolbar icon. `press-key` (page-level synthetic key events) never reaches the browser's own shortcut handling. `chrome.management` can only enable and disable extensions, not run their actions.
+- **Opening its popup as a page.** `chrome-extension://<id>/popup.html` in a tab sometimes loads, but most popups expect to be attached to the active tab (and get `activeTab` access because of it), so they usually don't work that way.
+
+**Route 1 — build it in (easiest, best for a color picker).** Chromium has the EyeDropper API (`new EyeDropper().open()` → `{ sRGBHex }`). It shows the same magnifier color droppers use, lets you click any pixel on screen and returns its color. A `:color-picker` step could run it and copy the hex to the clipboard (and show it in the HUD).
+- **The catch:** `open()` needs "transient user activation", meaning it must run very soon after a real key press or click. The Enter that runs the `:` line counts. But `:` steps run in `background.js` (`runCustomCommand`), and by the time a message comes back to the page the activation may be gone.
+- **So:** this step should run directly in the page's own `runCommandLine` (`page-nav.js`) before anything is sent to the background, the way the `:` prompt's own submit already runs in the page.
+- **Also:** on a page with no content script (`chrome://`, the Web Store) it can't run at all.
+- **Effort:** small — one new step in `custom-commands.js` plus a page-side special case.
+
+**Route 2 — a local helper that presses real keys (for extensions you can't replace).** Real key presses at the OS level do reach the browser and its extension shortcuts. `xdotool key ctrl+shift+e` (whatever shortcut you gave the other extension at `brave://extensions/shortcuts`) triggers it as if you'd pressed it. An extension can't run programs itself, but it can talk to one through **native messaging**:
+1. A small script on your machine (Python or shell) reads JSON messages on stdin and runs `xdotool key …` (or anything else).
+2. A host manifest registers the script with the browser. For Brave on Linux it goes in `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/<name>.json` and lists the script's path and vimscope's extension ID (`lkfmmkmafmplhllkgkgdidhifjdimhjm`) under `allowed_origins`.
+3. vimscope adds the `"nativeMessaging"` permission and calls `chrome.runtime.sendNativeMessage("<name>", { keys: "ctrl+shift+e" })` from `background.js`.
+4. A step such as `os-key <keys>` (or named steps like `color-picker` that map to keys) sends that message.
+
+Notes for this route:
+- **The keys must not be ones vimscope itself catches.** Use the other extension's browser-level shortcut. The browser window has to be focused when the key lands; a short `wait` step before `os-key` may be needed so the `:` bar has closed.
+- **Linux/X11 only as written.** `xdotool` works under X11 (this machine runs i3, so that's fine). Wayland would need `ydotool` or similar, and macOS/Windows a different tool.
+- **It's a setup step outside the browser** (install the script and host manifest), so it can't ship as part of the extension by itself. The README would need install instructions.
+- **Safety: the helper should only accept a fixed list of allowed key combos**, not run arbitrary commands. Any page script that got a message into vimscope must not be able to run programs.
+
+### DevTools (`:console`, `:selection-tool`)
+
+**What doesn't work:** no extension API opens DevTools or chooses its panel. A `press-key` of `Ctrl+Shift+J` is a synthetic page event, so the browser ignores it. `chrome.devtools.*` only exists inside a DevTools page that's already open.
+
+**Route 1 — the same local helper as above.** `xdotool key ctrl+shift+j` opens the console and `xdotool key ctrl+shift+c` opens the element picker ("inspect"). Those are real DevTools. So `:console` and `:selection-tool` become two more entries in the helper's allowed list. This is the only way to get the actual DevTools from a command.
+
+**Route 2 — Chrome's debugging API (no helper, but a banner).** With the `"debugger"` permission, `chrome.debugger.attach({ tabId }, "1.3")` talks to the page over the DevTools Protocol. `Overlay.setInspectMode` (mode `searchForNode`) turns on the same hover-highlight, click-to-pick mode DevTools uses. `Overlay.inspectNodeRequested` then says what was picked (resolve it with `DOM.describeNode` / `DOM.getOuterHTML`). vimscope could then copy its selector or HTML, or hand it to the `e` list.
+- **The catch:** while attached, Chrome shows a "vimscope started debugging this browser" bar across the top of the window until it detaches.
+- **Other limits:** only one debugger can attach to a tab at a time (it fails if DevTools is already open there), and it can't attach to `chrome://` pages.
+- **The console:** this route can't show the DevTools console, though `Runtime.evaluate` could run JavaScript in the page and show the result in vimscope's own HUD.
+
+**Route 3 — vimscope's own element picker (no helper, no banner).** A hover-to-highlight, click-to-pick mode drawn by vimscope itself: a content-script overlay following `elementFromPoint`, with `j`/`k` or `h`/`l` walking up and down the DOM like DevTools' picker. On a pick, it would copy a CSS selector, text or HTML, or open the `e` list on that element. `page-elements.js` already has the outline and highlight drawing to reuse. It can't show computed styles or event listeners the way DevTools does, but it covers "point at an element and grab it".
+
+### Suggested order if this gets picked up
+
+1. **`:color-picker` via EyeDropper.** Small, nothing to install, and it covers the color-dropper case.
+2. **`:selection-tool` as vimscope's own picker.** No banner and no install; reuses the `e` list's highlighting.
+3. **The native-messaging helper** (`os-key`, `:console`, real `:selection-tool`, other extensions' shortcuts). The most powerful, but it needs an install step, a fixed allowed key list, and X11.
+4. **`chrome.debugger`.** Only if real DevTools-protocol element picking is wanted without the helper, and the banner is acceptable.
