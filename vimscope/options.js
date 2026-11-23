@@ -296,6 +296,15 @@ bookmarksSearchScopeSelect.addEventListener("change", () => {
   chrome.storage.local.set({ [BOOKMARKS_SEARCH_SCOPE_KEY]: bookmarksSearchScopeSelect.value });
 });
 
+const BOOKMARKS_REGEX_NARROW_KEY = "vimscopeBookmarksRegexNarrow";
+const bookmarksRegexNarrowCheckbox = document.getElementById("bookmarks-regex-narrow");
+chrome.storage.local.get(BOOKMARKS_REGEX_NARROW_KEY).then((result) => {
+  bookmarksRegexNarrowCheckbox.checked = result[BOOKMARKS_REGEX_NARROW_KEY] === true;
+});
+bookmarksRegexNarrowCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [BOOKMARKS_REGEX_NARROW_KEY]: bookmarksRegexNarrowCheckbox.checked });
+});
+
 chrome.storage.local.get(SHOW_PREVIEW_PATH_KEY).then((result) => {
   bookmarksPreviewPathCheckbox.checked = SHOW_PREVIEW_PATH_KEY in result ? !!result[SHOW_PREVIEW_PATH_KEY] : true;
 });
@@ -686,4 +695,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (ELEMENTS_AUTO_FIT_KEY in changes) elementsAutoFit.checked = !!changes[ELEMENTS_AUTO_FIT_KEY].newValue;
   if (ELEMENTS_PREVIEWS_KEY in changes) elementsPreviews.checked = changes[ELEMENTS_PREVIEWS_KEY].newValue !== false;
+});
+
+const TABS_REGEX_NARROW_KEY = "vimscopeTabsRegexNarrow";
+const tabsRegexNarrowCheckbox = document.getElementById("tabs-regex-narrow");
+chrome.storage.local.get(TABS_REGEX_NARROW_KEY).then((result) => {
+  tabsRegexNarrowCheckbox.checked = result[TABS_REGEX_NARROW_KEY] === true;
+});
+tabsRegexNarrowCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [TABS_REGEX_NARROW_KEY]: tabsRegexNarrowCheckbox.checked });
 });

@@ -104,6 +104,8 @@ window.VimscopePicker = (function () {
   // always had.
   const BOOKMARKS_SEARCH_SCOPE_KEY = "vimscopeBookmarksSearchScope";
   const DEFAULT_BOOKMARKS_SEARCH_SCOPE = "recursive";
+  const BOOKMARKS_REGEX_NARROW_KEY = "vimscopeBookmarksRegexNarrow";
+  const TABS_REGEX_NARROW_KEY = "vimscopeTabsRegexNarrow";
   // Whether the right-hand preview pane shows a nested search match's
   // folder path (flatPathOf breadcrumb) above its url/children preview —
   // default on. Off just skips prepending pathHtml in
@@ -825,6 +827,30 @@ window.VimscopePicker = (function () {
     });
   }
 
+  // The "R shows only matches" hint on a regex search shows for about a
+  // second each time the search starts or R flips it, then goes. state is
+  // the regex search's narrowing (or null when no regex search is on);
+  // rerender redraws the status line once the second is up.
+  const REGEX_HINT_MS = 1000;
+  function regexHintTimer(rerender) {
+    let last = null;
+    let until = 0;
+    let timer = null;
+    return (state) => {
+      if (state === null) {
+        last = null;
+        return false;
+      }
+      if (state !== last) {
+        last = state;
+        until = Date.now() + REGEX_HINT_MS;
+        clearTimeout(timer);
+        timer = setTimeout(rerender, REGEX_HINT_MS + 20);
+      }
+      return Date.now() < until;
+    };
+  }
+
   // Mode tags at the front of the status line, shared by both modes —
   // Shift-V's "-- VISUAL LINE --" (purple) and bookmarks mode's "FOLDERS
   // ONLY" (yellow; f, or Ctrl+D placement's . filter) — each with a
@@ -842,15 +868,24 @@ window.VimscopePicker = (function () {
     return tag;
   }
 
-  function paintVisualIndicator(statusEl, outlineEl, active, { foldersOnly = false, superSearch = false } = {}) {
+  function paintVisualIndicator(statusEl, outlineEl, active, { foldersOnly = false, superSearch = false, dupesHidden = null } = {}) {
     const tags = [];
     if (active) tags.push(statusTag("-- VISUAL LINE --", "#cba6f7"));
     if (foldersOnly) tags.push(statusTag("▸ FOLDERS ONLY", "#f5ff00"));
     if (superSearch) tags.push(statusTag("SUPER SEARCH", "#89dceb"));
+    if (dupesHidden != null) tags.push(statusTag(`${dupesHidden} DUPLICATE${dupesHidden === 1 ? "" : "S"} HIDDEN · . shows them`, "#fab387"));
     statusEl.prepend(...tags);
     // Outline matches whichever tag is showing (visual line and folders-only
     // never coincide — Shift-V is blocked while bookmarks are hidden).
-    const color = active ? "#cba6f7" : foldersOnly ? "#f5ff00" : superSearch ? "#89dceb" : "";
+    const color = active
+      ? "#cba6f7"
+      : foldersOnly
+      ? "#f5ff00"
+      : superSearch
+      ? "#89dceb"
+      : dupesHidden != null
+      ? "#fab387"
+      : "";
     outlineEl.style.outline = color ? `2px solid ${color}` : "";
     outlineEl.style.outlineOffset = color ? "-2px" : "";
   }
@@ -1293,6 +1328,9 @@ window.VimscopePicker = (function () {
     chrome.storage.local.get(BOOKMARKS_SEARCH_SCOPE_KEY).then((result) => {
       searchScope = result[BOOKMARKS_SEARCH_SCOPE_KEY] || DEFAULT_BOOKMARKS_SEARCH_SCOPE;
     });
+    chrome.storage.local.get(BOOKMARKS_REGEX_NARROW_KEY).then((result) => {
+      regexNarrow = result[BOOKMARKS_REGEX_NARROW_KEY] === true;
+    });
     chrome.storage.local.get(SHOW_PREVIEW_PATH_KEY).then((result) => {
       showPreviewPath = SHOW_PREVIEW_PATH_KEY in result ? !!result[SHOW_PREVIEW_PATH_KEY] : true;
     });
@@ -1463,6 +1501,14 @@ window.VimscopePicker = (function () {
 
     // Shared guard for every mutation entry point below — returns true (and
     // explains why via the status line) if the action was blocked.
+    // Selecting (Space, V, Ctrl-a) doesn't change the tree, so a search
+    // doesn't block it — select matches, yy them, then paste them anywhere.
+    // Only a filter that hides rows outside a search still blocks it.
+    function blockedForSelecting() {
+      if (visibleNodes !== null) return false;
+      return blockedBySearch();
+    }
+
     function blockedBySearch() {
       if (!isViewFiltered()) return false;
       setStatusOverride(
@@ -1512,7 +1558,38 @@ window.VimscopePicker = (function () {
     // reference* as currentFolder().children (baseNodes here, unmodified)
     // rather than a newly-built one — see isSearchNarrowing(), which is
     // what keeps editing fully functional in that specific combination.
+    // . after a committed search: keep only the first row for each URL.
+    // dupesHidden is how many rows that hid, or null while it's off.
+    let hideDuplicates = false;
+    // > regex search: mark matches in the full list (false, the default) or
+    // show only the matches (true). Default from the options page; R flips
+    // it for this picker.
+    let regexNarrow = false;
+    const showRegexHint = regexHintTimer(() => {
+      if (!destroyed) updateStatus();
+    });
+    let dupesHidden = null;
+
     function applySearch(query, kind) {
+      applySearchRaw(query, kind);
+      dupesHidden = null;
+      if (!hideDuplicates || !visibleNodes) return;
+      const seen = new Set();
+      const kept = visibleNodes.filter((node) => {
+        if (!node.url) return true;
+        if (seen.has(node.url)) return false;
+        seen.add(node.url);
+        return true;
+      });
+      dupesHidden = visibleNodes.length - kept.length;
+      if (matchNodes) {
+        const keptSet = new Set(kept);
+        matchNodes = new Set([...matchNodes].filter((n) => keptSet.has(n)));
+      }
+      visibleNodes = kept;
+    }
+
+    function applySearchRaw(query, kind) {
       regexError = false;
       matchRanges = null;
       if (!query) {
@@ -1542,6 +1619,7 @@ window.VimscopePicker = (function () {
             url: findMatchRanges(compileRegex(query, "gi"), url)
           });
         }
+        if (regexNarrow) visibleNodes = baseNodes.filter((n) => matchNodes.has(n));
         return;
       }
 
@@ -1561,6 +1639,8 @@ window.VimscopePicker = (function () {
     function clearSearch() {
       committedQuery = "";
       committedKind = "fuzzy";
+      hideDuplicates = false;
+      dupesHidden = null;
       visibleNodes = null;
       matchNodes = null;
       matchRanges = null;
@@ -1796,7 +1876,7 @@ window.VimscopePicker = (function () {
     function updateStatus() {
       if (statusOverride) {
         statusEl.textContent = statusOverride;
-        paintVisualIndicator(statusEl, layoutEl, visualModeActive, { foldersOnly: hidingBookmarks() });
+        paintVisualIndicator(statusEl, layoutEl, visualModeActive, { foldersOnly: hidingBookmarks(), dupesHidden });
         return;
       }
       const children = currentChildren();
@@ -1831,6 +1911,10 @@ window.VimscopePicker = (function () {
         const n = matchCount(children);
         filterLabel = ` — filter ${prefix}${committedQuery} (${n} match${n === 1 ? "" : "es"})`;
       }
+      const regexOn = (cmdMode === "search" ? searchKind : committedQuery ? committedKind : null) === "regex";
+      if (showRegexHint(regexOn ? String(regexNarrow) : null)) {
+        filterLabel += regexNarrow ? " — only matches shown (R shows all)" : " — R shows only matches";
+      }
       // Ctrl+D placement mode (see its own declarations above) — replaces
       // the usual "N items" framing with what's actually happening here:
       // choosing a folder for a not-yet-real bookmark, not just browsing.
@@ -1846,7 +1930,7 @@ window.VimscopePicker = (function () {
       statusEl.textContent = `Vimscope — ${bookmarkPage ? "choose a folder" : "bookmarks"} — ${pathLabel} — ${
         children.length
       } ${hidingBookmarks() ? "folder" : "item"}${children.length === 1 ? "" : "s"}${filterLabel}${selectionLabel}${bufferLabel}`;
-      paintVisualIndicator(statusEl, layoutEl, visualModeActive, { foldersOnly: hidingBookmarks() });
+      paintVisualIndicator(statusEl, layoutEl, visualModeActive, { foldersOnly: hidingBookmarks(), dupesHidden });
     }
 
     // Shows a message in place of the normal path/count status line until
@@ -2818,7 +2902,7 @@ window.VimscopePicker = (function () {
     // count both need a full render() here anyway, so the cursor advance
     // rides along in that same render.
     function toggleSelected() {
-      if (blockedBySearch()) return;
+      if (blockedForSelecting()) return;
       // Reserved for AFTER a Shift-V block stops actively extending (first
       // Escape) — see the Escape/q case's own comment. Toggling one row
       // mid-extend would just get overwritten by the very next j/k's own
@@ -2834,11 +2918,10 @@ window.VimscopePicker = (function () {
     }
 
     // Ctrl-a — selects everything currently on screen: every match while a
-    // search is narrowing the list (matchNodes), otherwise the whole
-    // current folder. Same blockedBySearch() gate as Space/Shift-V, since
-    // this is just another way of building the identical selection.
+    // search is active (matchNodes — for a regex search that shows every
+    // row, just the matches), otherwise the whole current folder.
     function selectAllVisible() {
-      if (blockedBySearch()) return;
+      if (blockedForSelecting()) return;
       const children = currentChildren();
       const nodes = matchNodes && matchNodes.size > 0 ? matchNodes : children;
       for (const node of nodes) selectedNodes.add(node);
@@ -2852,7 +2935,7 @@ window.VimscopePicker = (function () {
     // exact selection) — see the state comment above for the full design,
     // shared with tabs mode's identical copy of this.
     function enterVisualMode() {
-      if (blockedBySearch()) return;
+      if (blockedForSelecting()) return;
       const children = currentChildren();
       const node = children[cursor];
       if (!node) return;
@@ -4033,9 +4116,22 @@ window.VimscopePicker = (function () {
           toggleFoldersOnlyPreview();
           break;
         case ".":
-          // Only meaningful in Ctrl+D's placement mode — no key binds
-          // this in a normal Ctrl+Shift+B open, so there's nothing to
-          // guard against outside it.
+          // After a committed search (outside Ctrl+D placement): hide or
+          // show duplicate bookmarks — every row after the first with the
+          // same URL.
+          if (!bookmarkPage && committedQuery) {
+            event.preventDefault();
+            const prevNode = currentChildren()[cursor] ?? null;
+            hideDuplicates = !hideDuplicates;
+            applySearch(committedQuery, committedKind);
+            const idx = prevNode ? currentChildren().indexOf(prevNode) : -1;
+            cursor = idx >= 0 ? idx : Math.min(cursor, Math.max(0, currentChildren().length - 1));
+            render();
+            if (!hideDuplicates) setStatusOverride("Showing duplicate bookmarks again (. hides them)");
+            else if (!dupesHidden) setStatusOverride("No duplicate bookmarks in these results (. to stop hiding them)");
+            break;
+          }
+          // Otherwise only meaningful in Ctrl+D's placement mode.
           if (bookmarkPage) {
             event.preventDefault();
             const prevNode = currentChildren()[cursor] ?? null;
@@ -4107,6 +4203,50 @@ window.VimscopePicker = (function () {
             break;
           }
           requestClose({ fromQuit: true });
+          break;
+        case "R": {
+          // Regex search: show only the matches, or every row with the
+          // matches marked. Works with or without a search active (it's
+          // what the next > search does).
+          event.preventDefault();
+          regexNarrow = !regexNarrow;
+          if (committedQuery && committedKind === "regex") {
+            const prevNode = currentChildren()[cursor] ?? null;
+            applySearch(committedQuery, committedKind);
+            const idx = prevNode ? currentChildren().indexOf(prevNode) : -1;
+            cursor = idx >= 0 ? idx : 0;
+            render();
+          } else {
+            const note = regexNarrow
+              ? "Regex search (>) now shows only matches (R shows all)"
+              : "Regex search (>) now shows every row, matches marked (R shows only matches)";
+            setStatusOverride(note);
+            setTimeout(() => {
+              if (destroyed || statusOverride !== note) return;
+              clearStatusOverride();
+              updateStatus();
+            }, REGEX_HINT_MS);
+          }
+          break;
+        }
+        case "Q":
+          // Like q on a search, but back to the folder (and row) you were
+          // on when the search began, instead of the hovered result's own
+          // folder. A selection is kept.
+          event.preventDefault();
+          if (visibleNodes === null) {
+            setStatusOverride("Q goes back to where a search started — no search is active");
+            break;
+          }
+          {
+            const origin = searchOriginPosition;
+            clearSearch();
+            if (origin) folderStack = origin.folderStack.slice();
+            const idx = origin && origin.node ? currentChildren().indexOf(origin.node) : -1;
+            cursor = idx >= 0 ? idx : 0;
+            searchOriginPosition = null;
+            render();
+          }
           break;
       }
     }
@@ -4279,14 +4419,14 @@ window.VimscopePicker = (function () {
     // refreshes the action itself sets off — see showNote().
     let statusNote = null;
     let statusNoteTimer = null;
-    function showNote(text) {
+    function showNote(text, ms = 4000) {
       statusNote = text;
       statusEl.textContent = text;
       clearTimeout(statusNoteTimer);
       statusNoteTimer = setTimeout(() => {
         statusNote = null;
         if (!destroyed) renderList();
-      }, 4000);
+      }, ms);
     }
     // Same rowEls/relativeSpanEls caching as bookmarks mode — see its
     // comment for the full rationale. Populated once per renderList().
@@ -4304,6 +4444,15 @@ window.VimscopePicker = (function () {
     // pageTexts is { tabId: { key, body, keyL, bodyL } }, read when S turns
     // it on; superHits maps a tab to where its page text matched.
     let superSearch = false;
+    // > regex search: mark matches in the full list (default) or show only
+    // the matches. Default from the options page; R flips it here.
+    let regexNarrow = false;
+    const showRegexHint = regexHintTimer(() => {
+      if (!destroyed) renderList();
+    });
+    chrome.storage.local.get(TABS_REGEX_NARROW_KEY).then((result) => {
+      regexNarrow = result[TABS_REGEX_NARROW_KEY] === true;
+    });
     let pageTexts = null;
     let pageTextsUnread = 0;
     let superHits = new Map();
@@ -4530,6 +4679,17 @@ window.VimscopePicker = (function () {
             url: findMatchRanges(compileRegex(query, "gi"), url)
           });
         }
+        if (regexNarrow) {
+          // Same as fuzzy's all-windows rebuild: a window header stays only
+          // while one of its tabs matches, with its count updated.
+          const counts = new Map();
+          for (const tab of allTabs) {
+            if (!isHeaderRow(tab) && matchIds.has(tab.id)) counts.set(tab.windowId, (counts.get(tab.windowId) || 0) + 1);
+          }
+          visibleTabs = allTabs
+            .filter((row) => (isHeaderRow(row) ? counts.has(row.windowId) : matchIds.has(row.id)))
+            .map((row) => (isHeaderRow(row) ? { ...row, tabCount: counts.get(row.windowId) } : row));
+        }
         return;
       }
 
@@ -4723,6 +4883,10 @@ window.VimscopePicker = (function () {
         const prefix = searchKeyLabel(keyTranslator, committedKind);
         const n = matchIds ? matchIds.size : visibleTabs.length;
         filterLabel = ` — filter ${prefix}${committedQuery} (${n} match${n === 1 ? "" : "es"})`;
+      }
+      const regexOn = (searchMode ? searchKind : committedQuery ? committedKind : null) === "regex";
+      if (showRegexHint(regexOn ? String(regexNarrow) : null)) {
+        filterLabel += regexNarrow ? " — only matches shown (R shows all)" : " — R shows only matches";
       }
       const selectionLabel = selectedIds.size > 0 ? ` — ${selectedIds.size} selected` : "";
       const bufferLabel = buffer ? ` — buffer: ${buffer.kind} (${buffer.items.length})` : "";
@@ -6783,6 +6947,25 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           setSuperSearch(!superSearch);
           break;
+        case "R": {
+          // Regex search: show only the matches, or every tab with the
+          // matches marked (also sets what the next > search does).
+          event.preventDefault();
+          regexNarrow = !regexNarrow;
+          if (committedQuery && committedKind === "regex") {
+            const prevId = visibleTabs[cursor]?.id ?? null;
+            applySearch(committedQuery, committedKind);
+            const idx = prevId != null ? visibleTabs.findIndex((row) => row.id === prevId && !isHeaderRow(row)) : -1;
+            cursor = idx >= 0 ? idx : firstNonHeaderIndex();
+            renderList();
+          } else {
+            showNote(
+              regexNarrow ? "Regex search (>) now shows only matches (R shows all)" : "Regex search (>) now shows every tab, matches marked (R shows only matches)",
+              REGEX_HINT_MS
+            );
+          }
+          break;
+        }
         case ">":
           event.preventDefault();
           enterSearch("regex");

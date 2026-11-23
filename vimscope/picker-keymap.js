@@ -74,6 +74,7 @@
       { group: "Selecting & searching", name: "selectAll", label: "Select everything on screen", key: "Ctrl+A" },
       { group: "Selecting & searching", name: "searchFuzzy", label: "Fuzzy filter", key: "/" },
       { group: "Selecting & searching", name: "searchRegex", label: "Regex search", key: ">" },
+      { group: "Selecting & searching", name: "toggleRegexNarrow", label: "Regex search (>): show only matches, or every tab with matches marked", key: "R" },
       { group: "Selecting & searching", name: "superSearch", label: "Super search: / also searches the text on each open page (S again turns it off)", key: "S" },
       { group: "Selecting & searching", name: "nextMatch", label: "Next match", key: "n" },
       { group: "Selecting & searching", name: "prevMatch", label: "Previous match", key: "N" },
@@ -110,9 +111,11 @@
       { group: "Selecting & searching", name: "searchRegex", label: "Regex search", key: ">" },
       { group: "Selecting & searching", name: "nextMatch", label: "Next match", key: "n" },
       { group: "Selecting & searching", name: "prevMatch", label: "Previous match", key: "N" },
+      { group: "Selecting & searching", name: "toggleRegexNarrow", label: "Regex search (>): show only matches, or every row with matches marked", key: "R" },
+      { group: "Selecting & searching", name: "returnFromSearch", label: "Clear the search and go back to the folder you searched from (q goes to the hovered result's folder)", key: "Q" },
       { group: "Selecting & searching", name: "foldersOnly", label: "Show only folders (also filters searches; Ctrl+F while typing one)", key: "f" },
       { group: "Selecting & searching", name: "foldersOnlyPreview", label: "Folders-only: show bookmarks in the preview too, or only folders", key: "F" },
-      { group: "Other", name: "togglePlacementBookmarks", label: "Show/hide bookmarks while placing one (Ctrl+D)", key: "." },
+      { group: "Other", name: "togglePlacementBookmarks", label: "After a search: hide/show duplicate bookmarks (same URL). While placing one (Ctrl+D): show/hide bookmarks", key: "." },
       { group: "Other", name: "keymapPanel", label: "Show and rebind this mode's keys", key: "?" },
       { group: "Other", name: "quit", label: "Close the picker (same as Escape)", key: "q" }
     ]

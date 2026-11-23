@@ -518,8 +518,28 @@
     same as normal. While a search is actively narrowing or covering more than the current
     folder's own direct children, editing (<code>dd</code>/<code>x</code>/<code>D</code>/
     <code>p</code>/<code>P</code>/<code>Space</code>/<code>i</code>) is disabled — clear the
-    search (<code>Escape</code>) first. <code>yy</code> still works during search, so you can
-    find something buried in a subfolder, yank it, then clear the search and paste it elsewhere.
+    search (<code>Escape</code>) first. Selecting (<code>Space</code>, <code>V</code>,
+    <code>Ctrl+A</code>) and <code>yy</code> still work during search, so you can select every
+    match with <code>Ctrl+A</code>, yank them, then clear the search and paste them into any folder.
+  </p>
+
+  <label>
+    <input type="checkbox" id="bookmarks-regex-narrow" />
+    <span>Bookmarks mode <code>&gt;</code> regex search shows only the matches</span>
+  </label>
+  <p class="hint">
+    Off by default: a regex search keeps every row and marks the matches, like vim's own search.
+    On: it narrows the list to the matches, like <code>/</code>. <code>R</code> in bookmarks mode
+    flips it for the picker you're in.
+  </p>
+
+  <label>
+    <input type="checkbox" id="tabs-regex-narrow" />
+    <span>Tabs mode <code>&gt;</code> regex search shows only the matches</span>
+  </label>
+  <p class="hint">
+    The same choice for tabs mode — off by default; <code>R</code> in tabs mode flips it for the
+    picker you're in.
   </p>
 
   <label>
