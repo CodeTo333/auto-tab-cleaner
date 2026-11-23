@@ -515,8 +515,21 @@
     handleKeydown: (event) => overlay?.handleKeydown(event)
   };
 
+  // On Vimscope's own new-tab page (blank.html) this runs as an extension
+  // page, which the background can't reach with tabs.sendMessage — it
+  // broadcasts the toggle instead, tagged with the tab it's for, and only
+  // that tab's page acts on it. In a content script chrome.tabs doesn't
+  // exist and untagged messages are the only kind that arrive.
+  let ownTabId = null;
+  if (chrome.tabs && chrome.tabs.getCurrent) {
+    chrome.tabs.getCurrent((tab) => {
+      ownTabId = tab ? tab.id : null;
+    });
+  }
+
   chrome.runtime.onMessage.addListener((message) => {
     if (message && message.type === "vimscope:toggle") {
+      if (message.vimscopeTabId != null && message.vimscopeTabId !== ownTabId) return;
       window.__vimscopeOverlay.toggle(
         message.mode,
         message.windowId,

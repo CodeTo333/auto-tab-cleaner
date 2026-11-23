@@ -552,7 +552,7 @@ async function handleMessage(message, sender) {
       const bookmarkPage =
         message.mode === "bookmark-page" ? { title: sender.tab.title || sender.tab.url, url: sender.tab.url } : undefined;
       try {
-        await chrome.tabs.sendMessage(sender.tab.id, {
+        await sendToTab(sender.tab, {
           type: "vimscope:toggle",
           mode: message.mode,
           windowId: sender.tab.windowId,
@@ -1765,7 +1765,24 @@ function delay(ms) {
 // also routes its own innerHTML writes through a Trusted Types policy,
 // which should prevent the underlying throw in the first place — this
 // retry is a cheap backstop regardless.)
+// Vimscope's own pages (the new-tab page, blank.html) can't be scripted or
+// reached by tabs.sendMessage the way a website can — overlay.js there
+// listens for a broadcast tagged with its tab id instead.
+function isOwnPage(tab) {
+  return !!tab && (tab.url || tab.pendingUrl || "").startsWith(chrome.runtime.getURL(""));
+}
+
+async function sendToTab(tab, message) {
+  if (isOwnPage(tab)) return chrome.runtime.sendMessage({ ...message, vimscopeTabId: tab.id });
+  return chrome.tabs.sendMessage(tab.id, message);
+}
+
 async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert, bookmarkPage) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (tab && isOwnPage(tab) && /\/blank\.html(\?|#|$)/.test(tab.url || "")) {
+    await sendToTab(tab, { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage });
+    return;
+  }
   // Includes global-hotkeys.js here too (experimental branch) as a backstop:
   // the static content_scripts injection only runs on a real page load, so a
   // tab left open since before the extension was reloaded, or a site that

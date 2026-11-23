@@ -5,6 +5,10 @@ const mode = params.get("mode") || "tabs";
 const windowIdParam = params.get("windowId");
 const displayType = params.get("displayType") || "overlay";
 const isRealNtpOpen = windowIdParam == null;
+// ?insert=0 opens the picker without its "go to" bar — tabs mode exactly
+// as o on a page opens it. Used by launcher shortcuts, e.g.
+// blank.html?mode=tabs&insert=0 (tabs mode) or ?mode=bookmarks.
+const startInInsert = params.get("insert") !== "0";
 
 // Chrome disallows content-script injection into any chrome-extension://
 // page, including the extension's own — neither the manifest's static
@@ -53,7 +57,7 @@ async function boot() {
     // startInInsert: true — there's essentially never a reason to look at
     // this page's tab list before typing where to actually go. See
     // picker.js's createPicker()/initialLoad() for what this actually does.
-    window.__vimscopeOverlay.toggle(mode, windowId, false, true);
+    window.__vimscopeOverlay.toggle(mode, windowId, false, startInInsert);
 
     // Brave focuses its own address bar by default when a fresh tab opens
     // (most noticeable on a real Ctrl+T, via chrome_url_overrides.newtab —
