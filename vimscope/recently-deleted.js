@@ -1,4 +1,5 @@
-// Recently deleted bookmarks (7-day safety net)
+// Recently deleted bookmarks (a safety net: kept vimscopeRecentlyDeletedDays
+// days, 7 by default — options page)
 // background.js writes entries here (see recordDeletion()/
 // recordRecentlyDeleted()) whenever a bookmarks-mode :w commits a delete.
 // This page only reads/restores/prunes them — recently-deleted.html is a
@@ -105,12 +106,20 @@ function renderTreeContents(children, depth) {
   return container;
 }
 
+let retentionDays = 7;
+chrome.storage.local.get("vimscopeRecentlyDeletedDays").then((r) => {
+  const d = r.vimscopeRecentlyDeletedDays;
+  if (Number.isInteger(d) && d >= 1 && d <= 365) retentionDays = d;
+  const note = document.getElementById("retention-days-text");
+  if (note) note.textContent = `${retentionDays} day${retentionDays === 1 ? "" : "s"}`;
+});
+
 function renderRecentlyDeleted(entries) {
   recentlyDeletedListEl.innerHTML = "";
   if (!entries.length) {
     const empty = document.createElement("div");
     empty.className = "deleted-empty";
-    empty.textContent = "Nothing deleted in the last 7 days.";
+    empty.textContent = `Nothing deleted in the last ${retentionDays} day${retentionDays === 1 ? "" : "s"}.`;
     recentlyDeletedListEl.appendChild(empty);
     return;
   }
@@ -229,7 +238,7 @@ async function restoreEntry(index) {
 // this drops the safety-net copy too, after a confirmation dialog (Cancel,
 // Escape or a click outside backs out). The entry is matched again by its
 // deletion time and title at confirm time, in case the list changed while
-// the dialog was open (another tab's delete, the 7-day prune).
+// the dialog was open (another tab's delete, the retention prune).
 const deleteDialog = document.getElementById("delete-dialog");
 const deleteDialogWhat = document.getElementById("delete-dialog-what");
 let pendingPermanentDelete = null;

@@ -2,6 +2,11 @@
 // with the content scripts (see runCustomCommand() below).
 importScripts("custom-commands.js");
 importScripts("media-menu.js");
+// github-sync.js — the GitHub backup of settings and bookmarks (its
+// schedules run here); the two keymap files are what it writes bindings from.
+importScripts("picker-keymap.js");
+importScripts("page-nav-keymap.js");
+importScripts("github-sync.js");
 
 const PICKER_WIDTH = 760;
 const PICKER_HEIGHT = 480;
@@ -12,7 +17,15 @@ const UNDO_CAP_KEY = "vimscopeUndoCap";
 const DEFAULT_UNDO_CAP = 1000;
 
 const RECENTLY_DELETED_KEY = "vimscopeRecentlyDeleted";
-const RECENTLY_DELETED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+// How long they're kept: options page, "vimscopeRecentlyDeletedDays"
+// (default 7) — the bookmark backup's period is meant to match it.
+async function recentlyDeletedRetentionMs() {
+  const GS = globalThis.VimscopeGithubSync;
+  const key = GS ? GS.RETENTION_DAYS_KEY : "vimscopeRecentlyDeletedDays";
+  const r = await chrome.storage.local.get(key);
+  const days = Number.isInteger(r[key]) && r[key] >= 1 && r[key] <= 365 ? r[key] : 7;
+  return days * 24 * 60 * 60 * 1000;
+}
 
 // chrome.storage.session defaults to TRUSTED_CONTEXTS only (background/
 // extension pages) — content scripts like picker.js can't read it at all
@@ -518,6 +531,44 @@ async function handleMessage(message, sender) {
         return { ok: true, result: res ? res.result ?? null : null };
       } catch (error) {
         return { ok: false, error: String(error) };
+      }
+    }
+    // options.html's GitHub backup.
+    case "vimscope:github_link": {
+      const GS = globalThis.VimscopeGithubSync;
+      const token = String(message.token || "").trim();
+      if (!token) return { ok: false, error: "Paste a token first" };
+      try {
+        const login = await GS.whoAmI(token);
+        await chrome.storage.local.set({ [GS.TOKEN_KEY]: token, [GS.LOGIN_KEY]: login });
+        return { ok: true, login };
+      } catch (e) {
+        return { ok: false, error: String(e.message || e) };
+      }
+    }
+    // Sign in with GitHub: start shows a code; the options page then asks
+    // for a poll every few seconds until it's approved.
+    case "vimscope:github_device_start":
+      try {
+        return { ok: true, ...(await globalThis.VimscopeGithubSync.deviceStart()) };
+      } catch (e) {
+        return { ok: false, error: String(e.message || e), code: e.code || "" };
+      }
+    case "vimscope:github_device_poll":
+      try {
+        return await globalThis.VimscopeGithubSync.devicePoll(String(message.deviceCode || ""));
+      } catch (e) {
+        return { ok: false, error: String(e.message || e) };
+      }
+    case "vimscope:github_sync":
+      if (!["config", "bookmarks"].includes(message.kind)) return { ok: false };
+      return globalThis.VimscopeGithubSync.sync(message.kind, "by hand");
+    case "vimscope:github_fetch": {
+      if (!["config", "bookmarks"].includes(message.kind)) return { ok: false };
+      try {
+        return { ok: true, text: await globalThis.VimscopeGithubSync.fetchFile(message.kind) };
+      } catch (e) {
+        return { ok: false, error: String(e.message || e) };
       }
     }
     // A site mode's ? panel: "o" edits the mode's steps here.
@@ -1189,7 +1240,7 @@ async function captureDeletionSnapshot(id) {
 
 async function recordRecentlyDeleted(entries) {
   const result = await chrome.storage.local.get(RECENTLY_DELETED_KEY);
-  const cutoff = Date.now() - RECENTLY_DELETED_RETENTION_MS;
+  const cutoff = Date.now() - (await recentlyDeletedRetentionMs());
   const existing = (result[RECENTLY_DELETED_KEY] || []).filter((e) => e.deletedAt >= cutoff);
   await chrome.storage.local.set({ [RECENTLY_DELETED_KEY]: [...existing, ...entries] });
 }
@@ -1743,3 +1794,7 @@ async function openPopupWindow(mode, windowId, startInSearch, startInInsert, boo
     height: PICKER_HEIGHT
   });
 }
+
+// GitHub backup schedules: alarms, on-change waits, catching up a missed
+// midnight.
+globalThis.VimscopeGithubSync?.initBackground();

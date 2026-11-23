@@ -113,6 +113,106 @@
       font-size: 12px;
       margin: 4px 0 0 24px;
     }
+    .gh input[type="text"],
+    .gh input[type="password"] {
+      width: 18em;
+      text-align: left;
+      font-family: inherit;
+      font-size: inherit;
+      color: #cdd6f4;
+      background: #313244;
+      border: 1px solid #45475a;
+      border-radius: 4px;
+      padding: 3px 6px;
+    }
+    .gh h2 {
+      font-size: 16px;
+      margin: 18px 0 4px;
+      color: #cba6f7;
+    }
+    .gh .buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 10px 0 0 0;
+    }
+    .gh .status {
+      font-size: 12px;
+      margin: 8px 0 0;
+      color: #a6e3a1;
+      white-space: pre-wrap;
+    }
+    .gh .status.error {
+      color: #f38ba8;
+    }
+    .gh .warn {
+      margin: 8px 0 0;
+      padding: 6px 10px;
+      border-left: 3px solid #fab387;
+      background: rgba(250, 179, 135, 0.08);
+      font-size: 12px;
+    }
+    .gh .warn[hidden] {
+      display: none;
+    }
+    .gh-signin {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      color: #ffffff;
+      background: #24292f;
+      border: 1px solid #57606a;
+      border-radius: 6px;
+    }
+    .gh-signin:hover {
+      background: #32383f;
+    }
+    .gh-signin svg {
+      width: 20px;
+      height: 20px;
+      fill: currentColor;
+    }
+    .gh-device {
+      margin: 10px 0 0;
+      padding: 10px 12px;
+      border: 1px solid #45475a;
+      border-radius: 6px;
+      background: #181825;
+    }
+    .gh-device[hidden] {
+      display: none;
+    }
+    .gh-device .code {
+      font-size: 22px;
+      letter-spacing: 0.12em;
+      color: #f9e2af;
+      margin: 6px 0;
+      user-select: all;
+    }
+    .gh-or {
+      margin: 14px 0 0;
+      font-size: 12px;
+      opacity: 0.65;
+    }
+    .top-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin: 10px 0 4px;
+    }
+    .top-bar .status {
+      flex-basis: 100%;
+      font-size: 12px;
+      color: #a6e3a1;
+      white-space: pre-wrap;
+    }
+    .top-bar .status.error {
+      color: #f38ba8;
+    }
     hr {
       border: none;
       border-top: 1px solid #45475a;
@@ -122,6 +222,16 @@
 </head>
 <body>
   <h1>Vimscope Settings</h1>
+  <div class="top-bar">
+    <button type="button" id="top-import">Import settings…</button>
+    <button type="button" id="top-export">Save settings to a file…</button>
+    <a href="#github-backup">GitHub backup ↓</a>
+    <div class="status" id="top-status"></div>
+  </div>
+  <p class="hint" style="margin-left: 0">
+    Import reads a <code>vimscope-config.json</code> (saved here, or from your GitHub backup) and overwrites your
+    settings and keybindings with what it has.
+  </p>
 
   <label>
     <input type="checkbox" id="keep-open" />
@@ -740,13 +850,149 @@
 
   <hr />
 
-  <p><a href="recently-deleted.html">View recently deleted bookmarks (7-day safety net) →</a></p>
+  <label class="row">
+    <span>Keep deleted bookmarks restorable for (days):</span>
+    <input type="number" id="retention-days" min="1" max="365" />
+  </label>
+  <p class="hint">
+    Default 7. Pruned as new deletions come in. Best kept the same as the bookmark backup's period below
+    (daily = 1, weekly = 7), so anything deleted is either still here or in the backup.
+  </p>
+  <p><a href="recently-deleted.html" id="recently-deleted-link">View recently deleted bookmarks →</a></p>
+
+  <hr />
+
+  <section class="gh" id="github-backup">
+    <h1>GitHub backup</h1>
+    <p class="hint" style="margin-left: 0">
+      Your settings and keybindings, and your bookmarks, each kept in a repo of your own and committed when they change —
+      on every change, daily or weekly at midnight, or when you press Back up now. Every backup is a commit, so the
+      repo's history has every earlier version too.
+    </p>
+
+    <h2>Account</h2>
+    <p class="status" id="gh-account-status"></p>
+    <div id="gh-signin-area">
+      <button type="button" class="gh-signin" id="gh-signin">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        Sign in with GitHub
+      </button>
+      <p class="hint" style="margin-left: 0">
+        Opens GitHub, where you approve vimscope: it asks to make and commit to your repositories (the
+        <code>repo</code> permission), which is what the backups need. You can take that back any time in GitHub's
+        Settings → Applications.
+      </p>
+    </div>
+    <div class="gh-device" id="gh-device" hidden>
+      <div>Enter this code on the GitHub page that just opened (it's copied — paste it):</div>
+      <div class="code" id="gh-device-code"></div>
+      <div class="hint" style="margin-left: 0" id="gh-device-status">Waiting for you to approve vimscope on GitHub…</div>
+      <div class="buttons">
+        <button type="button" id="gh-device-reopen">Open the GitHub page again</button>
+        <button type="button" id="gh-device-cancel">Cancel</button>
+      </div>
+    </div>
+    <div class="gh-device" id="gh-client-setup" hidden>
+      <div><strong>One-time setup for Sign in with GitHub</strong></div>
+      <p class="hint" style="margin-left: 0">
+        Sign-in goes through a GitHub app that belongs to vimscope, and none is set up in this copy yet. To make one
+        (no secret needed): <a href="https://github.com/settings/applications/new" target="_blank" rel="noopener">GitHub →
+        New OAuth App</a>; any name (vimscope), any homepage and callback URL (they aren't used); Register; tick
+        <em>Enable Device Flow</em> and save; then paste its <strong>Client ID</strong> here. (Built into vimscope, it's
+        <code>OAUTH_CLIENT_ID</code> in <code>github-sync.js</code>.)
+      </p>
+      <label class="row">
+        <span>Client ID:</span>
+        <input type="text" id="gh-client-id" spellcheck="false" placeholder="Ov23li…" />
+        <button type="button" id="gh-client-save">Save and sign in</button>
+      </label>
+    </div>
+    <p class="gh-or">or link with a personal access token:</p>
+    <label class="row">
+      <span>Token:</span>
+      <input type="password" id="gh-token" placeholder="ghp_… or github_pat_…" autocomplete="off" spellcheck="false" />
+      <button type="button" id="gh-link">Link</button>
+    </label>
+    <p class="hint">
+      <a href="https://github.com/settings/tokens/new?scopes=repo&description=vimscope%20backup" target="_blank" rel="noopener">Make a classic one with the <code>repo</code> scope</a>,
+      or a fine-grained one with <em>Administration</em> and <em>Contents</em> set to read and write on all your repositories
+      (it makes the repos when they're missing). Either way it's kept in this browser only, is sent only to GitHub, and is
+      never put in the settings file.
+    </p>
+    <div class="buttons"><button type="button" id="gh-unlink">Unlink GitHub</button></div>
+
+    <h2>Settings and keybindings</h2>
+    <label class="row"><span>Repo:</span><input type="text" id="gh-config-repo" spellcheck="false" /></label>
+    <label class="row">
+      <span>Visibility:</span>
+      <select id="gh-config-private"><option value="private">Private</option><option value="public">Public</option></select>
+    </label>
+    <label class="row">
+      <span>Back up:</span>
+      <select id="gh-config-schedule">
+        <option value="off">Only when I press Back up now</option>
+        <option value="change">On every change (half a minute after the last one)</option>
+        <option value="daily">Daily, at midnight</option>
+        <option value="weekly">Weekly, at midnight</option>
+      </select>
+      <select id="gh-config-weekday" title="Which night"></select>
+    </label>
+    <p class="hint">
+      <code>vimscope-config.json</code>: every keybinding as it is now (picker, page keys) and every setting you've changed.
+      Reading it in sets what it has and leaves what it hasn't; things this version doesn't know are skipped — so files
+      from older or newer versions are fine.
+    </p>
+    <div class="buttons">
+      <button type="button" id="gh-config-now">Back up now</button>
+      <button type="button" id="gh-config-pull">Import from GitHub…</button>
+      <button type="button" id="gh-config-export">Save the file…</button>
+      <button type="button" id="gh-config-import">Import a file…</button>
+      <input type="file" id="gh-config-file" accept=".json,application/json" hidden />
+    </div>
+    <p class="status" id="gh-config-status"></p>
+
+    <h2>Bookmarks</h2>
+    <label class="row"><span>Repo:</span><input type="text" id="gh-bookmarks-repo" spellcheck="false" /></label>
+    <label class="row">
+      <span>Visibility:</span>
+      <select id="gh-bookmarks-private"><option value="private">Private</option><option value="public">Public…</option></select>
+    </label>
+    <label class="row">
+      <span>Back up:</span>
+      <select id="gh-bookmarks-schedule">
+        <option value="off">Only when I press Back up now</option>
+        <option value="change">On every change (half a minute after the last one)</option>
+        <option value="daily">Daily, at midnight</option>
+        <option value="weekly">Weekly, at midnight</option>
+      </select>
+      <select id="gh-bookmarks-weekday" title="Which night"></select>
+    </label>
+    <p class="warn" id="gh-bookmarks-period-warn" hidden></p>
+    <p class="hint">
+      <code>bookmarks.html</code> — the bookmarks file every browser's Import bookmarks reads (in Brave:
+      <code>brave://settings/importData</code>, "Bookmarks HTML File"), and <code>bookmarks.md</code>, the same as a list
+      of names and URLs. Strongly recommended: back up daily or weekly with the same period as "keep deleted bookmarks
+      restorable" above.
+    </p>
+    <div class="buttons">
+      <button type="button" id="gh-bookmarks-now">Back up now</button>
+      <button type="button" id="gh-bookmarks-pull">Import from GitHub…</button>
+      <button type="button" id="gh-bookmarks-export">Save the file…</button>
+      <button type="button" id="gh-bookmarks-import">Import a file…</button>
+      <input type="file" id="gh-bookmarks-file" accept=".html,.htm,text/html" hidden />
+    </div>
+    <p class="hint">Importing adds them in a new folder in Other bookmarks — nothing you have is changed.</p>
+    <p class="status" id="gh-bookmarks-status"></p>
+  </section>
 
   <hr />
 
   <p><a href="keybindings.html">Configure key bindings (opening the picker, keys inside it, page navigation) and the sites they're turned off on →</a></p>
 
   <script src="page-nav-keymap.js"></script>
+  <script src="picker-keymap.js"></script>
+  <script src="github-sync.js"></script>
   <script src="options.js"></script>
+  <script src="options-github.js"></script>
 </body>
 </html>

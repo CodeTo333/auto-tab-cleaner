@@ -206,7 +206,7 @@
   <h1>Recently Deleted Bookmarks</h1>
   <p class="hint">
     A safety net independent of bookmarks-mode's own in-session undo: anything deleted via a
-    <code>:w</code>/<code>:wq</code> save is kept here for 7 days. Restoring recreates the
+    <code>:w</code>/<code>:wq</code> save is kept here for <span id="retention-days-text">7 days</span> (options page). Restoring recreates the
     bookmark — or the whole folder, recursively, contents included — as a brand new entry; it
     won't have the same internal id it had before, but the title/URL/structure will match.
     <strong>Delete forever</strong> drops an entry from this list for good (after asking first),
