@@ -1122,7 +1122,9 @@ async function handleMessage(message, sender) {
             resolvedIds.set(op.tempId, created.id);
             createdIds[op.tempId] = created.id;
           } else if (op.kind === "move") {
-            await chrome.bookmarks.move(op.id, { parentId: resolveParent(op.parentId), index: op.index });
+            // id can be a pending:… temp id too — a node created earlier in
+            // this batch, placed again after a delete (see computeSaveOps).
+            await chrome.bookmarks.move(resolveParent(op.id), { parentId: resolveParent(op.parentId), index: op.index });
           }
         } catch (err) {
           errors.push({ op, error: String(err?.message || err) });

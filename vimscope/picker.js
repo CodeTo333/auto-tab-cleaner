@@ -3316,15 +3316,42 @@ window.VimscopePicker = (function () {
       const root = folderStack[0];
       (root.children || []).forEach((child) => walk(child, root));
 
-      const deleteOps = [...originalIds].filter((id) => !seenIds.has(id)).map((id) => ({ kind: "delete", id }));
+      // A deleted folder can still hold something being kept — move the
+      // subfolders out of a folder, then delete the folder. removeTree on it
+      // first would take those along (and their moves would then fail), so
+      // such a folder is deleted only after the moves. Every original
+      // ancestor of a kept node is one of these.
+      const holdsKept = new Set();
+      for (const id of seenIds) {
+        for (let p = originalParentOf.get(id); p != null && !holdsKept.has(p); p = originalParentOf.get(p)) holdsKept.add(p);
+      }
+      // A node whose parent folder is also being deleted goes with it — no
+      // separate delete (it would only fail, the node already gone).
+      const deletedSet = new Set([...originalIds].filter((id) => !seenIds.has(id)));
+      const deleted = [...deletedSet].filter((id) => !deletedSet.has(originalParentOf.get(id)));
+      const earlyDeletes = deleted.filter((id) => !holdsKept.has(id)).map((id) => ({ kind: "delete", id }));
+      const lateDeletes = deleted.filter((id) => holdsKept.has(id)).map((id) => ({ kind: "delete", id }));
 
-      // Order matters: deletes first (harmless if redundant — background.js
-      // ignores a delete for an already-gone id); creates next, in the
-      // top-down order the walk above naturally produces (a folder is
-      // always visited, and therefore pushed, before its children); moves
-      // last, since a move's parentId may reference a folder this same
-      // batch just created.
-      return [...deleteOps, ...createOps, ...moveOps];
+      // While a late-deleted folder is still there, it sits among its
+      // parent's rows and can push the moved-in rows' indices off by one.
+      // Once it's gone, place that parent's moved and created rows again,
+      // top to bottom, at their final indices.
+      const settleParents = new Set(lateDeletes.map((op) => originalParentOf.get(op.id)));
+      // settle: true — a repeat of a move or create already counted, so
+      // summaries (the save dialog's counts) skip it.
+      const settleOps = [...createOps.map((op) => ({ kind: "move", id: op.tempId, parentId: op.parentId, index: op.index })), ...moveOps]
+        .filter((op) => settleParents.has(op.parentId))
+        .sort((a, b) => a.index - b.index)
+        .map((op) => ({ ...op, settle: true }));
+
+      // Order matters: deletes of things holding nothing that's kept first
+      // (harmless if redundant — background.js ignores a delete for an
+      // already-gone id); creates next, in the top-down order the walk
+      // above naturally produces (a folder is always visited, and therefore
+      // pushed, before its children); moves next, since a move's parentId
+      // may reference a folder this same batch just created; then the
+      // deletes that had to wait for those moves, and the final placement.
+      return [...earlyDeletes, ...createOps, ...moveOps, ...lateDeletes, ...settleOps];
     }
 
     function saveChanges(onDone) {
@@ -3649,7 +3676,7 @@ window.VimscopePicker = (function () {
     // whichever embedder this is, with no native button activation to
     // double up with.
     function openSaveDialog(ops) {
-      const count = (kind) => ops.filter((op) => op.kind === kind).length;
+      const count = (kind) => ops.filter((op) => op.kind === kind && !op.settle).length;
       const parts = [
         [count("create"), "added"],
         [count("move"), "moved"],
