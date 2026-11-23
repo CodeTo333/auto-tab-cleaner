@@ -218,6 +218,11 @@
   // keyboard, those never reach the page either. Propagation only, no
   // preventDefault(): keypress's default action is what types characters
   // into the picker's own search/insert fields.
+  // custom-commands.js's pressKeysInPage() marks the page while it sends
+  // keys, so those reach the page as typed rather than coming back to us.
+  function pressedByVimscope() {
+    return document.documentElement.hasAttribute("data-vimscope-pressing");
+  }
   function vimscopeOwnsKeyboard() {
     if (window.__vimscopeOverlay?.isOpen?.()) return true;
     return !!globalThis.VimscopePageNav?.ownsKeyboard?.();
@@ -226,6 +231,7 @@
     window.addEventListener(
       type,
       (event) => {
+        if (pressedByVimscope()) return;
         if (!vimscopeOwnsKeyboard()) return;
         event.stopPropagation();
         event.stopImmediatePropagation();
@@ -238,6 +244,8 @@
     "keydown",
     (event) => {
       if (event.defaultPrevented) return;
+      // A custom command's press-key, sending the page its own shortcut.
+      if (pressedByVimscope()) return;
 
       // Panel already open: claim this keystroke outright, before Vimium
       // (or anything else listening on document or lower) ever sees it —

@@ -1476,6 +1476,16 @@ async function runStep(step, ctx) {
       }
       return;
     }
+    case "press-key": {
+      // In the page's own world, at its top frame (where its shortcuts live).
+      await chrome.scripting.executeScript({
+        target: { tabId: cur.id },
+        world: "MAIN",
+        func: CC.pressKeysInPage,
+        args: [a]
+      });
+      return;
+    }
     case "wait":
       await new Promise((resolve) => setTimeout(resolve, a));
       return;

@@ -1264,7 +1264,7 @@
     findHost.style.display = "block";
     findBarOpen = true;
     findInput.value = value;
-    findCount.textContent = isCommandLine ? "Tab completes · Enter runs" : "Enter saves · Esc cancels";
+    findCount.textContent = isCommandLine ? "Tab completes · ↑↓ history · Enter runs" : "Enter saves · Esc cancels";
     findInput.focus();
     findInput.select();
     if (isCommandLine) {

@@ -5460,7 +5460,7 @@ window.VimscopePicker = (function () {
       folderNameMode = true;
       folderNamePrefixEl.textContent = ":";
       folderNameInputEl.value = "";
-      folderNameInputEl.placeholder = "custom command or steps · Tab completes · Enter runs · Esc cancels";
+      folderNameInputEl.placeholder = "custom command or steps · Tab completes · ↑↓ history · Enter runs · Esc cancels";
       folderNameBarEl.style.display = "flex";
       folderNameInputEl.focus();
       tabsCompleter.update();

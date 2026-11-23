@@ -60,6 +60,7 @@
     { group: "Bookmarks", name: "bookmark-all-windows", args: "", help: "Bookmark every tab in every window (like Ctrl+B)" },
     { group: "Bookmarks", name: "save-and-restart", args: "", help: "Bookmark this window's tabs, close it, open a fresh one (like ZZ)" },
     { group: "Bookmarks", name: "save-and-close", args: "", help: "Bookmark this window's tabs, then close it (like ZX)" },
+    { group: "Page", name: "press-key", args: "<keys>", help: "Send keys to the page itself, as if typed there — a site's own shortcut vimscope has taken (press-key c: YouTube's captions). Shift+N, Ctrl+ArrowLeft, Space, Enter… several in a row too" },
     { group: "Other", name: "wait", args: "<ms>", help: "Pause before the next step (up to 10000 ms)" }
   ];
   const STEP_BY_NAME = new Map(STEPS.map((s) => [s.name, s]));
@@ -107,12 +108,122 @@
       case "[url|title]":
         if (words.length > 1 || (words.length && !["url", "title"].includes(words[0]))) return { error: `${name} takes "url" or "title"` };
         return { args: [words[0] || "url"] };
+      case "<keys>": {
+        if (!words.length) return { error: `${name} needs a key (press-key c)` };
+        const keys = [];
+        for (const w of words) {
+          const key = parseKey(w);
+          if (!key) return { error: `${name}: "${w}" isn't a key (a letter, Space, Enter, ArrowLeft, F5, Shift+N, …)` };
+          keys.push(key);
+        }
+        return { args: [keys.slice(0, 20)] };
+      }
+      // Tab numbers in this window, as tab <n> counts them: 3, -1 (the
+      // last), 2-5 (a range).
+      case "[tabs]": {
+        const out = [];
+        for (const w of words) {
+          const range = /^(\d+)-(\d+)$/.exec(w);
+          if (range) {
+            const [lo, hi] = [parseInt(range[1], 10), parseInt(range[2], 10)].sort((x, y) => x - y);
+            if (lo < 1) return { error: `${name}: tab numbers start at 1` };
+            for (let i = lo; i <= Math.min(hi, lo + 500); i++) out.push(i);
+          } else if (isInt(w) && w !== "0" && w !== "-0") out.push(parseInt(w, 10));
+          else return { error: `${name}: "${w}" isn't a tab number (3, -1 for the last, or a range like 2-5)` };
+        }
+        return { args: [out] };
+      }
+      case "[everywhere]":
+        if (words.length > 1 || (words.length && words[0] !== "everywhere")) return { error: `${name} takes nothing, or "everywhere" for every window` };
+        return { args: [words.length === 1] };
       case "<ms>": {
         const v = words.length === 1 ? n(words[0], 0) : null;
         return v == null ? { error: `${name} needs a number of milliseconds` } : { args: [Math.min(v, 10000)] };
       }
     }
     return { error: `${name}: bad arguments` };
+  }
+
+  // "c", "Shift+N", "Ctrl+ArrowLeft", "Space" → what press-key sends:
+  // { key, code, keyCode, shift, ctrl, alt, meta }, or null.
+  const NAMED_KEYS = {
+    space: [" ", "Space", 32], enter: ["Enter", "Enter", 13], escape: ["Escape", "Escape", 27], esc: ["Escape", "Escape", 27],
+    tab: ["Tab", "Tab", 9], backspace: ["Backspace", "Backspace", 8], delete: ["Delete", "Delete", 46],
+    arrowleft: ["ArrowLeft", "ArrowLeft", 37], arrowup: ["ArrowUp", "ArrowUp", 38], arrowright: ["ArrowRight", "ArrowRight", 39], arrowdown: ["ArrowDown", "ArrowDown", 40],
+    left: ["ArrowLeft", "ArrowLeft", 37], up: ["ArrowUp", "ArrowUp", 38], right: ["ArrowRight", "ArrowRight", 39], down: ["ArrowDown", "ArrowDown", 40],
+    home: ["Home", "Home", 36], end: ["End", "End", 35], pageup: ["PageUp", "PageUp", 33], pagedown: ["PageDown", "PageDown", 34]
+  };
+  const PUNCT = { ",": ["Comma", 188], ".": ["Period", 190], "/": ["Slash", 191], ";": ["Semicolon", 186], "'": ["Quote", 222], "[": ["BracketLeft", 219], "]": ["BracketRight", 221], "\\": ["Backslash", 220], "-": ["Minus", 189], "=": ["Equal", 187], "`": ["Backquote", 192], "<": ["Comma", 188], ">": ["Period", 190], "?": ["Slash", 191] };
+  function parseKey(word) {
+    const parts = String(word).split("+");
+    let base = parts.pop();
+    if (base === "" && parts.length && parts[parts.length - 1] === "") {
+      parts.pop();
+      base = "+";
+    }
+    const mods = { shift: false, ctrl: false, alt: false, meta: false };
+    for (const m of parts) {
+      const lower = m.toLowerCase();
+      if (lower === "shift") mods.shift = true;
+      else if (lower === "ctrl" || lower === "control") mods.ctrl = true;
+      else if (lower === "alt") mods.alt = true;
+      else if (lower === "meta" || lower === "cmd") mods.meta = true;
+      else return null;
+    }
+    const named = NAMED_KEYS[base.toLowerCase()];
+    if (named && base.length > 1) return { key: named[0], code: named[1], keyCode: named[2], ...mods };
+    if (/^f([1-9]|1[0-2])$/i.test(base)) {
+      const n = parseInt(base.slice(1), 10);
+      return { key: "F" + n, code: "F" + n, keyCode: 111 + n, ...mods };
+    }
+    if ([...base].length !== 1) return null;
+    if (/^[a-z]$/i.test(base)) {
+      const upper = base.toUpperCase();
+      const shift = mods.shift || base === upper;
+      return { key: shift ? upper : base.toLowerCase(), code: "Key" + upper, keyCode: upper.charCodeAt(0), ...mods, shift };
+    }
+    if (/^[0-9]$/.test(base)) return { key: base, code: "Digit" + base, keyCode: 48 + Number(base), ...mods };
+    const p = PUNCT[base];
+    return { key: base, code: p ? p[0] : "", keyCode: p ? p[1] : base.toUpperCase().charCodeAt(0), ...mods };
+  }
+
+  // Runs in the page's own world (background.js's press-key): the keys
+  // dispatched at whatever has focus, keydown / keypress / keyup, keyCode
+  // and which set as well (older handlers, YouTube's among them, read
+  // those). The data-vimscope-pressing attribute tells vimscope's own
+  // listeners to let these through untouched.
+  function pressKeysInPage(keys) {
+    const root = document.documentElement;
+    root.setAttribute("data-vimscope-pressing", "");
+    try {
+      for (const k of keys) {
+        const target = document.activeElement && document.activeElement !== document.body ? document.activeElement : document.body || root;
+        const fire = (type) => {
+          const event = new KeyboardEvent(type, {
+            key: k.key,
+            code: k.code,
+            shiftKey: k.shift,
+            ctrlKey: k.ctrl,
+            altKey: k.alt,
+            metaKey: k.meta,
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            view: window
+          });
+          const code = type === "keypress" ? k.key.charCodeAt(0) : k.keyCode;
+          for (const prop of ["keyCode", "which"]) Object.defineProperty(event, prop, { get: () => code });
+          if (type === "keypress") Object.defineProperty(event, "charCode", { get: () => code });
+          return target.dispatchEvent(event);
+        };
+        const go = fire("keydown");
+        if (go && k.key.length === 1 && !k.ctrl && !k.meta) fire("keypress");
+        fire("keyup");
+      }
+    } finally {
+      root.removeAttribute("data-vimscope-pressing");
+    }
+    return true;
   }
 
   // Steps text → { steps: [{ name, args, custom? }], errors: [string] }.
@@ -209,6 +320,17 @@
   // returns true for keys it used.
   // isActive: for an input shared with other prompts — the list only shows
   // while it returns true.
+  // : lines run, newest last — one history for the page's, tabs mode's
+  // and bookmarks mode's : lines. ↑ / ↓ go back and forth through it (the
+  // ones starting with what's typed, as vim's).
+  const HISTORY_KEY = "vimscopeCommandHistory";
+  const HISTORY_MAX = 100;
+  function addToHistory(list, line) {
+    const text = String(line || "").trim();
+    if (!text) return list;
+    return [...list.filter((x) => x !== text), text].slice(-HISTORY_MAX);
+  }
+
   function createCompleter({ input, anchor, below = true, getCommands, extra = [], isActive = () => true }) {
     const list = document.createElement("div");
     list.style.cssText =
@@ -222,6 +344,51 @@
     let start = 0;
     let index = -1;
     let typed = "";
+    let history = [];
+    // While stepping through it: { draft (what was typed), at (index into
+    // history) }.
+    let browsing = null;
+    const storage = globalThis.chrome?.storage?.local;
+    function loadHistory() {
+      if (!storage) return;
+      Promise.resolve(storage.get(HISTORY_KEY))
+        .then((r) => {
+          if (Array.isArray(r && r[HISTORY_KEY])) history = r[HISTORY_KEY].filter((x) => typeof x === "string");
+        })
+        .catch(() => {});
+    }
+    loadHistory();
+
+    function remember(line) {
+      history = addToHistory(history, line);
+      if (!storage) return;
+      Promise.resolve(storage.get(HISTORY_KEY))
+        .then((r) => {
+          const saved = Array.isArray(r && r[HISTORY_KEY]) ? r[HISTORY_KEY] : [];
+          return storage.set({ [HISTORY_KEY]: addToHistory(saved, line) });
+        })
+        .catch(() => {});
+    }
+
+    // ↑ (-1) / ↓ (+1): the previous / next line that starts with what was
+    // typed before the first ↑; ↓ past the newest brings that back.
+    function browse(delta) {
+      if (!browsing) {
+        if (delta > 0) return false;
+        browsing = { draft: input.value, at: history.length };
+      }
+      let i = browsing.at + delta;
+      while (i >= 0 && i < history.length && !history[i].startsWith(browsing.draft)) i += delta;
+      if (i < 0) return true; // nothing older: stay
+      browsing.at = i;
+      input.value = i >= history.length ? browsing.draft : history[i];
+      if (i >= history.length) browsing = null;
+      input.setSelectionRange(input.value.length, input.value.length);
+      items = [];
+      index = -1;
+      paint();
+      return true;
+    }
 
     function paint() {
       list.replaceChildren();
@@ -258,6 +425,8 @@
         return;
       }
       typed = input.value;
+      browsing = null;
+      loadHistory();
       const result = completions(typed, getCommands(), extra);
       start = result.start;
       items = result.items;
@@ -287,17 +456,29 @@
       update,
       handleKey(event) {
         if (!isActive()) return false;
-        if (event.key === "Tab" || (event.key === "n" && event.ctrlKey) || (event.key === "p" && event.ctrlKey)) {
-          if (!items.length) return event.key === "Tab";
-          step(event.shiftKey || event.key === "p" ? -1 : 1);
+        // Tab / Ctrl+n / Ctrl+j forward, Shift+Tab / Ctrl+p / Ctrl+k back.
+        const k = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+        if (k === "Tab" || (event.ctrlKey && !event.altKey && !event.metaKey && ["n", "p", "j", "k"].includes(k))) {
+          if (!items.length) return k === "Tab" || k === "j" || k === "k";
+          step((k === "Tab" && event.shiftKey) || k === "p" || k === "k" ? -1 : 1);
           return true;
         }
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          if (!items.length) return false;
+        if (event.key === "Enter") {
+          remember(input.value);
+          return false; // the line runs as before
+        }
+        if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.ctrlKey && !event.altKey && !event.metaKey) {
+          // ↑ / ↓: the history (Tab / Ctrl+n / Ctrl+p step the dropdown).
+          if (browse(event.key === "ArrowUp" ? -1 : 1)) return true;
+          if (!items.length) return event.key === "ArrowUp" || event.key === "ArrowDown";
           step(event.key === "ArrowUp" ? -1 : 1);
           return true;
         }
         return false;
+      },
+      remember,
+      get history() {
+        return history.slice();
       },
       hide() {
         items = [];
@@ -332,11 +513,15 @@
     STEPS,
     MAX_DEPTH,
     parse,
+    parseKey,
+    pressKeysInPage,
     normalize,
     load,
     nameError,
     resolveLine,
     completions,
-    createCompleter
+    createCompleter,
+    addToHistory,
+    HISTORY_KEY
   };
 })();
