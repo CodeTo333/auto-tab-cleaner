@@ -16,6 +16,10 @@
   let smoothScroll = true;
   let hintChars = km.DEFAULT_HINT_CHARS;
   let bareTabJumps = true;
+  let scrolloff = 0;
+  let lineNumbers = "off";
+  let findAcrossLines = false;
+  let relativeColor = "#f38ba8";
   let keymap = km.defaultKeymap();
   // [{ name, tokens }] — the resolved keymap, pre-split into key sequences
   // so the per-keystroke lookup below never re-parses. Leaves out bare
@@ -27,11 +31,18 @@
   const CC = globalThis.VimscopeCustomCommands;
   let customCommands = [];
 
+  // Site modes (site-modes.js) with a key — bound as "site:<index>", and
+  // only on their own sites (lookup() skips the rest), so YouTube's and
+  // Reddit's comment modes can both be c.
+  const SM = globalThis.VimscopeSiteModes;
+  let siteModes = [];
+
   function rebuildBindings() {
     bindings = Object.entries(keymap)
       .filter(([name]) => bareTabJumps || !km.BARE_TAB_JUMP_ACTIONS.includes(name))
       .map(([name, binding]) => ({ name, tokens: km.splitBinding(binding) }))
       .concat(customCommands.map((c) => ({ name: "custom:" + c.name, tokens: km.splitBinding(c.key) })))
+      .concat(siteModes.map((m, i) => ({ name: "site:" + i, tokens: km.splitBinding(m.key) })))
       .filter((b) => b.tokens.length);
   }
 
@@ -40,10 +51,27 @@
     if (km.KEYMAP_KEY in result) keymap = km.resolveKeymap(result[km.KEYMAP_KEY]);
     if (km.BARE_TAB_JUMPS_KEY in result) bareTabJumps = result[km.BARE_TAB_JUMPS_KEY] !== false;
     if (CC && CC.STORAGE_KEY in result) customCommands = CC.normalize(result[CC.STORAGE_KEY]);
-    if (km.KEYMAP_KEY in result || km.BARE_TAB_JUMPS_KEY in result || (CC && CC.STORAGE_KEY in result)) rebuildBindings();
+    if (SM && SM.STORAGE_KEY in result) siteModes = SM.normalize(result[SM.STORAGE_KEY]);
+    if (
+      km.KEYMAP_KEY in result ||
+      km.BARE_TAB_JUMPS_KEY in result ||
+      (CC && CC.STORAGE_KEY in result) ||
+      (SM && SM.STORAGE_KEY in result)
+    ) {
+      rebuildBindings();
+    }
     if (Number.isFinite(result[km.SCROLL_STEP_KEY]) && result[km.SCROLL_STEP_KEY] > 0) {
       scrollStep = result[km.SCROLL_STEP_KEY];
     }
+    if (km.SCROLLOFF_KEY in result) {
+      const so = parseInt(result[km.SCROLLOFF_KEY], 10);
+      scrolloff = Number.isFinite(so) && so > 0 ? so : 0;
+    }
+    if (km.LINE_NUMBERS_KEY in result) {
+      lineNumbers = km.LINE_NUMBER_STYLES.includes(result[km.LINE_NUMBERS_KEY]) ? result[km.LINE_NUMBERS_KEY] : "off";
+    }
+    if (km.FIND_ACROSS_LINES_KEY in result) findAcrossLines = result[km.FIND_ACROSS_LINES_KEY] === true;
+    if (km.RELATIVE_NUMBER_COLOR_KEY in result) relativeColor = result[km.RELATIVE_NUMBER_COLOR_KEY] || "#f38ba8";
     if (km.SMOOTH_SCROLL_KEY in result) smoothScroll = result[km.SMOOTH_SCROLL_KEY] !== false;
     if (km.HINT_CHARS_KEY in result) {
       // Deduped, lowercase; fewer than 2 distinct characters can't form a
@@ -53,7 +81,7 @@
     }
   }
 
-  applySettings({ [km.KEYMAP_KEY]: undefined });
+  applySettings({ [km.KEYMAP_KEY]: undefined, ...(SM ? { [SM.STORAGE_KEY]: undefined } : {}) });
   const SETTINGS_KEYS = [
     km.ENABLED_KEY,
     km.KEYMAP_KEY,
@@ -61,9 +89,18 @@
     km.SMOOTH_SCROLL_KEY,
     km.HINT_CHARS_KEY,
     km.BARE_TAB_JUMPS_KEY,
-    ...(CC ? [CC.STORAGE_KEY] : [])
+    km.SCROLLOFF_KEY,
+    km.LINE_NUMBERS_KEY,
+    km.FIND_ACROSS_LINES_KEY,
+    km.RELATIVE_NUMBER_COLOR_KEY,
+    ...(CC ? [CC.STORAGE_KEY] : []),
+    ...(SM ? [SM.STORAGE_KEY] : [])
   ];
-  chrome.storage.local.get(SETTINGS_KEYS).then((result) => applySettings({ [km.KEYMAP_KEY]: undefined, ...result }));
+  chrome.storage.local
+    .get(SETTINGS_KEYS)
+    .then((result) =>
+      applySettings({ [km.KEYMAP_KEY]: undefined, ...(SM ? { [SM.STORAGE_KEY]: result[SM.STORAGE_KEY] } : {}), ...result })
+    );
   // Live, same as the site list — toggling this off or rebinding a key
   // shouldn't need every open tab refreshed.
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -355,7 +392,7 @@
   // Element walking — over open shadow roots too, since plenty of sites'
   // real buttons/links live inside web components.
 
-  const OUR_HOST_IDS = new Set(["vimscope-overlay-host"]);
+  const OUR_HOST_IDS = new Set(["vimscope-overlay-host", "vimscope-site-mode-host", "vimscope-elements-host", "vimscope-text-cursor-host"]);
 
   function* walkElements(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
@@ -642,6 +679,11 @@
       // non-secure http://) — the old execCommand route still works from
       // inside a keydown, which counts as a user gesture.
       const previouslyFocused = document.activeElement;
+      // Selecting the textarea drops the page's selection — which may be a
+      // visual-mode selection made since: put it back.
+      const selection = window.getSelection();
+      const ranges = [];
+      for (let i = 0; i < selection.rangeCount; i++) ranges.push(selection.getRangeAt(i).cloneRange());
       const textarea = document.createElement("textarea");
       textarea.value = text;
       textarea.style.position = "fixed";
@@ -651,6 +693,8 @@
       document.execCommand("copy");
       textarea.remove();
       if (previouslyFocused && previouslyFocused.focus) previouslyFocused.focus({ preventScroll: true });
+      selection.removeAllRanges();
+      for (const r of ranges) selection.addRange(r);
     }
     showHud(`${message}: ${text}`);
   }
@@ -769,14 +813,16 @@
   // page. Owns the keyboard until closed, like the panel.
   let elementBrowser = null;
 
-  // filter: "all" | "link" | "media" | "button"; locked: the list stays
-  // on that one kind (browseLinks & co.) instead of Tab cycling (e).
-  function openElementBrowser(filter = "all", locked = false) {
+  // filter: "all" | "link" | "media" | "button" | "input"; locked: the
+  // list stays on that one kind (browseLinks & co.) instead of Tab
+  // cycling (e). source: a site mode's own items instead (site-modes.js).
+  function openElementBrowser(filter = "all", locked = false, source = null) {
     const browser = globalThis.VimscopePageElements;
-    if (elementBrowser || !browser) return;
+    if (!browser || (elementBrowser && !source)) return null;
     panelPending = [];
     hideHud();
-    elementBrowser = browser.open({
+    const handle = browser.open({
+      source,
       filter,
       locked,
       walkElements,
@@ -795,7 +841,49 @@
         return result && result.close ? null : result;
       },
       onClose: () => {
-        elementBrowser = null;
+        if (!source) elementBrowser = null;
+        source?.onClose();
+      }
+    });
+    if (!source) elementBrowser = handle;
+    return handle;
+  }
+
+  // A site mode (site-modes.js) — its key, on one of its sites. Owns the
+  // keyboard until Esc, like the element browser.
+  let siteMode = null;
+
+  // index: a saved mode, or a mode object (walkInputs' built-in one).
+  function startSiteMode(index) {
+    const mode = typeof index === "object" ? index : siteModes[index];
+    if (!SM || !mode || siteMode) return;
+    panelPending = [];
+    hideHud();
+    siteMode = SM.start(mode, {
+      tokenFromEvent: km.tokenFromEvent,
+      resolveMove: (event) => {
+        const result = resolveListMove(event);
+        return result && result.close ? null : result;
+      },
+      simulateClick,
+      copyText: (text) => copyText(text, "Copied"),
+      send,
+      runCommandLine,
+      openList: (source) => openElementBrowser("all", true, source),
+      notify: (text) => showHud(text),
+      startVisual: (root, kind, onExit) => startTextCursor(root, kind, onExit),
+      saveMode:
+        typeof index === "number"
+          ? async (patch) => {
+              const list = await SM.load();
+              if (!list[index] || list[index].name !== mode.name) return;
+              Object.assign(list[index], patch);
+              await chrome.storage.local.set({ [SM.STORAGE_KEY]: list });
+            }
+          : null,
+      onClose: () => {
+        siteMode = null;
+        textCursor?.close();
       }
     });
   }
@@ -1308,6 +1396,8 @@
     selection.setBaseAndExtent(anchor[0], anchor[1], selection.focusNode, selection.focusOffset);
   }
 
+  // The cursor line (the selection's focus end), kept scrolloff lines from
+  // the window's edges — 999 keeps it in the middle.
   function scrollSelectionFocusIntoView() {
     const selection = window.getSelection();
     if (!selection.focusNode) return;
@@ -1315,8 +1405,25 @@
     range.setStart(selection.focusNode, selection.focusOffset);
     let rect = range.getBoundingClientRect();
     const el = selection.focusNode.nodeType === Node.TEXT_NODE ? selection.focusNode.parentElement : selection.focusNode;
-    if (!rect.height && el) rect = el.getBoundingClientRect();
-    if (rect.top < 0 || rect.bottom > innerHeight) el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!rect.height && el) {
+      const rects = range.getClientRects();
+      rect = rects.length ? rects[0] : el.getBoundingClientRect();
+    }
+    if (!scrolloff) {
+      if (rect.top < 0 || rect.bottom > innerHeight) el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return;
+    }
+    const lineH = rect.height || parseFloat(el ? getComputedStyle(el).lineHeight : "") || 20;
+    const margin = Math.min(scrolloff * lineH, (innerHeight - lineH) / 2);
+    let by = 0;
+    if (rect.top < margin) by = rect.top - margin;
+    else if (rect.bottom > innerHeight - margin) by = rect.bottom - (innerHeight - margin);
+    if (Math.abs(by) >= 1) window.scrollBy({ top: by, behavior: "instant" });
+    // Inside a scrolling box the window can't bring it: let the box do it.
+    const after = range.getBoundingClientRect();
+    if (after.height && (after.top < 0 || after.bottom > innerHeight)) {
+      el?.scrollIntoView({ block: scrolloff >= 999 ? "center" : "nearest", inline: "nearest" });
+    }
   }
 
   function visualHud() {
@@ -1337,6 +1444,33 @@
     visual = { line, count: "", pendingG: false };
     if (line) expandToLines();
     visualHud();
+  }
+
+  // A site mode's v / V: text-cursor.js's visual mode inside one item.
+  let textCursor = null;
+  function startTextCursor(root, kind, onExit) {
+    const TC = globalThis.VimscopeTextCursor;
+    if (!TC) return false;
+    textCursor = TC.start({
+      root,
+      mode: kind,
+      scrolloff: () => scrolloff,
+      lineNumbers: () => lineNumbers,
+      findAcrossLines: () => findAcrossLines,
+      relativeColor: () => relativeColor,
+      copyText: (text) => copyText(text, `Copied ${text.length} character${text.length === 1 ? "" : "s"}`),
+      hud: (text) => showHud(text, true),
+      onExit: () => {
+        textCursor = null;
+        hideHud();
+        onExit?.();
+      }
+    });
+    if (!textCursor) {
+      showHud("No text in it to select");
+      return false;
+    }
+    return true;
   }
 
   function exitVisual(collapse = true) {
@@ -1463,7 +1597,9 @@
     browseLinks: () => openElementBrowser("link", true),
     browseMedia: () => openElementBrowser("media", true),
     browseButtons: () => openElementBrowser("button", true),
-    commandLine: () => startCommandLine()
+    browseInputs: () => openElementBrowser("input", true),
+    walkInputs: () => SM && startSiteMode(SM.INPUTS_MODE),
+    commandLine: () => startCommandLine(),
   };
 
   // ---------------------------------------------------------------------
@@ -1484,6 +1620,7 @@
     let isPrefix = false;
     for (const { name, tokens } of bindings) {
       if (tokens.length < seq.length) continue;
+      if (name.startsWith("site:") && !SM.matchesLocation(siteModes[Number(name.slice(5))], location)) continue;
       let same = true;
       for (let i = 0; i < seq.length; i++) {
         if (tokens[i] !== seq[i]) {
@@ -1519,6 +1656,16 @@
     if (elementBrowser) {
       consume(event);
       if (!MODIFIER_KEYS.has(event.key)) elementBrowser.handleKey(event);
+      return true;
+    }
+    if (textCursor) {
+      consume(event);
+      textCursor.handleKey(event);
+      return true;
+    }
+    if (siteMode) {
+      consume(event);
+      if (!MODIFIER_KEYS.has(event.key)) siteMode.handleKey(event);
       return true;
     }
     if (globalThis.VimscopeVomnibar?.isOpen()) {
@@ -1609,6 +1756,7 @@
     pending = [];
     count = "";
     if (match.startsWith("custom:")) runCommandLine(match.slice("custom:".length));
+    else if (match.startsWith("site:")) startSiteMode(Number(match.slice("site:".length)));
     else ACTION_HANDLERS[match](n, event);
     return true;
   }
@@ -1618,7 +1766,7 @@
   // then also keeps the matching keyup/keypress from the page. Insert mode
   // isn't included: passing keys through to the page is its whole point.
   function ownsKeyboard() {
-    return !!(panel || elementBrowser || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
+    return !!(panel || elementBrowser || siteMode || textCursor || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
   }
 
   globalThis.VimscopePageNav = { handleModalKey, handleEditableEscape, hasPending, handleKey, ownsKeyboard };

@@ -503,6 +503,12 @@ async function handleMessage(message, sender) {
     }
     // page-nav.js's F link hints — opened right after the sender tab, in
     // the background, same as Vimium's F (and a middle-click).
+    // A site mode's ? panel: "o" edits the mode's steps here.
+    case "vimscope:open_keybindings": {
+      const hash = /^[\w-]+$/.test(message.hash || "") ? "#" + message.hash : "";
+      await chrome.tabs.create({ url: chrome.runtime.getURL("keybindings.html" + hash), index: sender.tab ? sender.tab.index + 1 : undefined, windowId: sender.tab?.windowId });
+      return { ok: true };
+    }
     case "vimscope:open_background_tab": {
       if (!sender.tab || !message.url) return { ok: false };
       await chrome.tabs.create({
@@ -1637,7 +1643,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "page-nav.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
   try {
     await chrome.tabs.sendMessage(tabId, message);

@@ -23,6 +23,20 @@
   const BARE_TAB_JUMPS_KEY = "vimscopePageNavBareTabJumps";
   const BARE_TAB_JUMP_ACTIONS = ["firstTabBare", "lastTabBare"];
   const DEFAULT_HINT_CHARS = "sadfjklewcmpgh";
+  // Visual mode's scrolloff, in lines, as vim's: keep the cursor line at
+  // least this far from the top / bottom; 999 keeps it centred. 0 (the
+  // default) scrolls only when it goes off screen.
+  const SCROLLOFF_KEY = "vimscopeVisualScrolloff";
+  // Line numbers beside a comment's text in its cursor / visual mode (a
+  // site mode's i, v, V): "off", "number", "relative", or "both" (the two
+  // columns side by side, as tabs mode shows them).
+  const LINE_NUMBERS_KEY = "vimscopeTextLineNumbers";
+  const LINE_NUMBER_STYLES = ["off", "number", "relative", "both"];
+  // f / t / F / T there: false (default) = the cursor's line only, as
+  // vim; true = on through the rest of the text.
+  const FIND_ACROSS_LINES_KEY = "vimscopeTextFindAcrossLines";
+  // Tabs mode's relative-number colour (picker.js), shared.
+  const RELATIVE_NUMBER_COLOR_KEY = "vimscopeRelativeNumberColor";
 
   // Same order keybindings.html lists them in. Defaults are Vimium's own.
   // A binding is a space-separated sequence of keys, each in the same
@@ -41,11 +55,14 @@
     { group: "Scrolling", name: "scrollFarRight", label: "Scroll all the way right", key: "z L" },
     { group: "Links", name: "linkHints", label: "Follow a link (hints)", key: "f" },
     { group: "Links", name: "linkHintsNewTab", label: "Open a link in a new background tab (hints)", key: "F" },
-    { group: "Links", name: "browseElements", label: "List the page's links, media and buttons — Tab cycles All / Links / Media / Buttons", key: "e" },
-    { group: "Links", name: "browseAll", label: "List everything on the page (links, media, buttons) — no cycling", key: "" },
+    { group: "Links", name: "browseElements", label: "List the page's links, media, buttons and inputs — Tab cycles All / Links / Media / Buttons / Inputs", key: "e" },
+    { group: "Links", name: "browseAll", label: "List everything on the page (links, media, buttons, inputs) — no cycling", key: "" },
     { group: "Links", name: "browseLinks", label: "List just the page's links", key: "" },
     { group: "Links", name: "browseMedia", label: "List just the page's videos, audio and images", key: "" },
     { group: "Links", name: "browseButtons", label: "List just the page's buttons", key: "" },
+    { group: "Links", name: "browseInputs", label: "List just the page's input boxes — Enter puts the cursor in one", key: "I" },
+    { group: "Links", name: "walkInputs", label: "Walk the page's input boxes with j / k, no list (outlined on the page) — i, Enter or Space puts the cursor in one", key: "" },
+    { group: "Links", name: "mediaMenu", label: "Settings for the video or audio on the page — speed, captions, quality, volume, the player's own buttons (lf-style columns)", key: "g m" },
     { group: "Links", name: "copyLinkUrl", label: "Copy a link's URL (hints)", key: "y f" },
     { group: "Links", name: "openClipboard", label: "Open the clipboard's URL (or search for its text)", key: "p" },
     { group: "Links", name: "openClipboardNewTab", label: "Open the clipboard's URL in a new tab", key: "P" },
@@ -194,6 +211,11 @@
     BARE_TAB_JUMPS_KEY,
     BARE_TAB_JUMP_ACTIONS,
     DEFAULT_HINT_CHARS,
+    SCROLLOFF_KEY,
+    LINE_NUMBERS_KEY,
+    LINE_NUMBER_STYLES,
+    FIND_ACROSS_LINES_KEY,
+    RELATIVE_NUMBER_COLOR_KEY,
     ACTIONS,
     defaultKeymap,
     resolveKeymap,

@@ -194,6 +194,35 @@
     .cc-ref dt {
       color: #89b4fa;
     }
+    .sm-grid {
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: 6px 10px;
+      margin-top: 8px;
+      align-items: start;
+    }
+    .sm-field {
+      display: contents;
+    }
+    .sm-field > span {
+      font-size: 12px;
+      opacity: 0.7;
+      padding-top: 4px;
+    }
+    .sm-field input,
+    .sm-field textarea {
+      width: 100%;
+      box-sizing: border-box;
+      text-align: left;
+      cursor: text;
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 12px;
+    }
+    .sm-field textarea {
+      min-height: 0;
+      white-space: pre;
+      overflow-x: auto;
+    }
     .cc-ref h3 {
       font-size: 13px;
       margin: 12px 0 2px;
@@ -375,6 +404,42 @@
 
   <hr />
 
+  <h2 id="site-modes">Site modes</h2>
+  <p class="hint">
+    Vim keys for the things a site has lots of: YouTube's comments, Reddit's comments. Press a
+    mode's key on one of its sites and the first one on screen is outlined. <code>j</code> /
+    <code>k</code> walk them (<code>gg</code>, <code>G</code>, <code>Ctrl+d</code>, counts too),
+    and <code>j</code> at the last one scrolls on so the page loads more. The mode's own keys act on
+    the outlined one: like it, reply to it, open its replies. <code>Tab</code> flips to a docked list
+    of them (searchable with <code>/</code>; rows show the <em>list label</em>) and back,
+    <code>y</code> copies it, <code>Esc</code> leaves. Two modes can share a key on different sites.
+  </p>
+  <p class="hint">
+    <strong>items</strong> is a CSS selector for the things to walk. <strong>list label</strong> is
+    a comma list of selectors inside an item whose texts make up its row
+    (<code>@author</code> takes an attribute of the item itself). <strong>actions</strong> go one
+    per line: <code>KEY description: step; step</code>, e.g.
+    <code>l like: click #like-button button</code>. A step's target is searched inside the
+    item, including open shadow roots, skipping anything that belongs to an item nested inside it.
+    <code>A &gt;&gt; B</code> looks for B inside the item's closest A instead, e.g. its comment
+    thread. <code>button:text("Reply")</code> matches by text (<code>:has-text("more repl")</code>: text
+    containing it). Comma-separated targets are tried in turn (old and new Reddit in one mode), and
+    <code>||</code> gives a whole fallback: <code>click a.expand || toggle-attr collapsed</code>. The YouTube and Reddit modes are best guesses at
+    those sites' markup, so if a site changes its markup, fix the selectors here. Your browser's
+    Inspect element shows the current ones.
+  </p>
+  <div id="site-modes-list"></div>
+  <p>
+    <button type="button" id="site-mode-add">Add a site mode</button>
+    <button type="button" id="site-mode-presets">Add back the YouTube / Reddit modes</button>
+  </p>
+  <details class="cc-ref">
+    <summary>Steps you can use</summary>
+    <dl id="site-mode-steps-ref"></dl>
+  </details>
+
+  <hr />
+
   <h2>Sites</h2>
   <p class="hint">
     Turn the page keys (the picker bindings and page navigation above) off on sites with their own single-key shortcuts (YouTube's
@@ -409,6 +474,7 @@
   <script src="page-nav-keymap.js"></script>
   <script src="picker-keymap.js"></script>
   <script src="custom-commands.js"></script>
+  <script src="site-modes.js"></script>
   <script src="keybindings.js"></script>
 </body>
 </html>

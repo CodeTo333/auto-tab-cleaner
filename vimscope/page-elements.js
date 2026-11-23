@@ -10,14 +10,17 @@
   //   gg / G             first / last
   //   Ctrl+d / Ctrl+u    10 rows down / up
   //   /                  fuzzy search (Enter keeps it, Esc clears it)
-  //   Tab / Shift+Tab    cycle All → Links → Media → Buttons (not when
-  //                      opened on one kind — browseLinks / browseMedia /
-  //                      browseButtons / browseAll lock the list to it)
-  //   Enter / l / o      follow the link, press the button, play/pause media
+  //   Tab / Shift+Tab    cycle All → Links → Media → Buttons → Inputs (not
+  //                      when opened on one kind — browseLinks / browseMedia
+  //                      / browseButtons / browseInputs / browseAll lock
+  //                      the list to it)
+  //   Enter / l / o      follow the link, press the button, play/pause
+  //                      media, put the cursor in the input box
   //   Shift+Enter / O    open the link (or image) in a new background tab
   //                      (stays open)
   //   Space              click it and stay open (Space again undoes a
-  //                      like); plays / pauses video and audio
+  //                      like); plays / pauses video and audio; on an
+  //                      input box, the same as Enter
   //   p                  previews on/off (options page too)
   //   m                  mute / unmute media
   //   y                  copy the link's URL
@@ -31,6 +34,8 @@
   //                      the same size. _ full height, | full width, =
   //                      back to the default size and place (options page,
   //                      which can also make it reopen where you left it).
+  //   .                  hide the list (keys keep working, the outline and
+  //                      a small "3/40" tag stay); . again brings it back
   //   a                  auto-fit on/off: reshape around the highlighted
   //                      element so the list never covers it (options too)
   //   q / Esc            close (Esc clears a search first)
@@ -41,6 +46,10 @@
   // things the same way. resolveMove (the same one the ? panel gets) lets
   // remapped page scroll keys move the cursor too.
   //
+  // opts.source swaps the page's links & co. for someone else's items —
+  // site-modes.js's list view (Tab in a site mode): its collect() gives
+  // the rows, its handleKey() sees each key first.
+  //
   // Loaded as a content script (manifest + background.js's executeScript
   // backstop, so it can run twice in one tab — hence the guard).
   if (globalThis.VimscopePageElements) return;
@@ -48,7 +57,7 @@
   const MAX_ITEMS = 3000;
   const HALF_PAGE = 10;
   const RESCAN_THROTTLE_MS = 1000;
-  const FILTERS = ["all", "link", "media", "button"];
+  const FILTERS = ["all", "link", "media", "button", "input"];
   const MARGIN = 12;
   const MIN_WIDTH = 220;
   const MIN_HEIGHT = 100;
@@ -109,8 +118,8 @@
     }
   }
 
-  const FILTER_LABELS = { all: "All", link: "Links", button: "Buttons", media: "Media" };
-  const KIND_LABELS = { link: "link", button: "button", media: "video" };
+  const FILTER_LABELS = { all: "All", link: "Links", button: "Buttons", media: "Media", input: "Inputs" };
+  const KIND_LABELS = { link: "link", button: "button", media: "video", input: "input", item: "" };
   // Virtual list: rows are a fixed height and only the ones in (or near)
   // the list's scroll window exist, so thousands of items cost the same
   // as thirty.
@@ -139,6 +148,23 @@
     "[role=switch]",
     "[role=checkbox]"
   ].join(",");
+
+  // Boxes you can type into (or pick from): text-like inputs, textareas,
+  // selects, contenteditable roots, role=textbox/searchbox.
+  const TEXT_INPUT_TYPES = new Set([
+    "", "text", "search", "email", "url", "tel", "password", "number",
+    "date", "datetime-local", "month", "week", "time"
+  ]);
+
+  function isInputBox(el) {
+    const tag = el.tagName;
+    if (tag === "TEXTAREA" || tag === "SELECT") return !el.readOnly;
+    if (tag === "INPUT") return !el.readOnly && TEXT_INPUT_TYPES.has((el.getAttribute("type") || "").toLowerCase());
+    const ce = el.getAttribute("contenteditable");
+    if (ce !== null && ce !== "false") return !el.parentElement?.isContentEditable;
+    const role = el.getAttribute("role");
+    return role === "textbox" || role === "searchbox";
+  }
 
   const STYLE = `
     .panel {
@@ -172,6 +198,8 @@
     .kind.link { color: #89b4fa; }
     .kind.button { color: #f9e2af; }
     .kind.media { color: #f38ba8; }
+    .kind.input { color: #a6e3a1; }
+    .kind.item { display: none; }
     .on-state { color: #a6e3a1; font-size: 0.85em; }
     .text { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; max-width: 70%; }
     .url { overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; opacity: 0.5; font-size: 0.9em; }
@@ -179,6 +207,13 @@
     .notice { padding: 4px 12px; color: #a6e3a1; border-top: 1px solid #313244; }
     .notice:empty { display: none; }
     .help { padding: 4px 12px; font-size: 0.8em; opacity: 0.45; border-top: 1px solid #313244; }
+    .pill {
+      position: fixed; right: 12px; bottom: 12px; max-width: 45vw; box-sizing: border-box;
+      padding: 3px 10px; border-radius: 6px; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      background: #1e1e2e; color: #cdd6f4; border: 1px solid #45475a; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+      font: 12px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+    .pill .pos { color: #cba6f7; }
     .mark {
       position: fixed; pointer-events: none; border: 2px solid #f9e2af; border-radius: 4px;
       background: rgba(249, 226, 175, 0.15); box-shadow: 0 0 0 2px rgba(30, 30, 46, 0.6);
@@ -215,6 +250,7 @@
   function kindOf(el) {
     const tag = el.tagName;
     if (tag === "VIDEO" || tag === "AUDIO" || tag === "IMG") return "media";
+    if (isInputBox(el)) return "input";
     if (tag === "A" && el.hasAttribute("href")) {
       const href = el.getAttribute("href").trim();
       if (/^javascript:/i.test(href)) return "button";
@@ -237,6 +273,21 @@
         (el.tagName === "VIDEO" ? "video" : "audio");
       return name.slice(0, 150);
     }
+    if (kind === "input") {
+      const labelled = (el.getAttribute("aria-labelledby") || "")
+        .split(/\s+/)
+        .map((id) => id && el.getRootNode().getElementById?.(id)?.textContent)
+        .filter(Boolean)
+        .join(" ");
+      const name =
+        collapse(el.getAttribute("aria-label")) ||
+        collapse(labelled) ||
+        collapse(el.labels?.[0]?.innerText) ||
+        collapse(el.getAttribute("placeholder") || el.getAttribute("aria-placeholder")) ||
+        collapse(el.title) ||
+        collapse(el.getAttribute("name"));
+      return (name || (el.tagName === "SELECT" ? "(dropdown)" : "(text box)")).slice(0, 150);
+    }
     const text =
       collapse(el.getAttribute("aria-label")) ||
       collapse(el.innerText) ||
@@ -244,13 +295,102 @@
       collapse(el.title) ||
       collapse(el.querySelector?.("img[alt]")?.alt) ||
       collapse(el.querySelector?.("[title]")?.title);
-    return text.slice(0, 200);
+    if (text) return text.slice(0, 200);
+    // An icon-only button: whatever it shows when hovered, as a backup.
+    const hint = hoverHint(el);
+    return hint ? `(icon) ${hint}`.slice(0, 200) : "";
+  }
+
+  // What an icon-only button calls itself somewhere other than its
+  // aria-label / visible text: its tooltip, hidden text (a label that only
+  // shows at wider sizes), an SVG <title>, a labelled wrapper, a tooltip
+  // element next to it, or — last — its own or its component's name.
+  const TOOLTIP_ATTRS = [
+    "data-tooltip", "data-tooltip-text", "data-tooltip-title", "data-title-no-tooltip", "data-title",
+    "data-original-title", "data-tip", "data-label", "tooltip", "aria-description", "title"
+  ];
+  function hoverHint(el) {
+    const attrOf = (node) => {
+      for (const a of TOOLTIP_ATTRS) {
+        const v = collapse(node.getAttribute?.(a));
+        if (v) return v;
+      }
+      return "";
+    };
+    const own = attrOf(el);
+    if (own) return own;
+    const described = (el.getAttribute("aria-describedby") || "")
+      .split(/\s+/)
+      .map((id) => id && el.getRootNode().getElementById?.(id)?.textContent)
+      .filter(Boolean)
+      .join(" ");
+    if (collapse(described)) return collapse(described).slice(0, 80);
+    const hidden = collapse(el.textContent);
+    if (hidden && hidden.length <= 60) return hidden;
+    const svgTitle = collapse(el.querySelector?.("svg title")?.textContent);
+    if (svgTitle) return svgTitle;
+    for (const child of el.querySelectorAll?.("[aria-label], [title], [data-tooltip], [data-title-no-tooltip]") || []) {
+      const v = collapse(child.getAttribute("aria-label")) || attrOf(child);
+      if (v) return v;
+    }
+    // Up a few wrappers: a labelled one, or a tooltip element beside it
+    // (YouTube's tp-yt-paper-tooltip, role=tooltip).
+    let node = el;
+    for (let depth = 0; depth < 4 && node; depth++) {
+      const parent = node.parentElement || node.getRootNode()?.host;
+      if (!parent || parent === document.body) break;
+      const v = collapse(parent.getAttribute("aria-label")) || attrOf(parent);
+      if (v) return v;
+      for (const tip of parent.querySelectorAll(":scope > tp-yt-paper-tooltip, :scope > [role=tooltip], :scope > yt-tooltip")) {
+        const t = collapse(tip.textContent);
+        if (t && t.length <= 80) return t;
+      }
+      node = parent;
+    }
+    // Its component's or its own name: ytd-download-button-renderer →
+    // "download".
+    for (let n = el, depth = 0; n && depth < 5; n = n.parentElement, depth++) {
+      const name = humanName(n);
+      if (name) return name;
+    }
+    return "";
+  }
+
+  const NAME_NOISE = /^(ytd|yt|tp|paper|button|btn|renderer|view|model|shape|icon|wrapper|container|inner|outer|default|next|spec|style|svg|el|component|c|js|ui)$/;
+  function humanName(n) {
+    const from = [];
+    if (n.tagName.includes("-")) from.push(n.tagName.toLowerCase());
+    if (n.id && !/\d{3}/.test(n.id)) from.push(n.id);
+    for (const raw of from) {
+      const words = raw
+        .replace(/([a-z])([A-Z])/g, "$1 $2")
+        .toLowerCase()
+        .split(/[-_\s]+/)
+        .filter((w) => w && !NAME_NOISE.test(w) && !/^\d+$/.test(w));
+      if (words.length && words.length <= 3) return words.join(" ");
+    }
+    return "";
   }
 
   // Toggle buttons say whether they're on (a YouTube like, a checkbox),
   // so a Space-click shows its result in the row.
   function isOn(el) {
     return el.getAttribute?.("aria-pressed") === "true" || el.getAttribute?.("aria-checked") === "true";
+  }
+
+  // What's in an input box, for the row's right-hand column.
+  function inputValue(el) {
+    if (el.tagName === "SELECT") return collapse(el.selectedOptions?.[0]?.textContent);
+    if (el.tagName === "INPUT" && el.type === "password") return el.value ? "••••••" : "";
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return collapse(el.value).slice(0, 120);
+    return collapse(el.innerText).slice(0, 120);
+  }
+
+  function inputTag(el) {
+    if (el.tagName === "SELECT") return "select";
+    if (el.tagName === "TEXTAREA" || el.isContentEditable) return "text";
+    if (el.tagName === "INPUT") return (el.getAttribute("type") || "text").toLowerCase().slice(0, 8);
+    return "input";
   }
 
   function mediaTag(el) {
@@ -310,14 +450,20 @@
       out = document.createElement("img");
       out.src = src.currentSrc || src.src;
       out.alt = "";
-    } else if (tag === "input") {
+    } else if (tag === "input" || tag === "select") {
+      // Never a password's real value; a select shows only its choice.
       out = document.createElement("span");
-      out.textContent = src.value;
+      out.textContent =
+        tag === "select"
+          ? src.selectedOptions?.[0]?.textContent || ""
+          : src.type === "password"
+            ? "•".repeat(Math.min(src.value.length, 12))
+            : src.value || src.placeholder || "";
     } else {
       out = document.createElement(cs.display.startsWith("inline") ? "span" : "div");
     }
     for (const prop of svg ? SVG_PROPS : MINI_PROPS) out.style.setProperty(prop, cs.getPropertyValue(prop));
-    if (tag === "img" || tag === "input") return out;
+    if (tag === "img" || tag === "input" || tag === "select") return out;
     const children =
       tag === "slot" ? src.assignedNodes({ flatten: true }) : src.shadowRoot ? src.shadowRoot.childNodes : src.childNodes;
     for (const child of children) {
@@ -389,7 +535,7 @@
       return el.poster ? thumbImg(el.poster) : null;
     }
     if (el.tagName === "IMG") return thumbImg(el.currentSrc || el.src);
-    if (kind === "button") return miniOf(el);
+    if (kind === "button" || kind === "input") return miniOf(el);
     if (kind === "link") {
       // Thumbnail links (a video's picture): the picture itself.
       const img = el.querySelector("img");
@@ -408,7 +554,7 @@
   }
 
   // opts: { walkElements, isVisibleBox, simulateClick, copyText, send,
-  //         fuzzyScore, resolveMove, onClose }
+  //         fuzzyScore, resolveMove, onClose, source? }
   function open(opts) {
     const host = document.createElement("div");
     host.id = "vimscope-elements-host";
@@ -433,12 +579,18 @@
     noticeEl.className = "notice";
     const helpEl = document.createElement("div");
     helpEl.className = "help";
-    helpEl.textContent =
-      "Enter open · Space click (stays open) · ⇧Enter/O new tab · y copy · / search · " +
-      (opts.locked ? "" : "Tab filter · ") +
-      "r rescan · HJKL dock · _ | full · = reset · a fit · p previews · q close";
+    const source = opts.source || null;
+    helpEl.textContent = source
+      ? source.help || "/ search · q close"
+      : "Enter open · Space click (stays open) · ⇧Enter/O new tab · y copy · / search · " +
+        (opts.locked ? "" : "Tab filter · ") +
+        "s media settings · n/N next/prev · r rescan · . hide · HJKL dock · _ | full · = reset · a fit · p previews · q close";
     panelEl.append(headerEl, searchEl, listEl, noticeEl, helpEl);
-    shadow.append(style, mark, panelEl);
+    // Shown instead of the list while it's hidden with "."
+    const pillEl = document.createElement("div");
+    pillEl.className = "pill";
+    pillEl.style.display = "none";
+    shadow.append(style, mark, panelEl, pillEl);
     document.documentElement.append(host);
 
     const ui = {
@@ -446,10 +598,11 @@
       items: [], // { el, kind, text, url }
       visible: [], // indexes into items, in display order
       cursor: 0, // position in visible
-      filter: FILTERS.includes(opts.filter) ? opts.filter : "all",
-      locked: !!opts.locked,
+      filter: !source && FILTERS.includes(opts.filter) ? opts.filter : "all",
+      locked: !!opts.locked || !!source,
       query: "",
       searching: false,
+      hidden: false,
       pendingG: false,
       count: "",
       dirty: false,
@@ -459,6 +612,7 @@
     };
 
     function collect() {
+      if (source) return source.collect().slice(0, MAX_ITEMS);
       const items = [];
       const included = new Set();
       for (const el of opts.walkElements(document.documentElement)) {
@@ -539,6 +693,7 @@
 
     function rowLabel(item) {
       if (item.kind === "media" && item.el.tagName !== "IMG") return `${item.text} — ${mediaState(item.el)}`;
+      if (item.kind === "item") return item.text || "(no text)";
       return item.text || (item.kind === "button" ? "(icon)" : "(no text)");
     }
 
@@ -569,7 +724,8 @@
       row.style.top = `${pos * ROW_H}px`;
       const kind = document.createElement("span");
       kind.className = `kind ${item.kind}`;
-      kind.textContent = item.kind === "media" ? mediaTag(item.el) : KIND_LABELS[item.kind];
+      kind.textContent =
+        item.kind === "media" ? mediaTag(item.el) : item.kind === "input" ? inputTag(item.el) : KIND_LABELS[item.kind];
       const preview = document.createElement("span");
       preview.className = "preview";
       if (settings.previews) fillPreview(item, preview);
@@ -585,7 +741,7 @@
       }
       const url = document.createElement("span");
       url.className = "url";
-      url.textContent = item.kind === "link" ? shortUrl(item.url) : "";
+      url.textContent = item.kind === "link" ? shortUrl(item.url) : item.kind === "input" ? inputValue(item.el) : "";
       parts.push(url);
       row.append(...parts);
       row.addEventListener("mousedown", (event) => {
@@ -617,7 +773,11 @@
     function buildRows() {
       spacer.style.height = `${ui.visible.length * ROW_H}px`;
       emptyEl.style.display = ui.visible.length ? "none" : "";
-      emptyEl.textContent = ui.items.length ? "No matches" : "No links, buttons or media on this page yet";
+      emptyEl.textContent = ui.items.length
+        ? "No matches"
+        : source
+          ? source.emptyText || "Nothing here yet"
+          : "No links, buttons, media or inputs on this page yet";
       scrollRowIntoView();
       renderWindow();
       paintHeader();
@@ -685,21 +845,28 @@
     }, 500);
 
     function paintHeader() {
-      const counts = { all: ui.items.length, link: 0, button: 0, media: 0 };
+      const counts = { all: ui.items.length, link: 0, button: 0, media: 0, input: 0, item: 0 };
       for (const item of ui.items) counts[item.kind]++;
       const title = document.createElement("span");
       title.className = "title";
-      title.textContent = "Page elements";
+      title.textContent = source ? source.title : "Page elements";
       const filters = (ui.locked ? [ui.filter] : FILTERS).map((f) => {
         const span = document.createElement("span");
         span.className = "filter" + (f === ui.filter ? " on" : "");
-        span.textContent = `${FILTER_LABELS[f]} ${counts[f]}`;
+        span.textContent = source ? `${counts.all} ${source.countLabel || "items"}` : `${FILTER_LABELS[f]} ${counts[f]}`;
         return span;
       });
       const position = document.createElement("span");
       position.className = "filter";
       position.textContent = ui.visible.length ? `${ui.cursor + 1}/${ui.visible.length}` : "0/0";
       headerEl.replaceChildren(title, ...filters, position);
+      if (ui.hidden) {
+        const item = current();
+        const pos = document.createElement("span");
+        pos.className = "pos";
+        pos.textContent = `${position.textContent} `;
+        pillEl.replaceChildren(pos, document.createTextNode(`${item ? rowLabel(item) : ""} · . shows the list`));
+      }
       searchEl.style.display = ui.searching || ui.query ? "" : "none";
       searchEl.textContent = "/" + ui.query;
       if (ui.searching) {
@@ -740,7 +907,8 @@
     // know why.
     function placeMark() {
       const item = current();
-      const r = item && item.el.isConnected ? item.el.getBoundingClientRect() : null;
+      const r =
+        item && item.el.isConnected ? (source && source.rectOf ? source.rectOf(item.el) : item.el.getBoundingClientRect()) : null;
       if (r && (r.width || r.height)) {
         mark.style.display = "block";
         mark.style.left = `${r.left - 3}px`;
@@ -820,6 +988,7 @@
         return;
       }
       if (el.tagName === "VIDEO" || el.tagName === "AUDIO") return toggleMedia(el);
+      if (kind === "input") return focusInput(el);
       if (newTab) {
         const url = kind === "link" ? el.href : el.tagName === "IMG" ? el.currentSrc || el.src : "";
         if (/^(https?|file|ftp):/.test(url)) {
@@ -846,6 +1015,7 @@
         return;
       }
       if (el.tagName === "VIDEO" || el.tagName === "AUDIO") return toggleMedia(el);
+      if (item.kind === "input") return focusInput(el);
       opts.simulateClick(el);
       notice(`Clicked ${item.text ? `"${item.text.slice(0, 60)}"` : "it"} — Space again to click it again`);
       // Give the page a moment to update the button (pressed state, label).
@@ -854,8 +1024,38 @@
       }, 250);
     }
 
+    // An input box: close, then put the cursor at the end of what's
+    // there, so typing carries on (a select opens its options instead).
+    function focusInput(el) {
+      close();
+      el.focus({ preventScroll: true });
+      try {
+        if (el.tagName === "SELECT") el.showPicker?.();
+        else if (typeof el.setSelectionRange === "function" && /^(text|search|url|tel|password|)$/.test(el.type || "")) {
+          el.setSelectionRange(el.value.length, el.value.length);
+        } else if (el.tagName === "TEXTAREA") el.setSelectionRange(el.value.length, el.value.length);
+        else if (el.isContentEditable) {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+      } catch {
+        // showPicker without a user gesture, or an input type without a
+        // caret: focused is enough.
+      }
+    }
+
     function copyUrl() {
       const item = current();
+      if (item && item.kind === "input") {
+        const value = inputValue(item.el);
+        if (!value) return notice("It's empty");
+        opts.copyText(value, "Copied");
+        return notice(`Copied ${value.length} characters`);
+      }
       if (!item || !item.url) return notice("Nothing to copy here");
       opts.copyText(item.url, "Copied");
       notice(`Copied ${item.url}`);
@@ -872,6 +1072,7 @@
     }
 
     function cycleFilter(step) {
+      if (source) return;
       if (ui.locked) return notice(`Showing ${FILTER_LABELS[ui.filter].toLowerCase()} only — e lists everything and cycles`);
       const at = FILTERS.indexOf(ui.filter);
       ui.filter = FILTERS[(at + step + FILTERS.length) % FILTERS.length];
@@ -942,6 +1143,7 @@
         if (ui.query) return setQuery("");
         return close();
       }
+      if (source && source.handleKey(event, current())) return;
       if (plain && k === "q") return close();
       if (k === "ArrowDown" || (plain && k === "j") || (ctrl && (k === "n" || k === "j"))) return move(n);
       if (k === "ArrowUp" || (plain && k === "k") || (ctrl && (k === "p" || k === "k"))) return move(-n);
@@ -955,10 +1157,17 @@
         ui.pendingG = true;
         return;
       }
+      // n / N: the next / previous one, round the ends.
+      if (plain && (k === "n" || k === "N") && ui.visible.length) {
+        const len = ui.visible.length;
+        return setCursor((((ui.cursor + (k === "n" ? n : -n)) % len) + len) % len);
+      }
       if (plain && k === "/") {
+        if (ui.hidden) toggleHidden();
         ui.searching = true;
         return paintHeader();
       }
+      if (plain && k === ".") return toggleHidden();
       if (k === "Tab") return cycleFilter(event.shiftKey ? -1 : 1);
       if (k === "Enter") return activate(event.shiftKey);
       if (plain && (k === "l" || k === "o")) return activate(false);
@@ -997,6 +1206,18 @@
       if (result.to === "top") return setCursor(0);
       if (result.to === "bottom") return setCursor(ui.visible.length - 1);
       if (result.delta) move(result.delta * n);
+    }
+
+    // "." — the list out of the way (the outline and keys stay), and back.
+    function toggleHidden() {
+      ui.hidden = !ui.hidden;
+      panelEl.style.display = ui.hidden ? "none" : "";
+      pillEl.style.display = ui.hidden ? "" : "none";
+      if (!ui.hidden) {
+        lastPanelHeight = -1;
+        applyDock();
+      }
+      paintHeader();
     }
 
     // The viewport without its scrollbars — what position: fixed lays out in.
@@ -1132,7 +1353,8 @@
     ui.items = collect();
     ui.lastScan = Date.now();
     applyFilter(null);
-    const firstOnScreen = ui.visible.findIndex((i) => ui.items[i].el.getBoundingClientRect().bottom > 0);
+    const startAt = source && source.startEl ? ui.visible.findIndex((i) => ui.items[i].el === source.startEl) : -1;
+    const firstOnScreen = startAt >= 0 ? startAt : ui.visible.findIndex((i) => ui.items[i].el.getBoundingClientRect().bottom > 0);
     ui.cursor = Math.max(0, firstOnScreen);
     applyDock();
     paintCursor(false);
@@ -1142,6 +1364,12 @@
       handleKey,
       close,
       rescan,
+      notice,
+      refresh: () => {
+        if (ui.closed) return;
+        rescan();
+        refreshRow();
+      },
       isOpen: () => !ui.closed,
       // For tests.
       get items() {
@@ -1153,6 +1381,9 @@
       get filter() {
         return ui.filter;
       },
+      get hidden() {
+        return ui.hidden;
+      },
       get panelRect() {
         return panelEl.getBoundingClientRect();
       },
@@ -1162,5 +1393,5 @@
     };
   }
 
-  globalThis.VimscopePageElements = { open };
+  globalThis.VimscopePageElements = { open, labelOf, hoverHint };
 })();

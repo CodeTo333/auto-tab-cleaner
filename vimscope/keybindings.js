@@ -594,7 +594,12 @@ function renderAllCustomStatuses() {
   customListEl.querySelectorAll(".cc-card").forEach((card, i) => renderCustomStatus(card, customState[i]));
 }
 
-function attachCustomKeyRecorder(command, input) {
+// after: what to do once the key changes (save + re-check); site modes
+// reuse this with their own.
+function attachCustomKeyRecorder(command, input, after = () => {
+  saveCustomCommands();
+  renderAllCustomStatuses();
+}) {
   let recorded = [];
   let commitTimer = null;
   const show = () => (input.value = command.key || "(no key)");
@@ -604,8 +609,7 @@ function attachCustomKeyRecorder(command, input) {
     command.key = recorded.join(" ");
     recorded = [];
     show();
-    saveCustomCommands();
-    renderAllCustomStatuses();
+    after();
   }
   input.addEventListener("focus", () => {
     recorded = [];
@@ -633,8 +637,7 @@ function attachCustomKeyRecorder(command, input) {
     if ((event.key === "Backspace" || event.key === "Delete") && !recorded.length) {
       command.key = "";
       show();
-      saveCustomCommands();
-      renderAllCustomStatuses();
+      after();
       return;
     }
     recorded.push(pageNavKeymap.tokenFromEvent(event));
@@ -742,5 +745,219 @@ if (customCommands) {
     if (customListEl.contains(document.activeElement)) return;
     customState = customCommands.normalize(changes[customCommands.STORAGE_KEY].newValue);
     renderCustomCommands();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Site modes (site-modes.js): cards like the custom commands', one per
+// mode — name, key, sites, items, label, view, actions — saved as you type.
+const siteModes = globalThis.VimscopeSiteModes;
+const siteModeListEl = document.getElementById("site-modes-list");
+let siteModeState = [];
+let siteModeSaveTimer = null;
+let siteModeSaving = false;
+
+function saveSiteModes() {
+  clearTimeout(siteModeSaveTimer);
+  siteModeSaveTimer = setTimeout(() => {
+    siteModeSaving = true;
+    chrome.storage.local
+      .set({ [siteModes.STORAGE_KEY]: siteModeState.map((m) => siteModes.clean(m)) })
+      .finally(() => setTimeout(() => (siteModeSaving = false), 50));
+  }, 300);
+}
+
+function renderSiteModeStatus(card, mode) {
+  const status = card.querySelector(".cc-status");
+  const errors = siteModes.modeErrors(siteModes.clean(mode));
+  const clash = siteModeState.find(
+    (m) => m !== mode && m.key && m.key === mode.key && m.sites.trim() === mode.sites.trim()
+  );
+  if (clash) errors.push(`same key and sites as "${clash.name}" — only the first runs`);
+  if (errors.length) {
+    status.className = "cc-status bad";
+    status.textContent = errors.join(" · ");
+    return;
+  }
+  const n = siteModes.parseActions(mode.actions).actions.length;
+  const sites = VimscopeSiteMatch.parseSiteList(mode.sites);
+  status.className = "cc-status ok";
+  status.textContent =
+    `✓ ${n} action${n === 1 ? "" : "s"}` +
+    (mode.key ? ` — press ${mode.key} on ${sites.join(", ")}` : " — give it a key to use it");
+}
+
+function renderAllSiteModeStatuses() {
+  siteModeListEl.querySelectorAll(".cc-card").forEach((card, i) => renderSiteModeStatus(card, siteModeState[i]));
+}
+
+function siteModeField(card, mode, field, { label, textarea = false, placeholder = "", rows = 2 }) {
+  const wrap = document.createElement("label");
+  wrap.className = "sm-field";
+  const caption = document.createElement("span");
+  caption.textContent = label;
+  const input = document.createElement(textarea ? "textarea" : "input");
+  if (!textarea) input.type = "text";
+  else {
+    input.rows = rows;
+    input.wrap = "off";
+  }
+  input.spellcheck = false;
+  input.autocomplete = "off";
+  input.placeholder = placeholder;
+  input.value = mode[field];
+  input.addEventListener("input", () => {
+    mode[field] = input.value;
+    saveSiteModes();
+    renderSiteModeStatus(card, mode);
+  });
+  wrap.append(caption, input);
+  return wrap;
+}
+
+function buildSiteModeCard(mode) {
+  const card = document.createElement("div");
+  card.className = "cc-card";
+  const head = document.createElement("div");
+  head.className = "cc-head";
+  const name = document.createElement("input");
+  name.type = "text";
+  name.className = "cc-name";
+  name.placeholder = "name";
+  name.spellcheck = false;
+  name.value = mode.name;
+  name.addEventListener("input", () => {
+    mode.name = name.value;
+    saveSiteModes();
+    renderSiteModeStatus(card, mode);
+  });
+  const keyLabel = document.createElement("span");
+  keyLabel.textContent = "key:";
+  const key = document.createElement("input");
+  key.type = "text";
+  key.readOnly = true;
+  key.title = "Click, then type a key or key sequence · Backspace clears · Escape cancels";
+  attachCustomKeyRecorder(mode, key, () => {
+    saveSiteModes();
+    renderAllSiteModeStatuses();
+  });
+  const viewLabel = document.createElement("span");
+  viewLabel.textContent = "opens as:";
+  const view = document.createElement("select");
+  for (const [value, text] of [["page", "outline on the page"], ["list", "list"]]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    view.append(option);
+  }
+  view.value = mode.view;
+  view.addEventListener("change", () => {
+    mode.view = view.value;
+    saveSiteModes();
+  });
+  const startLabel = document.createElement("span");
+  startLabel.textContent = "starts on:";
+  const start = document.createElement("select");
+  start.title = "Which one is outlined when you press the key again on the same page";
+  for (const [value, text] of [["last", "the one you were last on"], ["middle", "the one nearest the middle"]]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    start.append(option);
+  }
+  start.value = mode.start;
+  start.addEventListener("change", () => {
+    mode.start = start.value;
+    saveSiteModes();
+  });
+  const afterLabel = document.createElement("span");
+  afterLabel.textContent = "after loading more:";
+  const after = document.createElement("select");
+  after.title = 'Where the outline goes when you press e / x on a "N more replies" or "View more comments" button';
+  for (const [value, text] of [["above", "the one just above (at once)"], ["first", "the first one it loads"]]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    after.append(option);
+  }
+  after.value = mode.afterLoad;
+  after.addEventListener("change", () => {
+    mode.afterLoad = after.value;
+    saveSiteModes();
+  });
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "Delete";
+  remove.addEventListener("click", () => {
+    siteModeState = siteModeState.filter((m) => m !== mode);
+    card.remove();
+    saveSiteModes();
+    renderAllSiteModeStatuses();
+  });
+  head.append(name, keyLabel, key, viewLabel, view, startLabel, start, afterLabel, after, remove);
+  const grid = document.createElement("div");
+  grid.className = "sm-grid";
+  grid.append(
+    siteModeField(card, mode, "sites", { label: "sites", textarea: true, placeholder: "youtube.com/watch", rows: Math.max(2, mode.sites.split("\n").length) }),
+    siteModeField(card, mode, "items", { label: "items", placeholder: "ytd-comment-view-model" }),
+    siteModeField(card, mode, "label", { label: "list label", placeholder: "#author-text, #content-text  (empty = the item's text)" }),
+    siteModeField(card, mode, "thread", { label: "thread", placeholder: "ytd-comment-thread-renderer  (for { and }; empty = the item and what's nested in it)" }),
+    siteModeField(card, mode, "actions", {
+      label: "actions",
+      textarea: true,
+      rows: Math.max(3, mode.actions.split("\n").length + 1),
+      placeholder: "l like: click #like-button button\nr reply: type #reply-button-end button"
+    })
+  );
+  const status = document.createElement("div");
+  status.className = "cc-status";
+  card.append(head, grid, status);
+  return card;
+}
+
+function renderSiteModes() {
+  siteModeListEl.replaceChildren(...siteModeState.map(buildSiteModeCard));
+  renderAllSiteModeStatuses();
+}
+
+function renderSiteModeReference() {
+  const dl = document.getElementById("site-mode-steps-ref");
+  for (const [verb, help] of Object.entries(siteModes.VERBS)) {
+    const dt = document.createElement("dt");
+    dt.textContent = verb + (verb === "wait" ? " <ms>" : verb === "run" ? " <command>" : " [target]");
+    const dd = document.createElement("dd");
+    dd.style.margin = "0";
+    dd.textContent = help;
+    dl.append(dt, dd);
+  }
+}
+
+if (siteModes && siteModeListEl) {
+  renderSiteModeReference();
+  document.getElementById("site-mode-add").addEventListener("click", () => {
+    const mode = siteModes.clean({ view: "page" });
+    siteModeState.push(mode);
+    const card = buildSiteModeCard(mode);
+    siteModeListEl.append(card);
+    renderAllSiteModeStatuses();
+    card.querySelector(".cc-name").focus();
+  });
+  document.getElementById("site-mode-presets").addEventListener("click", () => {
+    const have = new Set(siteModeState.map((m) => m.name));
+    const missing = siteModes.PRESETS.filter((p) => !have.has(p.name)).map((p) => siteModes.clean(p));
+    if (!missing.length) return;
+    siteModeState.push(...missing);
+    renderSiteModes();
+    saveSiteModes();
+  });
+  siteModes.load().then((list) => {
+    siteModeState = list;
+    renderSiteModes();
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[siteModes.STORAGE_KEY] || siteModeSaving) return;
+    if (siteModeListEl.contains(document.activeElement)) return;
+    siteModeState = siteModes.normalize(changes[siteModes.STORAGE_KEY].newValue);
+    renderSiteModes();
   });
 }

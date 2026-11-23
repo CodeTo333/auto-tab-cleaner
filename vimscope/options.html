@@ -616,6 +616,26 @@
   </label>
 
   <label class="row">
+    <span>Visual mode scrolloff (lines; 999 keeps the cursor line centred, 0 scrolls only at the edge):</span>
+    <input type="number" id="page-nav-scrolloff" min="0" max="999" />
+  </label>
+
+  <label class="row">
+    <span>Line numbers in a comment's cursor / visual mode (a site mode's <code>i</code>, <code>v</code>, <code>V</code>):</span>
+    <select id="page-nav-line-numbers">
+      <option value="off">Off</option>
+      <option value="number">Numbers (vim's number)</option>
+      <option value="relative">Relative (vim's relativenumber)</option>
+      <option value="both">Both (relative and numbers side by side, as in tabs mode)</option>
+    </select>
+  </label>
+
+  <label>
+    <input type="checkbox" id="page-nav-find-across-lines" />
+    <span>There, <code>f</code> / <code>t</code> / <code>F</code> / <code>T</code> go on to the next lines (off: the cursor's line only, as vim)</span>
+  </label>
+
+  <label class="row">
     <span>Scrolling style:</span>
     <select id="page-nav-scroll-style">
       <option value="smooth">Smooth (Vimium-style)</option>

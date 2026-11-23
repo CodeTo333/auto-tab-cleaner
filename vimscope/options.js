@@ -525,6 +525,33 @@ pageNavEnabledCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [pageNavKeymap.ENABLED_KEY]: pageNavEnabledCheckbox.checked });
 });
 
+const pageNavScrolloffInput = document.getElementById("page-nav-scrolloff");
+chrome.storage.local.get(pageNavKeymap.SCROLLOFF_KEY).then((result) => {
+  const so = parseInt(result[pageNavKeymap.SCROLLOFF_KEY], 10);
+  pageNavScrolloffInput.value = Number.isFinite(so) && so > 0 ? so : 0;
+});
+pageNavScrolloffInput.addEventListener("change", () => {
+  const so = Math.max(0, Math.min(999, parseInt(pageNavScrolloffInput.value, 10) || 0));
+  pageNavScrolloffInput.value = so;
+  chrome.storage.local.set({ [pageNavKeymap.SCROLLOFF_KEY]: so });
+});
+
+const pageNavLineNumbersSelect = document.getElementById("page-nav-line-numbers");
+chrome.storage.local.get(pageNavKeymap.LINE_NUMBERS_KEY).then((result) => {
+  const v = result[pageNavKeymap.LINE_NUMBERS_KEY];
+  pageNavLineNumbersSelect.value = pageNavKeymap.LINE_NUMBER_STYLES.includes(v) ? v : "off";
+});
+const pageNavFindAcrossInput = document.getElementById("page-nav-find-across-lines");
+chrome.storage.local.get(pageNavKeymap.FIND_ACROSS_LINES_KEY).then((result) => {
+  pageNavFindAcrossInput.checked = result[pageNavKeymap.FIND_ACROSS_LINES_KEY] === true;
+});
+pageNavFindAcrossInput.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.FIND_ACROSS_LINES_KEY]: pageNavFindAcrossInput.checked });
+});
+pageNavLineNumbersSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.LINE_NUMBERS_KEY]: pageNavLineNumbersSelect.value });
+});
+
 pageNavScrollStepInput.addEventListener("change", () => {
   const n = parseInt(pageNavScrollStepInput.value, 10);
   if (Number.isFinite(n) && n > 0) {
