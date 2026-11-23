@@ -437,29 +437,136 @@ window.VimscopePicker = (function () {
     };
   }
 
-  // Lightweight fzf-style fuzzy subsequence scorer: query chars must appear
-  // in order in the haystack (case-insensitive), contiguous runs score
-  // increasingly higher, a gap resets the run. Returns null (no match) if
-  // the query isn't a subsequence of the haystack at all.
+  // fzf-style scorer. The query splits on spaces into terms; every term
+  // must match (so "reddit hammer" finds the hammer thread) and the scores
+  // add up. Each term lands in one of three tiers, so a better kind of
+  // match always outranks a worse one no matter how long the text is:
+  //   3000+  the term is inside a site's hostname ("reddit" → reddit.com),
+  //          including a suspended tab's real site (lazy.html?target=…)
+  //   2000+  the term appears as-is anywhere else (title, path)
+  //   <1000  the term's letters appear in order but scattered
+  // The scattered tier tries every place the first letter occurs and keeps
+  // the best run of letters, not just the leftmost one, so a stray "r" early
+  // in a title can't hide "reddit" later in the URL.
   function fuzzyScore(query, haystack) {
-    const q = query.toLowerCase();
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) return 0;
     const h = haystack.toLowerCase();
-    let qi = 0;
-    let run = 0;
-    let score = 0;
-    let firstMatch = -1;
-    for (let hi = 0; hi < h.length && qi < q.length; hi++) {
-      if (h[hi] === q[qi]) {
-        if (firstMatch === -1) firstMatch = hi;
-        run += 1;
-        score += 1 + run;
-        qi += 1;
-      } else {
-        run = 0;
+    const hosts = hostsIn(h);
+    let total = 0;
+    for (const term of terms) {
+      const score = termScore(term, h, hosts);
+      if (score === null) return null;
+      total += score;
+    }
+    return total;
+  }
+
+  // Hostnames in the text (minus www.), plus the site a URL points on to
+  // through a target=/url= parameter — how tab suspenders park a tab.
+  function hostsIn(h) {
+    const hosts = [];
+    const add = (url) => {
+      const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#\s:]+)/.exec(url);
+      if (m) hosts.push(m[1].replace(/^www\./, ""));
+    };
+    for (const m of h.matchAll(/[a-z][a-z0-9+.-]*:\/\/[^\s]+/g)) {
+      add(m[0]);
+      for (const p of m[0].matchAll(/[?&](?:target|url|uri|u)=([^&#\s]+)/g)) {
+        try { add(decodeURIComponent(p[1])); } catch (err) {}
       }
     }
-    if (qi < q.length) return null;
-    return score - firstMatch * 0.1;
+    return hosts;
+  }
+
+  function termScore(q, h, hosts) {
+    for (const host of hosts) {
+      const at = host.indexOf(q);
+      if (at === -1) continue;
+      // The start of a name part (reddit.com, old.reddit.com) beats the middle.
+      const atStart = at === 0 || host[at - 1] === ".";
+      return 3000 + (atStart ? 100 : 0) - at;
+    }
+    const at = h.indexOf(q);
+    if (at !== -1) {
+      const atWord = at === 0 || /[^a-z0-9]/.test(h[at - 1]);
+      return 2000 + (atWord ? 100 : 0) - Math.min(at, 999) * 0.1;
+    }
+    let best = null;
+    let tries = 0;
+    for (let s = h.indexOf(q[0]); s !== -1 && tries < 50; s = h.indexOf(q[0], s + 1), tries++) {
+      let qi = 0;
+      let run = 0;
+      let score = 0;
+      for (let hi = s; hi < h.length && qi < q.length; hi++) {
+        if (h[hi] === q[qi]) {
+          run += 1;
+          score += 1 + run;
+          qi += 1;
+        } else {
+          run = 0;
+        }
+      }
+      if (qi < q.length) break; // later starts can't match either
+      score -= s * 0.01;
+      if (best === null || score > best) best = score;
+    }
+    return best === null ? null : Math.min(best, 999);
+  }
+
+  // Tabs mode's super search (S): like fuzzyScore, but a term can also be
+  // found in the page's own text. page is { key, body, keyL, bodyL } from
+  // background's readPageText (L = lowercased once, when it arrives). Ranks:
+  //   title/URL host and exact matches (2000+, as in fuzzyScore)
+  //   1500+  exact in the page's key text — heading, author/channel, description
+  //   1000+  exact in the page's body text (more mentions rank higher)
+  //   <1000  title/URL letters in order but scattered
+  // Page text is only matched exactly; scattered letters across a whole
+  // page would match nearly anything. Returns { score, hit } or null; hit
+  // is where the first page-text match is, for the row's snippet.
+  function superScore(query, haystack, page) {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) return { score: 0, hit: null };
+    const h = haystack.toLowerCase();
+    const hosts = hostsIn(h);
+    let total = 0;
+    let hit = null;
+    for (const term of terms) {
+      let best = termScore(term, h, hosts);
+      let from = null;
+      if (page && (best === null || best < 1500)) {
+        const k = page.keyL.indexOf(term);
+        if (k !== -1) {
+          best = 1500;
+          from = { text: page.key, at: k, length: term.length };
+        } else if (best === null || best < 1000) {
+          const b = page.bodyL.indexOf(term);
+          if (b !== -1) {
+            let count = 0;
+            for (let i = b; i !== -1 && count < 99; i = page.bodyL.indexOf(term, i + term.length)) count++;
+            best = 1000 + count;
+            from = { text: page.body, at: b, length: term.length };
+          }
+        }
+      }
+      if (best === null) return null;
+      total += best;
+      if (from && !hit) hit = from;
+    }
+    return { score: total, hit };
+  }
+
+  // A short stretch of page text around a super-search hit.
+  function snippetHtml(hit) {
+    const start = Math.max(0, hit.at - 30);
+    const end = Math.min(hit.text.length, hit.at + hit.length + 60);
+    return (
+      (start > 0 ? "…" : "") +
+      escapeHtml(hit.text.slice(start, hit.at)) +
+      `<span class="snip-hit">${escapeHtml(hit.text.slice(hit.at, hit.at + hit.length))}</span>` +
+      escapeHtml(hit.text.slice(hit.at + hit.length, end)) +
+      (end < hit.text.length ? "…" : "")
+    );
   }
 
   // §4's input-parsing rule: a space anywhere means "treat this as a
@@ -735,14 +842,15 @@ window.VimscopePicker = (function () {
     return tag;
   }
 
-  function paintVisualIndicator(statusEl, outlineEl, active, { foldersOnly = false } = {}) {
+  function paintVisualIndicator(statusEl, outlineEl, active, { foldersOnly = false, superSearch = false } = {}) {
     const tags = [];
     if (active) tags.push(statusTag("-- VISUAL LINE --", "#cba6f7"));
     if (foldersOnly) tags.push(statusTag("▸ FOLDERS ONLY", "#f5ff00"));
+    if (superSearch) tags.push(statusTag("SUPER SEARCH", "#89dceb"));
     statusEl.prepend(...tags);
-    // Outline matches whichever tag is showing (the two never coincide —
-    // Shift-V is blocked while bookmarks are hidden).
-    const color = active ? "#cba6f7" : foldersOnly ? "#f5ff00" : "";
+    // Outline matches whichever tag is showing (visual line and folders-only
+    // never coincide — Shift-V is blocked while bookmarks are hidden).
+    const color = active ? "#cba6f7" : foldersOnly ? "#f5ff00" : superSearch ? "#89dceb" : "";
     outlineEl.style.outline = color ? `2px solid ${color}` : "";
     outlineEl.style.outlineOffset = color ? "-2px" : "";
   }
@@ -4192,6 +4300,13 @@ window.VimscopePicker = (function () {
     let matchRanges = null; // Map<tabId, {title: [[s,e],...], url: [[s,e],...]}> — regex mode only
     let regexError = false;
     let selectedIds = new Set();
+    // S — super search: / also searches the text on each open page.
+    // pageTexts is { tabId: { key, body, keyL, bodyL } }, read when S turns
+    // it on; superHits maps a tab to where its page text matched.
+    let superSearch = false;
+    let pageTexts = null;
+    let pageTextsUnread = 0;
+    let superHits = new Map();
 
     // Shift-V — vim-style linewise visual select. visualModeActive is true
     // only for the "live extending" span, from the moment Shift-V is
@@ -4383,6 +4498,7 @@ window.VimscopePicker = (function () {
     function applySearch(query, kind) {
       regexError = false;
       matchRanges = null;
+      superHits = new Map();
       if (!query) {
         visibleTabs = allTabs;
         matchIds = null;
@@ -4418,9 +4534,18 @@ window.VimscopePicker = (function () {
       }
 
       const scored = [];
+      superHits = new Map();
       for (const tab of allTabs) {
         if (isHeaderRow(tab)) continue;
-        const score = fuzzyScore(query, `${tab.title || ""} ${tab.url || ""}`);
+        const haystack = `${tab.title || ""} ${tab.url || ""}`;
+        if (superSearch) {
+          const r = superScore(query, haystack, pageTexts && pageTexts[tab.id]);
+          if (!r) continue;
+          if (r.hit) superHits.set(tab.id, r.hit);
+          scored.push({ tab, score: r.score });
+          continue;
+        }
+        const score = fuzzyScore(query, haystack);
         if (score !== null) scored.push({ tab, score });
       }
       scored.sort((a, b) => b.score - a.score);
@@ -4545,7 +4670,12 @@ window.VimscopePicker = (function () {
               const titleHtml = ranges
                 ? highlightRanges(titleText, tab.title ? ranges.title : ranges.url)
                 : escapeHtml(titleText);
-              const urlHtml = ranges ? highlightRanges(tab.url, ranges.url) : escapeHtml(tab.url);
+              const hit = !ranges && superHits.get(tab.id);
+              const urlHtml = hit
+                ? snippetHtml(hit)
+                : ranges
+                ? highlightRanges(tab.url, ranges.url)
+                : escapeHtml(tab.url);
 
               // Chrome's own tab-strip speaker icon — a plain inline SVG
               // (Material Design's "volume_up" glyph) rather than a
@@ -4567,7 +4697,7 @@ window.VimscopePicker = (function () {
                 ${favicon}
                 ${audioHtml}
                 <span class="title">${titleHtml}</span>
-                <span class="url">${urlHtml}</span>
+                <span class="url${hit ? " page-snippet" : ""}">${urlHtml}</span>
                 ${markerHtml}
               </div>
             `;
@@ -4604,12 +4734,19 @@ window.VimscopePicker = (function () {
       // window-header rows in all-windows view.
       const realTabCount = allTabs.filter((t) => !isHeaderRow(t)).length;
       const scopeLabel = allWindowsView ? " (all windows)" : "";
+      const superLabel = !superSearch
+        ? ""
+        : !pageTexts
+        ? " — reading open pages…"
+        : pageTextsUnread
+        ? ` — ${pageTextsUnread} page${pageTextsUnread === 1 ? "" : "s"} not read (asleep or browser pages)`
+        : "";
       statusEl.textContent = statusNote
         ? statusNote
         : `Vimscope — ${mode}${scopeLabel} — ${realTabCount} tab${
             realTabCount === 1 ? "" : "s"
-          }${filterLabel}${selectionLabel}${bufferLabel}${pendingLabel}${pendingCloseAllLabel}`;
-      paintVisualIndicator(statusEl, listEl, visualModeActive);
+          }${filterLabel}${superLabel}${selectionLabel}${bufferLabel}${pendingLabel}${pendingCloseAllLabel}`;
+      paintVisualIndicator(statusEl, listEl, visualModeActive, { superSearch });
       scrollActiveIntoView();
       updateRelativeNumbers(); // fills in the blank spans left above, viewport-bounded
     }
@@ -5038,6 +5175,39 @@ window.VimscopePicker = (function () {
       then();
     }
 
+    // S: turn super search on (reads every open page; opens the / bar if
+    // no search is committed yet) or off (back to titles and URLs). Either
+    // way a committed filter stays and is re-run.
+    function setSuperSearch(on) {
+      superSearch = on;
+      if (on) {
+        pageTexts = null;
+        chrome.runtime.sendMessage({ type: "vimscope:page_texts" }, (response) => {
+          if (destroyed || !superSearch) return;
+          pageTexts = {};
+          for (const [id, t] of Object.entries(response?.texts || {})) {
+            pageTexts[id] = { ...t, keyL: t.key.toLowerCase(), bodyL: t.body.toLowerCase() };
+          }
+          pageTextsUnread = response?.unread || 0;
+          rerunSearch();
+        });
+        // With a search already committed, S just toggles in place; the bar
+        // only opens when there's nothing to search yet.
+        if (committedQuery === "" && !searchMode) enterSearch("fuzzy");
+        else rerunSearch();
+        return;
+      }
+      pageTexts = null;
+      rerunSearch();
+    }
+
+    function rerunSearch() {
+      if (searchMode) applySearch(searchInputEl.value, searchKind);
+      else applySearch(committedQuery, committedKind);
+      if ((searchMode ? searchKind : committedKind) === "fuzzy") cursor = firstNonHeaderIndex();
+      renderList();
+    }
+
     function clearCommittedFilter() {
       const preferTabId = visibleTabs[cursor]?.id ?? null;
       committedQuery = "";
@@ -5069,8 +5239,14 @@ window.VimscopePicker = (function () {
         return;
       }
       if (selectedIds.size > 0 || committedQuery !== "") {
+        superSearch = false;
+        pageTexts = null;
         clearSelection();
         clearCommittedFilter();
+        return;
+      }
+      if (superSearch) {
+        setSuperSearch(false);
         return;
       }
       finalizeAndClose();
@@ -6602,6 +6778,10 @@ window.VimscopePicker = (function () {
         case "/":
           event.preventDefault();
           enterSearch("fuzzy");
+          break;
+        case "S":
+          event.preventDefault();
+          setSuperSearch(!superSearch);
           break;
         case ">":
           event.preventDefault();

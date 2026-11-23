@@ -74,6 +74,7 @@
       { group: "Selecting & searching", name: "selectAll", label: "Select everything on screen", key: "Ctrl+A" },
       { group: "Selecting & searching", name: "searchFuzzy", label: "Fuzzy filter", key: "/" },
       { group: "Selecting & searching", name: "searchRegex", label: "Regex search", key: ">" },
+      { group: "Selecting & searching", name: "superSearch", label: "Super search: / also searches the text on each open page (S again turns it off)", key: "S" },
       { group: "Selecting & searching", name: "nextMatch", label: "Next match", key: "n" },
       { group: "Selecting & searching", name: "prevMatch", label: "Previous match", key: "N" },
       { group: "Closing", name: "keymapPanel", label: "Show and rebind this mode's keys", key: "?" },

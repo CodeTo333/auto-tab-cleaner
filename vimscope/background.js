@@ -370,6 +370,55 @@ async function toggleMediaInTabs(tabIds, action) {
   return { ok: true, action: act, changed, failed };
 }
 
+
+// Tabs mode's S (super search): the text on every open page, so a search
+// can find a tab by what's on it, not just its title and URL. Read fresh
+// each time S is turned on and never stored. Asleep (discarded) tabs,
+// Vimscope's own placeholders and pages the browser keeps extensions out of
+// (chrome://, the Web Store) can't be read and are left out. `key` is the
+// text that says what the page is (its heading, author or channel, and its
+// description) and ranks above ordinary page text.
+function readPageText() {
+  const parts = [];
+  const add = (v) => {
+    const t = (v || "").replace(/\s+/g, " ").trim();
+    if (t && !parts.includes(t)) parts.push(t);
+  };
+  for (const name of ["description", "author", "og:title", "og:description", "og:site_name", "twitter:title"]) {
+    add(document.querySelector(`meta[name="${name}"], meta[property="${name}"]`)?.content);
+  }
+  document.querySelectorAll('[itemprop="author"] [itemprop="name"]').forEach((el) => add(el.getAttribute("content") || el.textContent));
+  // YouTube swaps pages without reloading, so its metadata tags can be
+  // from an earlier video — the channel name on screen is the live one.
+  document.querySelectorAll('h1, [rel="author"], ytd-watch-metadata #owner #channel-name, ytd-channel-name#channel-name').forEach((el) => add(el.textContent));
+  const body = document.body ? document.body.innerText || "" : "";
+  return { key: parts.join(" · ").slice(0, 4000), body: body.replace(/\s+/g, " ").slice(0, 300000) };
+}
+
+async function pageTexts() {
+  const tabs = await chrome.tabs.query({});
+  const own = chrome.runtime.getURL("");
+  const texts = {};
+  let unread = 0;
+  await Promise.all(
+    tabs.map(async (tab) => {
+      if (tab.discarded || !/^(https?|file):/i.test(tab.url || "") || (tab.url || "").startsWith(own)) {
+        unread++;
+        return;
+      }
+      const read = chrome.scripting
+        .executeScript({ target: { tabId: tab.id }, func: readPageText })
+        .then((r) => r?.[0]?.result || null)
+        .catch(() => null);
+      const timeout = new Promise((resolve) => setTimeout(() => resolve(null), 2000));
+      const result = await Promise.race([read, timeout]);
+      if (result) texts[tab.id] = result;
+      else unread++;
+    })
+  );
+  return { ok: true, texts, unread };
+}
+
 // g p: pause what's playing in every other tab; when nothing else is
 // playing, resume media in every other tab — what g p paused, and any
 // video you'd started and paused yourself (not never-played ones).
@@ -702,6 +751,9 @@ async function handleMessage(message, sender) {
 
     // Page navigation's g p: pause whatever's playing in every other tab;
     // pressed again while nothing else is playing, resume what it paused.
+    case "vimscope:page_texts":
+      return pageTexts();
+
     case "vimscope:pause_other_media":
       return pauseOtherMedia(sender.tab?.id ?? null);
 
