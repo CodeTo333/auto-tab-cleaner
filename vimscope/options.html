@@ -766,6 +766,78 @@
   </label>
 
   <label class="row">
+    <span>Marks (<code>m</code> sets, <code>"</code> goes back):</span>
+    <select id="page-nav-marks-scope">
+      <option value="page">Per page — every page has its own a, b, …</option>
+      <option value="shared">Shared — one set for all pages</option>
+    </select>
+  </label>
+  <p class="hint">
+    <code>m</code> then any key remembers where you are on the page — the middle of the view, so
+    <code>"</code> then that key brings back the same view. <code>""</code> goes back to where you
+    were before the last jump. Per page (default): each page keeps its own marks, so
+    <code>a</code> can mean a different spot on every page. Shared: there's one
+    <code>a</code> for everything, and <code>"a</code> from any tab takes you to the page that
+    holds it — switching to its tab, or opening it if it's closed. The two kinds are kept
+    separately, so switching back and forth loses nothing.
+  </p>
+
+  <h3 style="margin: 18px 0 6px">Marks list (<code>M</code> on a page)</h3>
+  <label class="row">
+    <span>Sorted by default</span>
+    <select id="marks-default-sort">
+      <option value="pos">position (%) — tabs in vimscope's order, then how far down</option>
+      <option value="alpha">alphabetically (a A b B …)</option>
+      <option value="ascii">ASCII (A B … Z a b … z)</option>
+      <option value="time">chronologically (oldest first)</option>
+    </select>
+  </label>
+  <label class="row">
+    <span>Line numbers</span>
+    <select id="marks-line-numbers">
+      <option value="both">Both (relative and numbers side by side)</option>
+      <option value="number">Numbers only</option>
+      <option value="relative">Relative only</option>
+      <option value="off">None</option>
+    </select>
+  </label>
+  <label class="row">
+    <span>Opens on the</span>
+    <select id="marks-dock-x">
+      <option value="center">centre</option>
+      <option value="left">left</option>
+      <option value="right">right</option>
+      <option value="full">full width</option>
+    </select>
+    <span>at</span>
+    <input type="number" id="marks-dock-w" min="0" max="100" step="5" style="width: 5em" />
+    <span style="flex: none">% wide</span>
+  </label>
+  <label class="row">
+    <span>and the</span>
+    <select id="marks-dock-y">
+      <option value="top">top</option>
+      <option value="center">middle</option>
+      <option value="bottom">bottom</option>
+      <option value="full">full height</option>
+    </select>
+    <span>at</span>
+    <input type="number" id="marks-dock-h" min="0" max="100" step="5" style="width: 5em" />
+    <span style="flex: none">% tall</span>
+  </label>
+  <p class="hint">
+    Default: centred near the top, sized to fit (<code>0</code>% = sized to fit: up to 760px wide,
+    as tall as its rows). Inside the list, <code>H</code>/<code>J</code>/<code>K</code>/<code>L</code> move and
+    halve it, <code>_</code> makes it full height, <code>|</code> full width, <code>=</code> puts it back to
+    this, and <code>Space</code> hides it. Its keys can be changed on the keybindings page or with
+    <code>?</code> inside it.
+  </p>
+  <label>
+    <input type="checkbox" id="marks-remember-dock" />
+    <span>Reopen it where I last left it, instead of the default above</span>
+  </label>
+
+  <label class="row">
     <span>Scrolling style:</span>
     <select id="page-nav-scroll-style">
       <option value="smooth">Smooth (Vimium-style)</option>
@@ -825,6 +897,7 @@
     <select id="elements-dock-x">
       <option value="right">right</option>
       <option value="left">left</option>
+      <option value="center">centre</option>
       <option value="full">full width</option>
     </select>
     <span>at</span>
@@ -836,6 +909,7 @@
     <select id="elements-dock-y">
       <option value="bottom">bottom</option>
       <option value="top">top</option>
+      <option value="center">middle</option>
       <option value="full">full height</option>
     </select>
     <span>at</span>

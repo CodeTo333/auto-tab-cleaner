@@ -138,10 +138,11 @@ const pickerKeyWarningsEl = document.getElementById("picker-key-warnings");
 const pickerModeButtons = document.querySelectorAll("[data-picker-mode]");
 const pickerKeymapState = {
   tabs: pickerKeymap.defaultKeymap("tabs"),
-  bookmarks: pickerKeymap.defaultKeymap("bookmarks")
+  bookmarks: pickerKeymap.defaultKeymap("bookmarks"),
+  marks: pickerKeymap.defaultKeymap("marks")
 };
-const pickerOrder = { tabs: [], bookmarks: [] };
-const pickerKeyInputs = { tabs: {}, bookmarks: {} };
+const pickerOrder = { tabs: [], bookmarks: [], marks: [] };
+const pickerKeyInputs = { tabs: {}, bookmarks: {}, marks: {} };
 let pickerMode = "tabs";
 
 function pickerLabel(mode, name) {
@@ -293,16 +294,19 @@ function showPickerMode(mode) {
 
 buildPickerKeyRows("tabs");
 buildPickerKeyRows("bookmarks");
+buildPickerKeyRows("marks");
 for (const button of pickerModeButtons) {
   button.addEventListener("click", () => showPickerMode(button.dataset.pickerMode));
 }
 
 function loadPickerKeymaps() {
-  Promise.all([pickerKeymap.loadKeymap("tabs"), pickerKeymap.loadKeymap("bookmarks")]).then(([tabs, bookmarks]) => {
+  Promise.all([pickerKeymap.loadKeymap("tabs"), pickerKeymap.loadKeymap("bookmarks"), pickerKeymap.loadKeymap("marks")]).then(([tabs, bookmarks, marks]) => {
     pickerKeymapState.tabs = tabs.keymap;
     pickerKeymapState.bookmarks = bookmarks.keymap;
+    pickerKeymapState.marks = marks.keymap;
     pickerOrder.tabs = tabs.order;
     pickerOrder.bookmarks = bookmarks.order;
+    pickerOrder.marks = marks.order;
     for (const mode of Object.keys(pickerKeymapState)) {
       for (const [name, input] of Object.entries(pickerKeyInputs[mode])) {
         input.value = displayBinding(pickerKeymapState[mode][name]);

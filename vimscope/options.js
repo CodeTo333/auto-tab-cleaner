@@ -550,6 +550,67 @@ chrome.storage.local.get(pageNavKeymap.LINE_NUMBERS_KEY).then((result) => {
   const v = result[pageNavKeymap.LINE_NUMBERS_KEY];
   pageNavLineNumbersSelect.value = pageNavKeymap.LINE_NUMBER_STYLES.includes(v) ? v : "off";
 });
+const pageNavMarksScopeSelect = document.getElementById("page-nav-marks-scope");
+chrome.storage.local.get(pageNavKeymap.MARKS_SCOPE_KEY).then((result) => {
+  pageNavMarksScopeSelect.value = result[pageNavKeymap.MARKS_SCOPE_KEY] === "shared" ? "shared" : "page";
+});
+pageNavMarksScopeSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.MARKS_SCOPE_KEY]: pageNavMarksScopeSelect.value });
+});
+
+// The M marks list (marks-list.js): default sort, line numbers, dock.
+const marksDefaultSortSelect = document.getElementById("marks-default-sort");
+const marksLineNumbersSelect = document.getElementById("marks-line-numbers");
+const marksDockX = document.getElementById("marks-dock-x");
+const marksDockW = document.getElementById("marks-dock-w");
+const marksDockY = document.getElementById("marks-dock-y");
+const marksDockH = document.getElementById("marks-dock-h");
+const marksRememberDock = document.getElementById("marks-remember-dock");
+const MARKS_BUILT_IN_DOCK = { x: "center", w: 0, y: "top", h: 0 };
+function paintMarksDock(dock) {
+  const d = { ...MARKS_BUILT_IN_DOCK, ...(dock || {}) };
+  marksDockX.value = d.x;
+  marksDockY.value = d.y;
+  marksDockW.value = Math.round(d.w * 100);
+  marksDockH.value = Math.round(d.h * 100);
+  marksDockW.disabled = d.x === "full";
+  marksDockH.disabled = d.y === "full";
+}
+function saveMarksDock() {
+  const pct = (input) => {
+    const v = parseInt(input.value, 10);
+    return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) / 100 : 0;
+  };
+  const dock = {
+    x: marksDockX.value,
+    w: marksDockX.value === "full" ? 1 : pct(marksDockW),
+    y: marksDockY.value,
+    h: marksDockY.value === "full" ? 1 : pct(marksDockH)
+  };
+  paintMarksDock(dock);
+  chrome.storage.local.set({ [pageNavKeymap.MARKS_DEFAULT_DOCK_KEY]: dock });
+}
+chrome.storage.local
+  .get([pageNavKeymap.MARKS_DEFAULT_SORT_KEY, pageNavKeymap.MARKS_LINE_NUMBERS_KEY, pageNavKeymap.MARKS_DEFAULT_DOCK_KEY, pageNavKeymap.MARKS_REMEMBER_DOCK_KEY])
+  .then((result) => {
+    const sort = result[pageNavKeymap.MARKS_DEFAULT_SORT_KEY];
+    marksDefaultSortSelect.value = ["pos", "alpha", "ascii", "time"].includes(sort) ? sort : "pos";
+    const ln = result[pageNavKeymap.MARKS_LINE_NUMBERS_KEY];
+    marksLineNumbersSelect.value = pageNavKeymap.LINE_NUMBER_STYLES.includes(ln) ? ln : "both";
+    paintMarksDock(result[pageNavKeymap.MARKS_DEFAULT_DOCK_KEY]);
+    marksRememberDock.checked = !!result[pageNavKeymap.MARKS_REMEMBER_DOCK_KEY];
+  });
+marksDefaultSortSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.MARKS_DEFAULT_SORT_KEY]: marksDefaultSortSelect.value });
+});
+marksLineNumbersSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.MARKS_LINE_NUMBERS_KEY]: marksLineNumbersSelect.value });
+});
+for (const el of [marksDockX, marksDockY, marksDockW, marksDockH]) el.addEventListener("change", saveMarksDock);
+marksRememberDock.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.MARKS_REMEMBER_DOCK_KEY]: marksRememberDock.checked });
+});
+
 const pageNavFindAcrossInput = document.getElementById("page-nav-find-across-lines");
 chrome.storage.local.get(pageNavKeymap.FIND_ACROSS_LINES_KEY).then((result) => {
   pageNavFindAcrossInput.checked = result[pageNavKeymap.FIND_ACROSS_LINES_KEY] === true;

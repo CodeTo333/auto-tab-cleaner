@@ -37,6 +37,24 @@
   const FIND_ACROSS_LINES_KEY = "vimscopeTextFindAcrossLines";
   // Tabs mode's relative-number colour (picker.js), shared.
   const RELATIVE_NUMBER_COLOR_KEY = "vimscopeRelativeNumberColor";
+  // Marks (m{key} sets, "{key} jumps back). MARKS_SCOPE_KEY: "page" (the
+  // default — every page has its own set, kept in MARKS_KEY as
+  // { pageUrl: { key: position } }) or "shared" (one set for every page,
+  // SHARED_MARKS_KEY as { key: { url, title, position } }; "a takes you to
+  // whichever page holds a, switching tabs or opening it).
+  const MARKS_SCOPE_KEY = "vimscopeMarksScope";
+  const MARKS_SCOPES = ["page", "shared"];
+  const MARKS_KEY = "vimscopeMarks";
+  const SHARED_MARKS_KEY = "vimscopeSharedMarks";
+  // The M marks list (marks-list.js): default sort ("pos" | "alpha" |
+  // "ascii" | "time"; default "pos"), line numbers (LINE_NUMBER_STYLES;
+  // default "both"), default dock ({ x, w, y, h } — marks-list.js's
+  // cleanDock), reopen where last left (default off), and that last dock.
+  const MARKS_DEFAULT_SORT_KEY = "vimscopeMarksDefaultSort";
+  const MARKS_LINE_NUMBERS_KEY = "vimscopeMarksLineNumbers";
+  const MARKS_DEFAULT_DOCK_KEY = "vimscopeMarksDefaultDock";
+  const MARKS_REMEMBER_DOCK_KEY = "vimscopeMarksRememberDock";
+  const MARKS_DOCK_KEY = "vimscopeMarksDock";
 
   // Same order keybindings.html lists them in. Defaults are Vimium's own.
   // A binding is a space-separated sequence of keys, each in the same
@@ -105,6 +123,9 @@
     { group: "Inputs & modes", name: "focusInput", label: "Focus the first text input", key: "g i" },
     { group: "Inputs & modes", name: "insertMode", label: "Insert mode (pass every key to the page until Escape)", key: "i" },
     { group: "Inputs & modes", name: "commandLine", label: "Command line — run a custom command, or steps typed in (Tab completes)", key: ":" },
+    { group: "Marks", name: "setMark", label: "Set a mark: m, then any key — remembers where you are on the page", key: "m" },
+    { group: "Marks", name: "jumpMark", label: "Go to a mark: \", then its key (\"\" goes back to where you were before)", key: "\"" },
+    { group: "Marks", name: "listMarks", label: "List your marks — j/k through them, Enter goes to one, . this page's with preview, p preview, % a t sort, dd deletes", key: "M" },
     { group: "Inputs & modes", name: "keymapPanel", label: "Show and rebind these page-navigation keys", key: "?" }
   ];
 
@@ -116,7 +137,8 @@
     vimscopeGlobalKeyTabs: "o",
     vimscopeGlobalKeySearch: "/",
     vimscopeGlobalKeyBookmarks: "b",
-    vimscopeGlobalKeyBookmarkPage: "m"
+    // Ctrl+D rather than a bare key, which leaves m for marks.
+    vimscopeGlobalKeyBookmarkPage: "Ctrl+D"
   };
 
   function defaultKeymap() {
@@ -214,8 +236,17 @@
     SCROLLOFF_KEY,
     LINE_NUMBERS_KEY,
     LINE_NUMBER_STYLES,
+    MARKS_DEFAULT_SORT_KEY,
+    MARKS_LINE_NUMBERS_KEY,
+    MARKS_DEFAULT_DOCK_KEY,
+    MARKS_REMEMBER_DOCK_KEY,
+    MARKS_DOCK_KEY,
     FIND_ACROSS_LINES_KEY,
     RELATIVE_NUMBER_COLOR_KEY,
+    MARKS_SCOPE_KEY,
+    MARKS_SCOPES,
+    MARKS_KEY,
+    SHARED_MARKS_KEY,
     ACTIONS,
     defaultKeymap,
     resolveKeymap,

@@ -17,6 +17,7 @@ const UNDO_CAP_KEY = "vimscopeUndoCap";
 const DEFAULT_UNDO_CAP = 1000;
 
 const RECENTLY_DELETED_KEY = "vimscopeRecentlyDeleted";
+const SHARED_MARKS_KEY = "vimscopeSharedMarks"; // page-nav-keymap.js's SHARED_MARKS_KEY
 // How long they're kept: options page, "vimscopeRecentlyDeletedDays"
 // (default 7) — the bookmark backup's period is meant to match it.
 async function recentlyDeletedRetentionMs() {
@@ -370,6 +371,159 @@ async function toggleMediaInTabs(tabIds, action) {
   return { ok: true, action: act, changed, failed };
 }
 
+// Page marks, shared mode: "a on any page goes to the page holding mark a
+// — its open tab if there is one (an asleep tab wakes up), else a new tab —
+// and that tab scrolls to the spot (page-nav.js's vimscope:go_to_mark).
+function waitForTabLoaded(tabId, timeoutMs = 15000) {
+  return new Promise((resolve) => {
+    let timer = null;
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      chrome.tabs.onUpdated.removeListener(listener);
+      clearTimeout(timer);
+      resolve();
+    };
+    const listener = (id, info) => {
+      if (id === tabId && info.status === "complete") done();
+    };
+    timer = setTimeout(done, timeoutMs);
+    chrome.tabs.onUpdated.addListener(listener);
+    chrome.tabs.get(tabId).then((t) => t.status === "complete" && !t.discarded && done(), done);
+  });
+}
+
+// Shared mode's "" — the spot the last jump left, in whichever tab:
+// { url, title, x, y, path, tabId }. Session storage, so it outlives the
+// service worker sleeping but not the browser.
+const MARK_BACK_KEY = "vimscopeMarkBack";
+function backStore() {
+  return chrome.storage.session || chrome.storage.local;
+}
+async function setMarkBack(from, tab) {
+  if (!from || !from.url) return;
+  await backStore().set({ [MARK_BACK_KEY]: { ...from, tabId: tab ? tab.id : null } });
+}
+
+// Switches to the tab showing spot.url (preferring spot.tabId, then the
+// active one), or opens it, and has it scroll to the spot.
+async function goToSpot(spot, key) {
+  const sameUrl = (u) => (u || "").split("#")[0] === spot.url;
+  const tabs = await chrome.tabs.query({});
+  let tab =
+    tabs.find((t) => t.id === spot.tabId && sameUrl(t.url)) || tabs.find((t) => t.active && sameUrl(t.url)) || tabs.find((t) => sameUrl(t.url));
+  if (tab) {
+    await chrome.tabs.update(tab.id, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+  } else {
+    tab = await chrome.tabs.create({ url: spot.url, active: true });
+  }
+  await waitForTabLoaded(tab.id);
+  const message = { type: "vimscope:go_to_mark", key, mark: spot };
+  for (let i = 0; i < 5; i++) {
+    try {
+      await chrome.tabs.sendMessage(tab.id, message);
+      return { ok: true };
+    } catch (err) {
+      await delay(300);
+    }
+  }
+  return { ok: true, scrolled: false };
+}
+
+async function goToSharedMark(key, from, senderTab) {
+  const marks = (await chrome.storage.local.get(SHARED_MARKS_KEY))[SHARED_MARKS_KEY] || {};
+  const mark = marks[key];
+  if (!mark || !mark.url) return { ok: false };
+  await setMarkBack(from, senderTab);
+  return goToSpot(mark, key);
+}
+
+// The marks list's preview (page-nav.js), shared mode: moving onto another
+// page's mark switches to its open tab and reopens the list there. The
+// session — where M was pressed, and every tab the preview has scrolled —
+// is kept so q/Esc can put them all back (and Enter all but the one you
+// stay on). Closed pages aren't opened just to preview them.
+const MARKS_PREVIEW_KEY = "vimscopeMarksPreview";
+
+// Open pages' URLs in tabs mode's order: this window first, then the rest.
+async function tabOrderUrls(senderTab) {
+  const windows = await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] });
+  if (senderTab) windows.sort((a, b) => (b.id === senderTab.windowId) - (a.id === senderTab.windowId));
+  const urls = [];
+  for (const win of windows) {
+    for (const t of (win.tabs || []).sort((a, b) => a.index - b.index)) {
+      const url = (t.url || "").split("#")[0];
+      if (url && !urls.includes(url)) urls.push(url);
+    }
+  }
+  return urls;
+}
+
+async function marksPreviewFollow(message, senderTab) {
+  let session = (await backStore().get(MARKS_PREVIEW_KEY))[MARKS_PREVIEW_KEY];
+  if (message.start || !session) {
+    const origin = message.state && message.state.origin;
+    session = { origin: origin ? { ...origin, tabId: senderTab ? senderTab.id : null } : null, touched: [] };
+  }
+  if (senderTab && !session.touched.includes(senderTab.id)) session.touched.push(senderTab.id);
+  const sameUrl = (u) => (u || "").split("#")[0] === message.url;
+  const tabs = await chrome.tabs.query({});
+  const tab = tabs.find((t) => t.active && sameUrl(t.url)) || tabs.find((t) => sameUrl(t.url));
+  if (!tab) {
+    await backStore().set({ [MARKS_PREVIEW_KEY]: session });
+    return { ok: false, closed: true };
+  }
+  if (!session.touched.includes(tab.id)) session.touched.push(tab.id);
+  await backStore().set({ [MARKS_PREVIEW_KEY]: session });
+  await chrome.tabs.update(tab.id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true });
+  await waitForTabLoaded(tab.id);
+  const open = { type: "vimscope:marks_list_open", state: { ...message.state, cursorKey: message.key } };
+  for (let i = 0; i < 5; i++) {
+    try {
+      await chrome.tabs.sendMessage(tab.id, open);
+      return { ok: true };
+    } catch (err) {
+      await delay(300);
+    }
+  }
+  return { ok: true, opened: false };
+}
+
+async function marksPreviewEnd(cancel, senderTab) {
+  const session = (await backStore().get(MARKS_PREVIEW_KEY))[MARKS_PREVIEW_KEY];
+  await backStore().set({ [MARKS_PREVIEW_KEY]: null });
+  if (!session) return { ok: false };
+  const me = senderTab ? senderTab.id : null;
+  for (const id of session.touched) {
+    if (id === me) continue;
+    chrome.tabs.sendMessage(id, { type: "vimscope:marks_preview_restore" }).catch(() => {});
+  }
+  const origin = session.origin;
+  if (cancel) {
+    if (origin && origin.tabId != null && origin.tabId !== me) {
+      try {
+        const tab = await chrome.tabs.get(origin.tabId);
+        await chrome.tabs.update(tab.id, { active: true });
+        await chrome.windows.update(tab.windowId, { focused: true });
+      } catch {}
+    }
+  } else if (origin) await setMarkBack(origin, { id: origin.tabId });
+  return { ok: true };
+}
+
+// "" in shared mode: here becomes the new back spot (so "" again
+// returns), and we go to the old one — in this tab, the caller scrolls
+// itself ({ spot }); elsewhere, goToSpot.
+async function goBackFromMark(here, senderTab) {
+  const back = (await backStore().get(MARK_BACK_KEY))[MARK_BACK_KEY];
+  if (!back || !back.url) return { ok: false };
+  await setMarkBack(here, senderTab);
+  if (senderTab && here && back.url === here.url && (back.tabId == null || back.tabId === senderTab.id)) return { ok: true, spot: back };
+  return goToSpot(back, '"');
+}
 
 // Tabs mode's S (super search): the text on every open page, so a search
 // can find a tab by what's on it, not just its title and URL. Read fresh
@@ -751,6 +905,20 @@ async function handleMessage(message, sender) {
 
     // Page navigation's g p: pause whatever's playing in every other tab;
     // pressed again while nothing else is playing, resume what it paused.
+    case "vimscope:go_to_shared_mark":
+      return goToSharedMark(message.key, message.from, sender && sender.tab);
+    case "vimscope:set_mark_back":
+      await setMarkBack(message.from, sender && sender.tab);
+      return { ok: true };
+    case "vimscope:mark_back":
+      return goBackFromMark(message.here, sender && sender.tab);
+    case "vimscope:tab_order":
+      return { urls: await tabOrderUrls(sender && sender.tab) };
+    case "vimscope:marks_preview_follow":
+      return marksPreviewFollow(message, sender && sender.tab);
+    case "vimscope:marks_preview_end":
+      return marksPreviewEnd(!!message.cancel, sender && sender.tab);
+
     case "vimscope:page_texts":
       return pageTexts();
 
@@ -1792,7 +1960,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "media-menu.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "media-menu.js", "marks-list.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
   try {
     await chrome.tabs.sendMessage(tabId, message);

@@ -118,6 +118,36 @@
       { group: "Other", name: "togglePlacementBookmarks", label: "After a search: hide/show duplicate bookmarks (same URL). While placing one (Ctrl+D): show/hide bookmarks", key: "." },
       { group: "Other", name: "keymapPanel", label: "Show and rebind this mode's keys", key: "?" },
       { group: "Other", name: "quit", label: "Close the picker (same as Escape)", key: "q" }
+    ],
+    // The page's M marks list (marks-list.js) — not the picker, but the same
+    // kind of list, so its keys live here too.
+    marks: [
+      { group: "Moving", name: "moveDown", label: "Move down (with preview on, goes there too)", key: "j" },
+      { group: "Moving", name: "moveUp", label: "Move up", key: "k" },
+      { group: "Moving", name: "goPrefix", label: "Go-to prefix (gg = top, {n}gg = row n)", key: "g" },
+      { group: "Moving", name: "jumpBottom", label: "Jump to bottom ({n}G = row n)", key: "G" },
+      { group: "Moving", name: "pageDown", label: "Move down half a list", key: "Ctrl+D" },
+      { group: "Moving", name: "pageUp", label: "Move up half a list", key: "Ctrl+U" },
+      { group: "Going", name: "go", label: "Go to the mark (same as Enter)", key: "l" },
+      { group: "Going", name: "thisPage", label: "This page's marks only, top to bottom, with preview (again: back to all)", key: "." },
+      { group: "Going", name: "preview", label: "Preview on/off: moving onto a mark goes there straight away", key: "p" },
+      { group: "Sorting", name: "sortPosition", label: "Sort by position (tabs in vimscope's order, then how far down)", key: "%" },
+      { group: "Sorting", name: "sortAlpha", label: "Sort alphabetically (a A b B …)", key: "a" },
+      { group: "Sorting", name: "sortAscii", label: "Sort in ASCII order (A B … Z a b … z)", key: "A" },
+      { group: "Sorting", name: "sortTime", label: "Sort chronologically (oldest mark first)", key: "t" },
+      { group: "Editing", name: "delete", label: "Delete prefix (dd, d{n}j, dk, dgg, dG)", key: "d" },
+      { group: "Editing", name: "undo", label: "Undo the last delete", key: "u" },
+      { group: "Editing", name: "filter", label: "Filter (by key, text, page)", key: "/" },
+      { group: "Placement", name: "hide", label: "Hide / show the list (keys keep working)", key: "Space" },
+      { group: "Placement", name: "dockLeft", label: "Dock left (again: half as wide)", key: "H" },
+      { group: "Placement", name: "dockDown", label: "Dock to the bottom (again: half as tall)", key: "J" },
+      { group: "Placement", name: "dockUp", label: "Dock to the top (again: half as tall)", key: "K" },
+      { group: "Placement", name: "dockRight", label: "Dock right (again: half as wide)", key: "L" },
+      { group: "Placement", name: "fullHeight", label: "Full height", key: "_" },
+      { group: "Placement", name: "fullWidth", label: "Full width", key: "|" },
+      { group: "Placement", name: "resetDock", label: "Back to the default size and place", key: "=" },
+      { group: "Other", name: "keymapPanel", label: "Show and rebind these keys", key: "?" },
+      { group: "Other", name: "quit", label: "Close (puts you back if the preview moved you; same as Escape)", key: "q" }
     ]
   };
 

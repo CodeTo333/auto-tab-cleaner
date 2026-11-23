@@ -73,6 +73,7 @@
     if (km.FIND_ACROSS_LINES_KEY in result) findAcrossLines = result[km.FIND_ACROSS_LINES_KEY] === true;
     if (km.RELATIVE_NUMBER_COLOR_KEY in result) relativeColor = result[km.RELATIVE_NUMBER_COLOR_KEY] || "#f38ba8";
     if (km.SMOOTH_SCROLL_KEY in result) smoothScroll = result[km.SMOOTH_SCROLL_KEY] !== false;
+    if (km.MARKS_SCOPE_KEY in result) marksScope = result[km.MARKS_SCOPE_KEY] === "shared" ? "shared" : "page";
     if (km.HINT_CHARS_KEY in result) {
       // Deduped, lowercase; fewer than 2 distinct characters can't form a
       // hint alphabet at all, so that falls back to the default.
@@ -93,6 +94,7 @@
     km.LINE_NUMBERS_KEY,
     km.FIND_ACROSS_LINES_KEY,
     km.RELATIVE_NUMBER_COLOR_KEY,
+    km.MARKS_SCOPE_KEY,
     ...(CC ? [CC.STORAGE_KEY] : []),
     ...(SM ? [SM.STORAGE_KEY] : [])
   ];
@@ -794,14 +796,14 @@
     return null;
   }
 
-  function openKeymapPanel() {
+  function openKeymapPanel(mode = "page") {
     const panels = globalThis.VimscopeKeysPanel;
     if (panel || !panels) return;
     panelPending = [];
     panel = panels.open({
       parent: document.documentElement,
       fixed: true,
-      mode: "page",
+      mode,
       onClose: () => {
         panel = null;
       },
@@ -1611,7 +1613,7 @@
       insertMode = true;
       showHud("-- INSERT -- (Esc to leave)", true);
     },
-    keymapPanel: () => openKeymapPanel(),
+    keymapPanel: () => openKeymapPanel("page"),
     browseElements: () => openElementBrowser(),
     browseAll: () => openElementBrowser("all", true),
     browseLinks: () => openElementBrowser("link", true),
@@ -1621,7 +1623,337 @@
     mediaMenu: () => openMediaMenu(),
     walkInputs: () => SM && startSiteMode(SM.INPUTS_MODE),
     commandLine: () => startCommandLine(),
+    setMark: () => startMark("set"),
+    jumpMark: () => startMark("jump"),
+    listMarks: () => openMarksList()
   };
+
+  // ---------------------------------------------------------------------
+  // Marks — m{key} remembers where you are, "{key} brings you back.
+  //
+  // A mark is the middle of the view, not its top edge: the scroll
+  // position whose centre was there, so going back shows the same view
+  // even after the window has been resized. It's taken from whatever j/k
+  // scroll (findScrollTarget — the page, or an app's inner scroller, found
+  // again by its place in the page). Per page (default), keyed by the URL
+  // without its #fragment; shared (options page), one set for all pages,
+  // and "a on another page goes to the tab holding a (background.js).
+  // "" goes back to where you were before the last jump, as vim's ``.
+
+  let marksScope = "page";
+  let markPending = null; // "set" | "jump" — waiting for the mark's key
+  let beforeJump = null; // the spot "" returns to
+
+  function pageUrl() {
+    return location.href.split("#")[0];
+  }
+
+  // Where an inner scroller sits in the page: child indices from <html>
+  // down (shadow roots aren't followed — those fall back to the default).
+  function elementPath(el) {
+    const path = [];
+    for (; el && el !== document.documentElement; el = el.parentElement) {
+      if (!el.parentElement) return null;
+      path.unshift([...el.parentElement.children].indexOf(el));
+    }
+    return path;
+  }
+
+  function elementAt(path) {
+    let el = document.documentElement;
+    for (const i of path || []) {
+      el = el && el.children[i];
+      if (!el) return null;
+    }
+    return el;
+  }
+
+  function markHere() {
+    const root = document.scrollingElement || document.documentElement;
+    const target = findScrollTarget("y");
+    const inner = target !== root;
+    return {
+      x: target.scrollLeft + viewportSize(target, "x") / 2,
+      y: target.scrollTop + viewportSize(target, "y") / 2,
+      path: inner ? elementPath(target) : null
+    };
+  }
+
+  // What the marks list (M) shows for a mark: how far down the page it
+  // is, and a line of the text sitting at the middle of the view.
+  function markDetails() {
+    const root = document.scrollingElement || document.documentElement;
+    const target = findScrollTarget("y");
+    const range = target.scrollHeight - viewportSize(target, "y");
+    const pct = range > 0 ? Math.min(1, Math.max(0, target.scrollTop / range)) : 0;
+    let text = "";
+    try {
+      const box = target === root ? { left: 0, top: 0, width: innerWidth, height: innerHeight } : target.getBoundingClientRect();
+      const cx = box.left + box.width / 2;
+      const cy = box.top + box.height / 2;
+      for (const x of [cx, box.left + box.width / 4, box.left + 40]) {
+        const el = document.elementFromPoint(x, cy);
+        text = (el && el !== document.body && el !== document.documentElement ? el.innerText || el.textContent || "" : "")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (text) break;
+      }
+    } catch {}
+    return { pct, text: text.slice(0, 120) };
+  }
+
+  // The spot as background.js needs it to come back here from another tab.
+  function spotHere() {
+    return { url: pageUrl(), title: document.title, ...markHere() };
+  }
+
+  // Scrolls back to a mark. A page still loading may not be long enough
+  // yet, so it tries again for a few seconds until the spot is reachable.
+  function goToMark(mark) {
+    const root = document.scrollingElement || document.documentElement;
+    let tries = 0;
+    const attempt = () => {
+      const target = (mark.path && elementAt(mark.path)) || (mark.path ? findScrollTarget("y") : root);
+      const top = Math.max(0, mark.y - viewportSize(target, "y") / 2);
+      const left = Math.max(0, mark.x - viewportSize(target, "x") / 2);
+      target.scrollTo({ top, left, behavior: "instant" });
+      const reachable = target.scrollHeight - viewportSize(target, "y") >= top - 1;
+      if (!reachable && ++tries < 15) setTimeout(attempt, 300);
+    };
+    attempt();
+  }
+
+  function startMark(kind) {
+    markPending = kind;
+    showHud(kind === "set" ? "Set mark: press a key (Esc cancels)" : "Go to mark: press its key (Esc cancels)", true);
+  }
+
+  async function loadMarks(shared) {
+    const key = shared ? km.SHARED_MARKS_KEY : km.MARKS_KEY;
+    return (await chrome.storage.local.get(key))[key] || {};
+  }
+
+  async function saveMark(key, mark) {
+    if (marksScope === "shared") {
+      const stored = await loadMarks(true);
+      stored[key] = mark;
+      await chrome.storage.local.set({ [km.SHARED_MARKS_KEY]: stored });
+    } else {
+      const stored = await loadMarks(false);
+      const url = pageUrl();
+      stored[url] = { ...(stored[url] || {}), [key]: mark, _used: Date.now() };
+      // Keeps the 1000 pages used most recently.
+      const urls = Object.keys(stored);
+      if (urls.length > 1000) {
+        urls.sort((a, b) => (stored[a]._used || 0) - (stored[b]._used || 0));
+        for (const old of urls.slice(0, urls.length - 1000)) delete stored[old];
+      }
+      await chrome.storage.local.set({ [km.MARKS_KEY]: stored });
+    }
+  }
+
+  async function deleteMarks(keys, shared, url) {
+    const stored = await loadMarks(shared);
+    for (const key of keys) {
+      if (shared) delete stored[key];
+      else if (stored[url]) delete stored[url][key];
+    }
+    if (!shared && stored[url] && !Object.keys(stored[url]).some((k) => k !== "_used")) delete stored[url];
+    await chrome.storage.local.set({ [shared ? km.SHARED_MARKS_KEY : km.MARKS_KEY]: stored });
+  }
+
+  async function setMark(key) {
+    const mark = { ...markHere(), ...markDetails(), t: Date.now() };
+    await saveMark(key, marksScope === "shared" ? { url: pageUrl(), title: document.title, ...mark } : mark);
+    showHud(`Mark ${key} set${marksScope === "shared" ? " (shared across pages)" : ""}`);
+  }
+
+  // "{key}. In shared mode the spot you leave is kept by background.js
+  // (not here), so "" can take you back to it from the mark's tab.
+  async function jumpToMark(key) {
+    if (key === '"') return jumpBack();
+    let mark = null;
+    if (marksScope === "shared") {
+      mark = (await loadMarks(true))[key];
+      if (!mark) return showHud(`No mark ${key}`);
+    } else {
+      mark = (await loadMarks(false))[pageUrl()]?.[key];
+      if (!mark) return showHud(`No mark ${key} on this page`);
+    }
+    goToEntry({ key, mark });
+  }
+
+  // Goes to a mark (from "{key} or the marks list). A shared mark on
+  // another page: background switches to (or opens) its tab, and that tab
+  // scrolls there itself (vimscope:go_to_mark below). from: the spot ""
+  // comes back to (default: here).
+  async function goToEntry({ key, mark }, from = null) {
+    if (marksScope === "shared") {
+      from = from || spotHere();
+      if (mark.url && mark.url !== pageUrl()) {
+        const r = await send({ type: "vimscope:go_to_shared_mark", key, from });
+        if (!r || !r.ok) showHud(`Couldn't open mark ${key}'s page`);
+        return;
+      }
+      send({ type: "vimscope:set_mark_back", from });
+    } else beforeJump = from || markHere();
+    goToMark(mark);
+    showHud(`Mark ${key}`);
+  }
+
+  // "" — back to where you were before the last jump (and again to undo
+  // that). Shared mode asks background.js, which may switch tabs.
+  async function jumpBack() {
+    if (marksScope === "shared") {
+      const r = await send({ type: "vimscope:mark_back", here: spotHere() });
+      if (!r || !r.ok) return showHud("No earlier spot to go back to");
+      if (r.spot) goToMark(r.spot);
+      return showHud("Back to where you were");
+    }
+    if (!beforeJump) return showHud("No earlier spot to go back to");
+    const back = beforeJump;
+    beforeJump = markHere();
+    goToMark(back);
+    showHud("Back to where you were");
+  }
+
+  // The second key of m{key} / "{key}: any single character; Esc cancels.
+  // Shift and the like are skipped while waiting (so "A works).
+  function handleMarkKey(event) {
+    if (MODIFIER_KEYS.has(event.key)) return;
+    const kind = markPending;
+    markPending = null;
+    if (event.key === "Escape" || event.key.length !== 1 || event.ctrlKey || event.altKey || event.metaKey) {
+      hideHud();
+      return;
+    }
+    if (kind === "set") setMark(event.key);
+    else jumpToMark(event.key);
+  }
+
+  // A mark's page (or "" back to it), reached from another tab. The tab
+  // that sent us here already left its spot with background.js for "".
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message && message.type === "vimscope:go_to_mark" && message.mark) {
+      goToMark(message.mark);
+      showHud(message.key === '"' ? "Back to where you were" : `Mark ${message.key}`);
+    }
+  });
+
+  // M — marks-list.js over every mark in use: this page's, or in shared
+  // mode all of them. Its preview (. or p) scrolls this page as you move;
+  // in shared mode, moving onto another page's mark has background.js
+  // switch to that tab and reopen the list there with the same state
+  // (vimscope:marks_list_open). previewOriginal is where this page was
+  // before any of that, for q/Esc to put back — background.js tells every
+  // tab the preview visited to do so (vimscope:marks_preview_restore).
+  let marksList = null;
+  let previewOriginal = null;
+
+  // How far down this page a mark is, from its centre (exact, unlike the
+  // pct saved with it, which was measured when the page may have been
+  // shorter).
+  function markPosition(mark) {
+    const root = document.scrollingElement || document.documentElement;
+    const target = (mark.path && elementAt(mark.path)) || (mark.path ? findScrollTarget("y") : root);
+    const range = target.scrollHeight - viewportSize(target, "y");
+    if (!(range > 0)) return mark.pct != null ? mark.pct : 0;
+    return Math.min(1, Math.max(0, (mark.y - viewportSize(target, "y") / 2) / range));
+  }
+
+  async function openMarksList(state = null) {
+    const ML = globalThis.VimscopeMarksList;
+    if (!ML || marksList) return;
+    panelPending = [];
+    hideHud();
+    const shared = marksScope === "shared";
+    const url = pageUrl();
+    const [stored, order] = await Promise.all([loadMarks(shared), shared ? send({ type: "vimscope:tab_order" }) : null]);
+    const marks = shared ? stored : stored[url] || {};
+    const entries = Object.entries(marks)
+      .filter(([key, mark]) => key !== "_used" && mark && typeof mark === "object")
+      .map(([key, mark]) => ({ key, mark, here: !shared || mark.url === url }));
+    if (marksList) return;
+    if (!previewOriginal) previewOriginal = markHere();
+    const origin = (state && state.origin) || { ...spotHere(), ...previewOriginal };
+    marksList = ML.open({
+      entries,
+      scope: shared ? "shared" : "page",
+      tabOrder: (order && order.urls) || [],
+      posOf: (entry) => markPosition(entry.mark),
+      state: state || { origin },
+      onPreview: (entry, st) => previewEntry(entry, st),
+      onJump: (entry, st) => finishPreview(entry, st),
+      onCancel: (st) => cancelPreview(st),
+      onDelete: (gone) => deleteMarks(gone.map((e) => e.key), shared, url),
+      onRestore: async (back) => {
+        const now = await loadMarks(shared);
+        if (shared) for (const e of back) now[e.key] = e.mark;
+        else {
+          now[url] = { ...(now[url] || {}), _used: Date.now() };
+          for (const e of back) now[url][e.key] = e.mark;
+        }
+        await chrome.storage.local.set({ [shared ? km.SHARED_MARKS_KEY : km.MARKS_KEY]: now });
+      },
+      openKeys: () => openKeymapPanel("marks"),
+      onClose: () => {
+        marksList = null;
+      }
+    });
+  }
+
+  // A mark on this page scrolls straight there; another page's switches
+  // to its tab straight away too.
+  async function previewEntry(entry, state) {
+    if (entry.here) {
+      goToMark(entry.mark);
+      return null;
+    }
+    if (!marksList) return null;
+    const list = marksList;
+    const r = await send({
+      type: "vimscope:marks_preview_follow",
+      key: entry.key,
+      url: entry.mark.url,
+      start: !state.crossed,
+      state: { ...state, crossed: true }
+    });
+    if (r && r.ok) list.dismiss();
+    return r && r.closed ? "closed" : null;
+  }
+
+  function finishPreview(entry, state) {
+    const origin = state.origin;
+    previewOriginal = null;
+    if (state.crossed) {
+      // Every other tab the preview visited goes back; "" returns to M's spot.
+      send({ type: "vimscope:marks_preview_end", cancel: false });
+      if (entry.here) {
+        goToMark(entry.mark);
+        showHud(`Mark ${entry.key}`);
+      } else goToEntry(entry, origin);
+      return;
+    }
+    goToEntry(entry, marksScope === "shared" ? origin : origin && { x: origin.x, y: origin.y, path: origin.path });
+  }
+
+  function cancelPreview(state) {
+    if (previewOriginal && state.moved) goToMark(previewOriginal);
+    previewOriginal = null;
+    if (state.crossed) send({ type: "vimscope:marks_preview_end", cancel: true });
+  }
+
+  chrome.runtime.onMessage.addListener((message) => {
+    if (!message) return;
+    if (message.type === "vimscope:marks_list_open" && message.state) {
+      if (marksList) marksList.dismiss();
+      openMarksList(message.state);
+    } else if (message.type === "vimscope:marks_preview_restore") {
+      if (marksList) marksList.dismiss();
+      if (previewOriginal) goToMark(previewOriginal);
+      previewOriginal = null;
+    }
+  });
 
   // ---------------------------------------------------------------------
   // Key dispatch.
@@ -1669,6 +2001,11 @@
   // the page (untouched, not even stopPropagation'd) until Esc. Returns
   // true if the key belonged to one of them.
   function handleModalKey(event) {
+    if (markPending) {
+      consume(event);
+      handleMarkKey(event);
+      return true;
+    }
     if (panel) {
       consume(event);
       if (!MODIFIER_KEYS.has(event.key)) panel.handleKey(event);
@@ -1682,6 +2019,11 @@
     if (mediaMenu) {
       consume(event);
       if (!MODIFIER_KEYS.has(event.key)) mediaMenu.handleKey(event);
+      return true;
+    }
+    if (marksList) {
+      consume(event);
+      if (!MODIFIER_KEYS.has(event.key)) marksList.handleKey(event);
       return true;
     }
     if (textCursor) {
@@ -1792,7 +2134,7 @@
   // then also keeps the matching keyup/keypress from the page. Insert mode
   // isn't included: passing keys through to the page is its whole point.
   function ownsKeyboard() {
-    return !!(panel || elementBrowser || siteMode || mediaMenu || textCursor || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
+    return !!(markPending || marksList || panel || elementBrowser || siteMode || mediaMenu || textCursor || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
   }
 
   globalThis.VimscopePageNav = { handleModalKey, handleEditableEscape, hasPending, handleKey, ownsKeyboard };

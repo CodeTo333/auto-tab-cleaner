@@ -75,16 +75,16 @@
   // current frame, the image). Default on; p toggles it too.
   const PREVIEWS_KEY = "vimscopeElementsPreviews";
 
-  // { x: "left" | "right" | "full", w: fraction of the width,
-  //   y: "top" | "bottom" | "full", h: fraction of the height }
+  // { x: "left" | "right" | "center" | "full", w: fraction of the width,
+  //   y: "top" | "bottom" | "center" | "full", h: fraction of the height }
   // Built-in default: bottom-right, half the height, 40% of the width.
   const BUILT_IN_DOCK = { x: "right", w: 0.4, y: "bottom", h: 0.5 };
 
   function cleanDock(d) {
     const out = { ...BUILT_IN_DOCK };
     if (!d || typeof d !== "object") return out;
-    if (["left", "right", "full"].includes(d.x)) out.x = d.x;
-    if (["top", "bottom", "full"].includes(d.y)) out.y = d.y;
+    if (["left", "right", "center", "full"].includes(d.x)) out.x = d.x;
+    if (["top", "bottom", "center", "full"].includes(d.y)) out.y = d.y;
     if (Number.isFinite(d.w) && d.w > 0 && d.w <= 1) out.w = d.w;
     if (Number.isFinite(d.h) && d.h > 0 && d.h <= 1) out.h = d.h;
     if (out.x === "full") out.w = 1;
@@ -1244,8 +1244,10 @@
       const roomH = Math.max(1, viewH() - 2 * MARGIN);
       const width = Math.min(roomW, Math.max(MIN_WIDTH, dock.w * roomW));
       const height = Math.min(roomH, Math.max(MIN_HEIGHT, dock.h * roomH));
-      const left = dock.x === "left" || dock.x === "full" ? MARGIN : viewW() - MARGIN - width;
-      const top = dock.y === "top" || dock.y === "full" ? MARGIN : viewH() - MARGIN - height;
+      const left =
+        dock.x === "left" || dock.x === "full" ? MARGIN : dock.x === "center" ? Math.round((viewW() - width) / 2) : viewW() - MARGIN - width;
+      const top =
+        dock.y === "top" || dock.y === "full" ? MARGIN : dock.y === "center" ? Math.round((viewH() - height) / 2) : viewH() - MARGIN - height;
       return { left, top, width, height };
     }
 

@@ -72,7 +72,7 @@
   // both modes have, currently on the same key in both — rebinding it here
   // alone splits them, and the panel says so.
   function pickerMode(mode, title, blurb) {
-    const other = mode === "tabs" ? "bookmarks" : "tabs";
+    const other = mode === "tabs" ? "bookmarks" : mode === "bookmarks" ? "tabs" : null;
     const otherTitle = other === "tabs" ? "Tabs mode" : "Bookmarks mode";
     const sharedWith = (state, name) => {
       const binding = state.keymap[name];
@@ -84,8 +84,8 @@
       record: "single",
       rows: () => pk().MODES[mode],
       async load() {
-        const [own, theirs] = await Promise.all([pk().loadKeymap(mode), pk().loadKeymap(other)]);
-        return { ...own, otherKeymap: theirs.keymap };
+        const [own, theirs] = await Promise.all([pk().loadKeymap(mode), other ? pk().loadKeymap(other) : null]);
+        return { ...own, otherKeymap: theirs ? theirs.keymap : null };
       },
       show(state, name) {
         const binding = state.keymap[name];
@@ -148,6 +148,7 @@
   const SETS = {
     tabs: pickerMode("tabs", "Tabs mode keys", "Keys inside the tabs picker"),
     bookmarks: pickerMode("bookmarks", "Bookmarks mode keys", "Keys inside the bookmarks picker"),
+    marks: pickerMode("marks", "Marks list keys", "Keys inside a page's M marks list"),
     shared: {
       title: "Shared picker keys",
       blurb: "Keys both picker modes have — one edit sets both",
@@ -331,13 +332,14 @@
   SETS.browser.rowsFor = (state) =>
     state.commands.map((c) => ({ name: c.name, group: "Set in the browser", label: COMMAND_LABELS[c.name] || c.description || c.name }));
 
-  const SET_ORDER = ["tabs", "bookmarks", "shared", "page", "triggers", "browser"];
+  const SET_ORDER = ["tabs", "bookmarks", "shared", "page", "triggers", "browser", "marks"];
   // The tag each row carries in the all-keys search (/ from the h menu).
   const SET_TAGS = {
     tabs: "Tabs mode",
     bookmarks: "Bookmarks mode",
     shared: "Both picker modes",
     page: "Page navigation",
+    marks: "Marks list",
     triggers: "Opening the picker",
     browser: "Browser shortcut"
   };

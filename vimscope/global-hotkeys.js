@@ -107,7 +107,7 @@
   let keyBookmarkPageSpec = parseBinding("m");
 
   const TRIGGER_KEYS = [KEY_TABS, KEY_SEARCH, KEY_BOOKMARKS, KEY_BOOKMARK_PAGE];
-  const TRIGGER_DEFAULTS = { [KEY_TABS]: "o", [KEY_SEARCH]: "/", [KEY_BOOKMARKS]: "b", [KEY_BOOKMARK_PAGE]: "m" };
+  const TRIGGER_DEFAULTS = { [KEY_TABS]: "o", [KEY_SEARCH]: "/", [KEY_BOOKMARKS]: "b", [KEY_BOOKMARK_PAGE]: "Ctrl+D" };
   function loadTriggers() {
     chrome.storage.local.get(TRIGGER_KEYS).then((result) => {
       const spec = (key) => parseBinding(result[key] || TRIGGER_DEFAULTS[key]);
