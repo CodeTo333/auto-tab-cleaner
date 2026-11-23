@@ -126,6 +126,9 @@
     { group: "Marks", name: "setMark", label: "Set a mark: this key, then any key — remembers where you are on the page", key: "m" },
     { group: "Marks", name: "jumpMark", label: "Go to a mark: this key, then the mark's key (this key twice goes back to where you were before)", key: "\"" },
     { group: "Marks", name: "listMarks", label: "List your marks — browse them like tabs mode, go to one, preview, sort, delete (its keys: ? inside it)", key: "M" },
+    { group: "Video", name: "addTimestamp", label: "Bookmark the video at this moment (a timestamp) — then type a label, or just Enter", key: "g t" },
+    { group: "Video", name: "addSection", label: "Bookmark a section of the video: press at its start, again at its end, then label it", key: "g r" },
+    { group: "Video", name: "videoTimestamps", label: "This video's timestamps — a list or a timeline; moving shows the frame, Enter or Space plays / pauses (its keys: ? inside it)", key: "g T" },
     { group: "Inputs & modes", name: "keymapPanel", label: "Show and rebind these page-navigation keys", key: "?" }
   ];
 

@@ -394,7 +394,7 @@
   // Element walking — over open shadow roots too, since plenty of sites'
   // real buttons/links live inside web components.
 
-  const OUR_HOST_IDS = new Set(["vimscope-overlay-host", "vimscope-site-mode-host", "vimscope-elements-host", "vimscope-media-menu-host", "vimscope-text-cursor-host"]);
+  const OUR_HOST_IDS = new Set(["vimscope-overlay-host", "vimscope-site-mode-host", "vimscope-elements-host", "vimscope-media-menu-host", "vimscope-text-cursor-host", "vimscope-marks-list-host", "vimscope-stamps-host"]);
 
   function* walkElements(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
@@ -1013,6 +1013,7 @@
   // use; only active while the bar is the : line.
   let commandCompleter = null;
   let promptIsCommandLine = false;
+  let promptAllowEmpty = false;
   let find = null; // { query, ranges, index }
 
   function highlightsSupported() {
@@ -1257,9 +1258,12 @@
     else setTimeout(build, 30);
   }
 
-  function startPrompt(label, value, onSubmit, isCommandLine = false) {
+  // allowEmpty: Enter on an empty line still submits ("" — a timestamp
+  // with no label); otherwise an empty line counts as cancelling.
+  function startPrompt(label, value, onSubmit, isCommandLine = false, allowEmpty = false) {
     ensureFindBar();
     promptSubmit = onSubmit;
+    promptAllowEmpty = allowEmpty;
     promptIsCommandLine = isCommandLine;
     commandCompleter?.hide();
     findPrefix.textContent = label;
@@ -1318,7 +1322,7 @@
       const submit = promptSubmit;
       promptSubmit = null;
       const text = findInput.value.trim();
-      if (keep && text) submit(text);
+      if (keep && (text || promptAllowEmpty)) submit(text);
       return;
     }
     if (keep && find && find.ranges.length) {
@@ -1633,7 +1637,10 @@
     commandLine: () => startCommandLine(),
     setMark: () => startMark("set"),
     jumpMark: () => startMark("jump"),
-    listMarks: () => openMarksList()
+    listMarks: () => openMarksList(),
+    addTimestamp: () => addTimestamp(),
+    addSection: () => addSection(),
+    videoTimestamps: () => openStampsMenu()
   };
 
   // ---------------------------------------------------------------------
@@ -1965,6 +1972,203 @@
   });
 
   // ---------------------------------------------------------------------
+  // Video timestamps (video-stamps.js) — g t saves the moment the video is
+  // at, g r a section (pressed at its start, then at its end), each with
+  // a label; g T lists them, or lays them out on a timeline. They're
+  // bookmarks (background.js keeps them), so bookmarks mode opens them
+  // too: the URL's #vimscope-t= starts the video there (below).
+
+  let stampsMenu = null;
+  let pendingSection = null; // { start, key } — g r's start, waiting for its end
+
+  function stampVideo() {
+    const MM = globalThis.VimscopeMediaMenu;
+    const media = MM ? MM.pickMedia() : document.querySelector("video, audio");
+    return media && media.readyState > 0 ? media : null;
+  }
+
+  function videoTitle() {
+    return document.title.replace(/^\(\d+\)\s*/, "").replace(/\s+-\s+YouTube$/, "").trim() || location.hostname;
+  }
+
+  // The keys an action is bound to right now, for messages ("g t");
+  // "(unbound)" if none — so hints follow a rebind.
+  function bindingOf(action) {
+    return (keymap[action] || "").split(" ").filter(Boolean).join(" ") || "(unbound)";
+  }
+
+  async function saveStamp(start, end, label) {
+    const VS = globalThis.VimscopeVideoStamps;
+    const stored = await chrome.storage.local.get([VS.DEFAULT_COLOR_KEY, VS.LABEL_COLORS_KEY]).catch(() => ({}));
+    // A label linked to a colour (m in the menu, or the options page) gets it.
+    const linked = VS.linkedColor(stored[VS.LABEL_COLORS_KEY], label);
+    const color = linked || VS.toHex(stored[VS.DEFAULT_COLOR_KEY]) || VS.DEFAULT_COLOR;
+    const r = await send({ type: "vimscope:stamps_add", url: location.href, videoTitle: videoTitle(), start, end, label, color });
+    const what = VS.timeText({ start, end });
+    if (r && r.ok) {
+      showHud(`Saved ${what}${label ? " " + label : ""} — in ${r.folder || VS.FOLDER_NAME}`);
+      refreshSectionWatch(true);
+    }
+    else showHud(`Couldn't save the timestamp${r && r.error ? " — " + r.error : ""}`);
+  }
+
+  function addTimestamp() {
+    const VS = globalThis.VimscopeVideoStamps;
+    const video = VS && stampVideo();
+    if (!video) return showHud("No video here to timestamp");
+    const start = video.currentTime;
+    startPrompt(`Timestamp ${VS.fmtTime(start)} — label (Enter for none):`, "", (label) => saveStamp(start, null, label), false, true);
+  }
+
+  function addSection() {
+    const VS = globalThis.VimscopeVideoStamps;
+    const video = VS && stampVideo();
+    if (!video) return showHud("No video here to timestamp");
+    const key = VS.videoKey(location.href);
+    const t = video.currentTime;
+    if (!pendingSection || pendingSection.key !== key) {
+      pendingSection = { start: t, key };
+      showHud(`Section starts at ${VS.fmtTime(t)} — ${bindingOf("addSection")} again where it ends`, true);
+      return;
+    }
+    const start = Math.min(pendingSection.start, t);
+    const end = Math.max(pendingSection.start, t);
+    pendingSection = null;
+    hideHud();
+    if (end - start < 0.5) return showHud("That section has no length — start it again");
+    startPrompt(`Section ${VS.timeText({ start, end })} — label (Enter for none):`, "", (label) => saveStamp(start, end, label), false, true);
+  }
+
+  async function openStampsMenu() {
+    const VS = globalThis.VimscopeVideoStamps;
+    if (!VS || !VS.open || stampsMenu) return;
+    const video = stampVideo();
+    if (!video) return showHud("No video here");
+    panelPending = [];
+    hideHud();
+    const r = await send({ type: "vimscope:stamps_get", url: location.href });
+    if (!r || !r.ok) return showHud(`Couldn't read the timestamps${r && r.error ? " — " + r.error : ""}`);
+    if (stampsMenu) return;
+    stampsMenu = VS.open({
+      video,
+      title: videoTitle(),
+      stamps: r.stamps,
+      update: (stamp, patch) => send({ type: "vimscope:stamps_update", id: stamp.id, ...patch }),
+      remove: async (gone) => {
+        const res = await send({ type: "vimscope:stamps_remove", ids: gone.map((st) => st.id) });
+        return res && res.items;
+      },
+      restore: async (items) => {
+        const res = await send({ type: "vimscope:stamps_restore", items });
+        return (res && res.stamps) || [];
+      },
+      pageKeys: { addTimestamp: bindingOf("addTimestamp"), addSection: bindingOf("addSection") },
+      openKeys: () => openKeymapPanel("stamps"),
+      onClose: () => {
+        stampsMenu = null;
+        refreshSectionWatch(true);
+      }
+    });
+  }
+
+  // A section ending while the video plays: a note (options: on by
+  // default), and a pause there (off by default). The video's sections are
+  // read when it starts playing, and again after the menu or a save.
+  const sectionWatch = { key: null, sections: [], video: null, last: null, note: true, pause: false, loading: null };
+  async function refreshSectionWatch(force = false) {
+    const VS = globalThis.VimscopeVideoStamps;
+    if (!VS) return;
+    const key = VS.videoKey(location.href);
+    if (!force && sectionWatch.key === key) return;
+    sectionWatch.key = key;
+    const [r, st] = await Promise.all([
+      send({ type: "vimscope:stamps_get", url: location.href }),
+      chrome.storage.local.get([VS.SECTION_END_NOTE_KEY, VS.SECTION_END_PAUSE_KEY]).catch(() => ({}))
+    ]);
+    sectionWatch.note = st[VS.SECTION_END_NOTE_KEY] !== false;
+    sectionWatch.pause = st[VS.SECTION_END_PAUSE_KEY] === true;
+    if (sectionWatch.key === key) sectionWatch.sections = r && r.ok ? r.stamps.filter((x) => x.end != null) : [];
+  }
+  function onSectionTime(event) {
+    const video = event.target;
+    if (video !== sectionWatch.video) return;
+    const t = video.currentTime;
+    const last = sectionWatch.last;
+    sectionWatch.last = t;
+    if (last == null || video.paused || video.seeking || !sectionWatch.sections.length) return;
+    // Plain playback only — a jump (seek, a timestamp picked) isn't an end.
+    const step = t - last;
+    if (step <= 0 || step > Math.max(1.5, 1.2 * (video.playbackRate || 1))) return;
+    const VS = globalThis.VimscopeVideoStamps;
+    for (const sec of sectionWatch.sections) {
+      if (last < sec.end && t >= sec.end && last >= sec.start - 0.3) {
+        if (sectionWatch.pause) {
+          video.pause();
+          try {
+            video.currentTime = sec.end;
+          } catch {}
+        }
+        if (sectionWatch.note || sectionWatch.pause) {
+          VS?.toast(`■ Section ended${sectionWatch.pause ? " — paused" : ""} · ${VS.timeText(sec)}${sec.label ? " " + sec.label : ""}`, sec.color || VS.DEFAULT_COLOR);
+        }
+        break;
+      }
+    }
+  }
+  if (window === window.top) {
+    // play doesn't bubble, but it can be caught on the way down.
+    document.addEventListener(
+      "play",
+      (event) => {
+        const video = event.target;
+        if (!(video instanceof HTMLMediaElement) || !globalThis.VimscopeVideoStamps) return;
+        if (sectionWatch.video !== video) {
+          sectionWatch.video?.removeEventListener("timeupdate", onSectionTime);
+          sectionWatch.video = video;
+          sectionWatch.last = null;
+          video.addEventListener("timeupdate", onSectionTime);
+        }
+        refreshSectionWatch();
+      },
+      true
+    );
+    try {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        const VS = globalThis.VimscopeVideoStamps;
+        if (area === "local" && VS && (changes[VS.SECTION_END_NOTE_KEY] || changes[VS.SECTION_END_PAUSE_KEY])) refreshSectionWatch(true);
+      });
+    } catch {}
+  }
+
+  // A timestamp bookmark opened: #vimscope-t=START[-END] starts the video
+  // there, once it has loaded.
+  function seekToHashStamp() {
+    const VS = globalThis.VimscopeVideoStamps;
+    const stamp = VS && VS.parseStamp(location.href);
+    if (!stamp) return;
+    let tries = 0;
+    const attempt = () => {
+      const video = stampVideo();
+      if (!video) {
+        if (++tries < 60) setTimeout(attempt, 250);
+        return;
+      }
+      try {
+        if (Math.abs(video.currentTime - stamp.start) > 0.5) video.currentTime = stamp.start;
+        if (video.paused) {
+          const p = video.play();
+          if (p && p.catch) p.catch(() => {});
+        }
+      } catch {}
+    };
+    attempt();
+  }
+  if (window === window.top) {
+    seekToHashStamp();
+    window.addEventListener("hashchange", seekToHashStamp);
+  }
+
+  // ---------------------------------------------------------------------
   // Key dispatch.
 
   const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta", "CapsLock"]);
@@ -2010,6 +2214,13 @@
   // the page (untouched, not even stopPropagation'd) until Esc. Returns
   // true if the key belonged to one of them.
   function handleModalKey(event) {
+    // Esc while a section waits for its end (g r) drops it.
+    if (pendingSection && event.key === "Escape" && !findBarOpen) {
+      consume(event);
+      pendingSection = null;
+      showHud("Section cancelled");
+      return true;
+    }
     if (markPending) {
       consume(event);
       handleMarkKey(event);
@@ -2033,6 +2244,11 @@
     if (marksList) {
       consume(event);
       if (!MODIFIER_KEYS.has(event.key)) marksList.handleKey(event);
+      return true;
+    }
+    if (stampsMenu) {
+      consume(event);
+      if (!MODIFIER_KEYS.has(event.key)) stampsMenu.handleKey(event);
       return true;
     }
     if (textCursor) {
@@ -2143,7 +2359,7 @@
   // then also keeps the matching keyup/keypress from the page. Insert mode
   // isn't included: passing keys through to the page is its whole point.
   function ownsKeyboard() {
-    return !!(markPending || marksList || panel || elementBrowser || siteMode || mediaMenu || textCursor || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
+    return !!(markPending || marksList || stampsMenu || panel || elementBrowser || siteMode || mediaMenu || textCursor || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
   }
 
   globalThis.VimscopePageNav = { handleModalKey, handleEditableEscape, hasPending, handleKey, ownsKeyboard };

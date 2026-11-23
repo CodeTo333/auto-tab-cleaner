@@ -148,6 +148,37 @@
       { group: "Placement", name: "resetDock", label: "Back to the default size and place", key: "=" },
       { group: "Other", name: "keymapPanel", label: "Show and rebind these keys", key: "?" },
       { group: "Other", name: "quit", label: "Close (puts you back if the preview moved you; same as Escape)", key: "q" }
+    ],
+    // The page's video timestamps menu (video-stamps.js, g T on a page).
+    stamps: [
+      { group: "Moving", name: "moveDown", label: "Next timestamp (list: down) — the video jumps to its frame", key: "j" },
+      { group: "Moving", name: "moveUp", label: "Previous timestamp (list: up)", key: "k" },
+      { group: "Moving", name: "left", label: "Previous timestamp (timeline) · left in the colour pickers", key: "h" },
+      { group: "Moving", name: "right", label: "Next timestamp (timeline) · play / pause (list) · right in the colour pickers", key: "l" },
+      { group: "Moving", name: "goPrefix", label: "Go-to prefix (gg = first, {n}gg = number n)", key: "g" },
+      { group: "Moving", name: "jumpBottom", label: "Last timestamp ({n}G = number n)", key: "G" },
+      { group: "Moving", name: "first", label: "First timestamp (0 works too)", key: "^" },
+      { group: "Moving", name: "last", label: "Last timestamp", key: "$" },
+      { group: "Moving", name: "pageDown", label: "Down half a list", key: "Ctrl+D" },
+      { group: "Moving", name: "pageUp", label: "Up half a list", key: "Ctrl+U" },
+      { group: "Playing", name: "play", label: "Play / pause (same as Enter) — the menu stays open; picks the colour in a picker", key: "Space" },
+      { group: "Playing", name: "toggleView", label: "Switch between the list and the timeline", key: "Tab" },
+      { group: "Editing", name: "relabel", label: "Label the timestamp (or change its label)", key: "r" },
+      { group: "Editing", name: "linkLabel", label: "Link the label to the timestamp's colour — every timestamp labelled the same gets it (again: unlink)", key: "m" },
+      { group: "Editing", name: "delete", label: "Delete prefix (dd, d{n}j, dk, dh, dl, dgg, dG)", key: "d" },
+      { group: "Editing", name: "undo", label: "Undo the last delete", key: "u" },
+      { group: "Editing", name: "filter", label: "Filter (by label or time)", key: "/" },
+      { group: "Colours", name: "nextColor", label: "Next of the 16 colours (in the grid picker: this spot's next layer)", key: "c" },
+      { group: "Colours", name: "prevColor", label: "Previous of the 16 colours (in the grid picker: this spot's previous layer)", key: "C" },
+      { group: "Colours", name: "colorGrid", label: "Colour picker: 16 spots in a grid, each with 8 layers of colour", key: "p" },
+      { group: "Colours", name: "allLayerNext", label: "Grid picker: every spot to the next layer ({n} first: all to layer n)", key: "L" },
+      { group: "Colours", name: "allLayerPrev", label: "Grid picker: every spot to the previous layer ({n} first: all to layer n)", key: "H" },
+      { group: "Colours", name: "colorWheel", label: "Colour wheel: click a colour, or move to any pixel", key: "w" },
+      { group: "Colours", name: "typeColor", label: "Type a colour (#hex or a name)", key: "#" },
+      { group: "Colours", name: "brighter", label: "Colour wheel: brighter", key: "+" },
+      { group: "Colours", name: "darker", label: "Colour wheel: darker", key: "-" },
+      { group: "Other", name: "keymapPanel", label: "Show and rebind these keys", key: "?" },
+      { group: "Other", name: "quit", label: "Close — the video goes back to where it was, unless you played it from here (same as Escape)", key: "q" }
     ]
   };
 

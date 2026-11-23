@@ -837,6 +837,40 @@
     <span>Reopen it where I last left it, instead of the default above</span>
   </label>
 
+  <h3 style="margin: 18px 0 6px">Video timestamps (<code>g t</code>, <code>g r</code>, <code>g T</code> on a page)</h3>
+  <label class="row">
+    <span>New timestamps' colour</span>
+    <input type="color" id="stamp-default-color" style="width: 4em; padding: 0" />
+  </label>
+  <p class="hint">
+    <code>g t</code> bookmarks the video at the moment it's at, <code>g r</code> (pressed at the start, then the
+    end) a section of it; type a label, or just Enter. They're saved in Other bookmarks › Vimscope timestamps ›
+    the video's title, so bookmarks mode opens them there. <code>g T</code> lists them, or (<code>Tab</code>)
+    shows them on a timeline; <code>c</code>/<code>C</code> there step through 16 colours, and there's a
+    colour grid, a colour wheel and a typed colour too (their keys are on that menu's <code>?</code>).
+  </p>
+  <label>
+    <input type="checkbox" id="stamp-section-end-note" />
+    <span>Show a note when a section ends while the video plays</span>
+  </label>
+  <label>
+    <input type="checkbox" id="stamp-section-end-pause" />
+    <span>Pause the video when a section ends</span>
+  </label>
+  <p class="hint">Only plain playback counts: jumping past a section's end doesn't.</p>
+
+  <h3 style="margin: 14px 0 6px">Labels linked to colours</h3>
+  <p class="hint">
+    A timestamp labelled one of these gets its colour (any capitals). In the timestamps menu, the link key
+    (<code>m</code> by default) links the label of the one you're on to its colour.
+  </p>
+  <div id="stamp-label-colors"></div>
+  <label class="row">
+    <input type="text" id="stamp-link-label" placeholder="label, e.g. dogs" spellcheck="false" style="width: 14em; text-align: left" />
+    <input type="color" id="stamp-link-color" value="#3b82f6" style="width: 4em; padding: 0" />
+    <button type="button" id="stamp-link-add">Link</button>
+  </label>
+
   <label class="row">
     <span>Scrolling style:</span>
     <select id="page-nav-scroll-style">

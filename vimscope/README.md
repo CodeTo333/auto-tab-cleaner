@@ -270,6 +270,39 @@ A cached placeholder (`lazy.html`) is always swapped for its real page, never re
 
 **Changed, at request — fuzzy `:` suggestions**: the `:` dropdown (page, tabs mode, bookmarks mode) now also suggests names that match loosely. First come names that start with what's typed, then names that contain it. Then the same two matches ignoring `-` and `_` (`loadall` → `load-all`, `hardreload` → `hard-reload`), then names with the typed letters in order (`hrdreloadall` → `hard-reload-all`), then names within a typo or two (`realod` → `reload`, `clsoe` → `close-…`; one from 3 letters, two from 5). This applies to custom commands and to the word after a `;`. Running a line still needs the exact name: Tab fills it in from the suggestion.
 
+**Added, at request — video timestamps (`g t`, `g r`, `g T`)**:
+- **Saving.** On a page with a video, `g t` bookmarks the moment it's at. `g r` saves a section instead: press it at the start, then again at the end (`Esc` in between drops it). Either way you then type a label, or just press `Enter` for none.
+- **Where they go.** Each one is a real bookmark in Other bookmarks › Vimscope timestamps › the video's title, named `1:23 label` or `1:10–1:35 label`. Bookmarks mode shows them, and opening one starts the video there. On YouTube the link is the plain watch URL with `&t=`. Everything else (start, end, colour) is in the link's `#vimscope-t=…` part, so moving, renaming or backing them up keeps them whole. Renaming one in bookmarks mode changes its label.
+- **The menu.** `g T` lists this video's timestamps in time order. Moving onto one pauses the video on that frame. `Enter` or `Space` (and `l` in the list) plays from it and closes the menu; `q`/`Esc` closes it and puts the video back where it was.
+- **Two views.** `Tab` switches between the list (`j`/`k`, counts, `gg`/`G`, `Ctrl+d`/`u`, line numbers) and a timeline. On the timeline, every timestamp sits on a line across the screen: a dot for a single moment, or two dots and the line between them for a section, all in its colour. Overlapping sections stack above each other. `h`/`l` (and `j`/`k`) go from one to the next, `^`/`0` and `$` jump to the first and last, and a bubble shows the current one's time and label. The menu opens in whichever view you used last.
+- **Editing.** `r` changes the label. `c` steps through a palette of colours, and `C` takes any colour by name or `#hex`. `dd`, `{n}dd`, `dj`/`dk`/`dh`/`dl`, `dG` and `dgg` delete, `u` undoes, and `/` filters.
+- **Settings.** The keys can be changed on the keybindings page ("Video timestamps") or with `?` in the menu. Options → "Video timestamps" sets the colour new ones get.
+- **Limits.** It works on the page's own video (what's playing, else the biggest), not one inside an embedded frame. A section's end is a marker, so playing a section doesn't stop there.
+
+**Changed, at request — timestamps menu, colours, links, section ends, live key hints**:
+- **Play and pause in the menu.** `Enter`/`Space` (and `l` in the list) now play or pause without closing it. While it's playing, moving to another timestamp keeps playing from there. While it's paused, moving shows the frame. `q`/`Esc` put the video back where it was, unless you played it from the menu; then they just close.
+- **16 colours.** `c`/`C` step forward and back through 16 distinct colours on the timestamp you're on.
+- **Colour grid (`p`).** The same 16 as a 4×4 grid: `hjkl` move, `c`/`C` step forward/back, and `Enter`/`Space` or a click picks. The timeline previews the colour as you move, and `Esc` cancels.
+- **Colour wheel (`w`).** Click any colour, or move pixel by pixel with `hjkl` (with counts: `10l`). `+`/`-` change the brightness (the bar under the wheel can be clicked too). `Enter`/`Space` or a double-click picks.
+- **Typed colour (`#`).** Any CSS colour name or `#hex`.
+- **Labels linked to colours.** `m` links the current timestamp's label to its colour: every timestamp labelled the same (any capitals) gets that colour, including ones labelled later. The others in this video are recoloured straight away, and `m` again unlinks. Options → "Labels linked to colours" lists the links and lets you add, recolour or remove them.
+- **Section ends.** When a section ends during normal playback, a note in the section's colour says so (on by default). A new option, "Pause the video when a section ends" (off by default), also stops it there. Jumping past an end doesn't count.
+- **Key hints follow your bindings.** Every hint that names a rebindable key now shows the key it's bound to right now, so rebinding the list/timeline switch to `.` shows `. for timeline`. This covers:
+  - the timestamps menu and its pickers;
+  - the marks list;
+  - tabs and bookmarks mode's notes (`R` regex narrowing, `Q`, `.` duplicates, `f`/`F` folders, `p`/`P` move, the `D` confirms);
+  - the page's own messages (`s` find, `g p` resume, a section waiting for its end, the empty marks and timestamps lists);
+  - site modes' "none on screen yet" note.
+
+  Key descriptions in the keys panels that named other keys were reworded so they no longer go stale. Menus whose keys can't be rebound (the `e` list, the media menu, the keys panel, the comment cursor) keep their fixed hints.
+
+**Changed, at request — a link to the video in its timestamps folder, colour layers**:
+- **Video link.** Each "Vimscope timestamps › <video>" folder now starts with a plain link to the video itself (titled like the folder; on YouTube the watch URL without `t=`). Folders made before this get theirs the next time that video's timestamps are loaded, and if the link gets moved down it goes back to the top. Folders you moved timestamps into yourself are left alone.
+- **Colour layers in the grid (`p`).** `hjkl` still move between the 16 spots, but `c`/`C` now cycle the spot you're on through 8 layers, one colour from each of 8 palettes: Vivid (the old 16), Pastel, Deep, Neon, Earth, Ocean, Sunset, Greys. The grid's title and the line under it show `layer n/8`, and each spot has its layer number in the corner.
+  - `L`/`H` move every spot to the next/previous layer at once, and `{n}L` (e.g. `3L`) puts them all on layer n.
+  - The grid remembers each spot's layer.
+  - Outside the grid, `c`/`C` step through the 16 colours of whichever layer the timestamp's colour is from.
+
 ## Later: the `:` command line reaching other extensions and DevTools
 
 Notes for later, from a discussion on 2026-11-22. Nothing here is built yet. The goal: `:` commands that use another extension's features (say `:color-picker` for a color-dropper extension) or open DevTools (`:console`, `:selection-tool` for picking an element). Here is what Chrome allows, what doesn't work, and the routes that do.

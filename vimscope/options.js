@@ -611,6 +611,82 @@ marksRememberDock.addEventListener("change", () => {
   chrome.storage.local.set({ [pageNavKeymap.MARKS_REMEMBER_DOCK_KEY]: marksRememberDock.checked });
 });
 
+// Video timestamps (video-stamps.js): the colour new ones get.
+const stampDefaultColorInput = document.getElementById("stamp-default-color");
+chrome.storage.local.get("vimscopeStampDefaultColor").then((result) => {
+  const c = result.vimscopeStampDefaultColor;
+  stampDefaultColorInput.value = /^#[0-9a-f]{6}$/i.test(c || "") ? c : "#ffd93d";
+});
+stampDefaultColorInput.addEventListener("change", () => {
+  chrome.storage.local.set({ vimscopeStampDefaultColor: stampDefaultColorInput.value });
+});
+// When a section ends: a note (default on), a pause (default off).
+const stampEndNote = document.getElementById("stamp-section-end-note");
+const stampEndPause = document.getElementById("stamp-section-end-pause");
+chrome.storage.local.get(["vimscopeStampSectionEndNote", "vimscopeStampSectionEndPause"]).then((r) => {
+  stampEndNote.checked = r.vimscopeStampSectionEndNote !== false;
+  stampEndPause.checked = r.vimscopeStampSectionEndPause === true;
+});
+stampEndNote.addEventListener("change", () => chrome.storage.local.set({ vimscopeStampSectionEndNote: stampEndNote.checked }));
+stampEndPause.addEventListener("change", () => chrome.storage.local.set({ vimscopeStampSectionEndPause: stampEndPause.checked }));
+// Labels linked to colours: { label (lower-case): "#rrggbb" }.
+const STAMP_LINKS_KEY = "vimscopeStampLabelColors";
+const stampLinksEl = document.getElementById("stamp-label-colors");
+let stampLinks = {};
+function paintStampLinks() {
+  stampLinksEl.textContent = "";
+  const labels = Object.keys(stampLinks).sort();
+  if (!labels.length) {
+    const p = document.createElement("p");
+    p.className = "hint";
+    p.textContent = "None yet.";
+    stampLinksEl.append(p);
+  }
+  for (const label of labels) {
+    const row = document.createElement("label");
+    row.className = "row";
+    const name = document.createElement("span");
+    name.textContent = label;
+    const color = document.createElement("input");
+    color.type = "color";
+    color.value = /^#[0-9a-f]{6}$/i.test(stampLinks[label]) ? stampLinks[label] : "#ffffff";
+    color.style.cssText = "width: 4em; padding: 0";
+    color.addEventListener("change", () => saveStampLinks({ ...stampLinks, [label]: color.value }));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", () => {
+      const next = { ...stampLinks };
+      delete next[label];
+      saveStampLinks(next);
+    });
+    row.append(name, color, remove);
+    stampLinksEl.append(row);
+  }
+}
+function saveStampLinks(next) {
+  stampLinks = next;
+  chrome.storage.local.set({ [STAMP_LINKS_KEY]: next });
+  paintStampLinks();
+}
+chrome.storage.local.get(STAMP_LINKS_KEY).then((r) => {
+  stampLinks = r[STAMP_LINKS_KEY] && typeof r[STAMP_LINKS_KEY] === "object" ? r[STAMP_LINKS_KEY] : {};
+  paintStampLinks();
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[STAMP_LINKS_KEY]) {
+    stampLinks = changes[STAMP_LINKS_KEY].newValue || {};
+    paintStampLinks();
+  }
+});
+document.getElementById("stamp-link-add").addEventListener("click", () => {
+  const input = document.getElementById("stamp-link-label");
+  const label = input.value.trim().toLowerCase();
+  if (!label) return input.focus();
+  saveStampLinks({ ...stampLinks, [label]: document.getElementById("stamp-link-color").value });
+  input.value = "";
+});
+
 const pageNavFindAcrossInput = document.getElementById("page-nav-find-across-lines");
 chrome.storage.local.get(pageNavKeymap.FIND_ACROSS_LINES_KEY).then((result) => {
   pageNavFindAcrossInput.checked = result[pageNavKeymap.FIND_ACROSS_LINES_KEY] === true;

@@ -2,6 +2,8 @@
 // with the content scripts (see runCustomCommand() below).
 importScripts("custom-commands.js");
 importScripts("media-menu.js");
+// video-stamps.js — the video timestamp bookmarks' URL and title format.
+importScripts("video-stamps.js");
 // github-sync.js — the GitHub backup of settings and bookmarks (its
 // schedules run here); the two keymap files are what it writes bindings from.
 importScripts("picker-keymap.js");
@@ -285,6 +287,161 @@ async function undoRestoreMode(tabCount) {
 // bookmarks "2"; falls back by position if this profile's tree is shaped
 // differently.
 const SESSION_BOOKMARK_LOCATION_KEY = "vimscopeSessionBookmarkLocation";
+
+// ---------------------------------------------------------------------------
+// Video timestamps (video-stamps.js, page-nav's g t / g r / g T): bookmarks
+// whose URL carries #vimscope-t=…. The bookmarks are the only copy, so a
+// timestamp moved, renamed or deleted in bookmarks mode is the same here.
+// New ones go next to the video's other timestamps, or else into Other
+// bookmarks › Vimscope timestamps › <video title>. Each of those video
+// folders starts with a plain link to the video itself, titled like it.
+
+function stampOf(node) {
+  const VS = globalThis.VimscopeVideoStamps;
+  const p = VS.parseStamp(node.url);
+  if (!p) return null;
+  return { id: node.id, parentId: node.parentId, index: node.index, url: node.url, title: node.title, start: p.start, end: p.end, color: p.color, label: VS.labelFromTitle(node.title) };
+}
+
+async function stampNodesFor(url) {
+  const VS = globalThis.VimscopeVideoStamps;
+  const key = VS.videoKey(url);
+  const [root] = await chrome.bookmarks.getTree();
+  const out = [];
+  const walk = (n) => {
+    if (n.url) {
+      if (n.url.includes("#" + VS.HASH_KEY + "=") && VS.videoKey(n.url) === key) out.push(n);
+    } else (n.children || []).forEach(walk);
+  };
+  walk(root);
+  return out;
+}
+
+async function stampFolder(url, videoTitle) {
+  const VS = globalThis.VimscopeVideoStamps;
+  const existing = await stampNodesFor(url);
+  if (existing.length) {
+    // The folder holding most of them (one moved off by hand doesn't count).
+    const counts = new Map();
+    for (const n of existing) counts.set(n.parentId, (counts.get(n.parentId) || 0) + 1);
+    const best = [...counts].sort((x, y) => y[1] - x[1])[0][0];
+    const [parent] = await chrome.bookmarks.get(best);
+    return { id: parent.id, name: parent.title };
+  }
+  const [root] = await chrome.bookmarks.getTree();
+  const roots = root.children || [];
+  const other = roots.find((r) => r.id === "2") || roots[1] || roots[0];
+  let top = (other.children || []).find((c) => !c.url && c.title === VS.FOLDER_NAME);
+  if (!top) top = await chrome.bookmarks.create({ parentId: other.id, title: VS.FOLDER_NAME });
+  const name = String(videoTitle || "Video").slice(0, 200);
+  const kids = await chrome.bookmarks.getChildren(top.id);
+  let folder = kids.find((c) => !c.url && c.title === name);
+  if (!folder) folder = await chrome.bookmarks.create({ parentId: top.id, title: name });
+  return { id: folder.id, name: folder.title };
+}
+
+// The link to the video (titled like the folder) at the top of a Vimscope timestamps ›
+// <video> folder: made if missing, moved back up if it isn't first. Only
+// in vimscope's own video folders — a folder you moved timestamps into by
+// hand is left alone.
+async function ensureVideoLink(folderId, url) {
+  const VS = globalThis.VimscopeVideoStamps;
+  try {
+    const [folder] = await chrome.bookmarks.get(String(folderId));
+    if (!folder || folder.url || !folder.parentId) return;
+    const [parent] = await chrome.bookmarks.get(folder.parentId);
+    if (!parent || parent.title !== VS.FOLDER_NAME) return;
+    const key = VS.videoKey(url);
+    const kids = await chrome.bookmarks.getChildren(folder.id);
+    const link = kids.find((n) => n.url && !VS.parseStamp(n.url) && VS.videoKey(n.url) === key);
+    if (!link) {
+      await chrome.bookmarks.create({ parentId: folder.id, index: 0, title: folder.title, url: VS.videoPageUrl(url) });
+    } else {
+      if (link.index !== 0) await chrome.bookmarks.move(link.id, { parentId: folder.id, index: 0 });
+      // Links made while they were titled "▶ <title>": just the title.
+      if (link.title.startsWith("▶ ")) await chrome.bookmarks.update(link.id, { title: link.title.slice(2) });
+    }
+  } catch {}
+}
+
+async function stampsMessage(message) {
+  const VS = globalThis.VimscopeVideoStamps;
+  try {
+    switch (message.type) {
+      case "vimscope:stamps_get": {
+        const nodes = await stampNodesFor(message.url);
+        // Folders made before the video link was added get theirs now.
+        for (const parentId of new Set(nodes.map((n) => n.parentId))) await ensureVideoLink(parentId, message.url);
+        const stamps = (await stampNodesFor(message.url)).map(stampOf).filter(Boolean).sort(VS.byTime);
+        return { ok: true, stamps };
+      }
+      case "vimscope:stamps_add": {
+        const start = Number(message.start);
+        const end = message.end == null ? null : Number(message.end);
+        if (!Number.isFinite(start) || (end != null && !Number.isFinite(end))) return { ok: false, error: "no time" };
+        const stamp = { start, end, label: String(message.label || "").trim(), color: VS.toHex(message.color) || VS.DEFAULT_COLOR };
+        const folder = await stampFolder(message.url, message.videoTitle);
+        await ensureVideoLink(folder.id, message.url);
+        // Kept in time order inside the folder: before the first later one.
+        const kids = await chrome.bookmarks.getChildren(folder.id);
+        const later = kids.find((n) => {
+          const p = n.url && VS.parseStamp(n.url);
+          return p && p.start > start;
+        });
+        const node = await chrome.bookmarks.create({
+          parentId: folder.id,
+          ...(later ? { index: later.index } : {}),
+          title: VS.stampTitle(stamp),
+          url: VS.stampUrl(message.url, stamp)
+        });
+        return { ok: true, stamp: stampOf(node), folder: `${VS.FOLDER_NAME} › ${folder.name}` };
+      }
+      case "vimscope:stamps_update": {
+        const [node] = await chrome.bookmarks.get(String(message.id));
+        const cur = stampOf(node);
+        if (!cur) return { ok: false, error: "not a timestamp any more" };
+        const next = {
+          start: cur.start,
+          end: cur.end,
+          label: "label" in message ? String(message.label || "").trim() : cur.label,
+          color: "color" in message ? VS.toHex(message.color) || cur.color : cur.color
+        };
+        await chrome.bookmarks.update(node.id, { title: VS.stampTitle(next), url: VS.stampUrl(node.url, next) });
+        return { ok: true };
+      }
+      case "vimscope:stamps_remove": {
+        const items = [];
+        for (const id of message.ids || []) {
+          try {
+            const [node] = await chrome.bookmarks.get(String(id));
+            items.push({ parentId: node.parentId, index: node.index, title: node.title, url: node.url });
+            await chrome.bookmarks.remove(node.id);
+          } catch {}
+        }
+        return { ok: true, items };
+      }
+      case "vimscope:stamps_restore": {
+        const stamps = [];
+        for (const item of (message.items || []).slice().sort((a, b) => a.index - b.index)) {
+          let node;
+          try {
+            node = await chrome.bookmarks.create({ parentId: item.parentId, index: item.index, title: item.title, url: item.url });
+          } catch {
+            // Its folder went too: next to the video's other timestamps.
+            const folder = await stampFolder(item.url, "Video");
+            await ensureVideoLink(folder.id, item.url);
+            node = await chrome.bookmarks.create({ parentId: folder.id, title: item.title, url: item.url });
+          }
+          stamps.push(stampOf(node));
+        }
+        return { ok: true, stamps: stamps.filter(Boolean) };
+      }
+    }
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+  return { ok: false };
+}
 
 async function sessionBookmarkParent() {
   const result = await chrome.storage.local.get(SESSION_BOOKMARK_LOCATION_KEY);
@@ -2060,7 +2217,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "media-menu.js", "marks-list.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
   try {
     await chrome.tabs.sendMessage(tabId, message);

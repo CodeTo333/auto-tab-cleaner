@@ -149,6 +149,7 @@
     tabs: pickerMode("tabs", "Tabs mode keys", "Keys inside the tabs picker"),
     bookmarks: pickerMode("bookmarks", "Bookmarks mode keys", "Keys inside the bookmarks picker"),
     marks: pickerMode("marks", "Marks list keys", "Keys inside a page's M marks list"),
+    stamps: pickerMode("stamps", "Video timestamps keys", "Keys inside a page's timestamps menu (list and timeline)"),
     shared: {
       title: "Shared picker keys",
       blurb: "Keys both picker modes have — one edit sets both",
@@ -332,7 +333,7 @@
   SETS.browser.rowsFor = (state) =>
     state.commands.map((c) => ({ name: c.name, group: "Set in the browser", label: COMMAND_LABELS[c.name] || c.description || c.name }));
 
-  const SET_ORDER = ["tabs", "bookmarks", "shared", "page", "triggers", "browser", "marks"];
+  const SET_ORDER = ["tabs", "bookmarks", "shared", "page", "triggers", "browser", "marks", "stamps"];
   // The tag each row carries in the all-keys search (/ from the h menu).
   const SET_TAGS = {
     tabs: "Tabs mode",
@@ -340,6 +341,7 @@
     shared: "Both picker modes",
     page: "Page navigation",
     marks: "Marks list",
+    stamps: "Video timestamps",
     triggers: "Opening the picker",
     browser: "Browser shortcut"
   };

@@ -876,3 +876,40 @@ User presses hotkey
 - **Tab groups support (tabs mode)** — **explicitly declined, 2026-07-13**: "There's no need for tab group support I consider it a useless browser feature." Not being built. Left here only as a record that it was considered and turned down, not as an open item — if this preference ever changes, the original scoping notes (new `"tabGroups"` permission, group headers reusing the folder/window-header ranger metaphor, `:group <name>`, expand/collapse, the three-way interaction with window scoping once that lands) are preserved in this file's git history.
 
 - ~~`Ctrl-a` select-everything-on-screen, and a vim-`V`-style visual-line block-select mode~~ *(requested 2026-09-02, filed as a TODO the same day, implemented the next time it was asked for — see §4's "Shift-V — vim-style visual-line block-select" note in both modes' sections, and the changelog entry below)*.
+
+### Video timestamps (2026-11-22)
+
+- **At request: `g t` / `g r` / `g T`** (page-nav-keymap `addTimestamp`, `addSection`, `videoTimestamps`). New `video-stamps.js` (content script after `marks-list.js`; also `importScripts()`ed by background.js, where it only defines the pure helpers since there's no `document`).
+- **The bookmarks are the only copy.** A timestamp is a bookmark whose URL ends in `#vimscope-t=START[-END]&color=RRGGBB` (seconds to 0.1). YouTube gets the canonical `watch?v=ID&t=STARTs` before that, so YouTube starts there itself. The title is `stampTitle()` (`1:23 label`, `1:10–1:35 label`), and `labelFromTitle()` reads the label back as whatever follows the time(s). So bookmarks mode, sync and the GitHub backup all carry them, and there's no storage that could drift out of step.
+- **Which video.** `videoKey()`: `yt:<id>` for any YouTube URL shape, else the URL without its fragment.
+- **background.js.**
+  - `stamps_get` walks the tree for nodes with `#vimscope-t=` and the same key.
+  - `stamps_add` puts a new one in the folder holding most of that video's timestamps, else Other bookmarks › "Vimscope timestamps" › video title, before the first later one.
+  - `stamps_update` rewrites the title and URL (label, colour).
+  - `stamps_remove` returns `{ parentId, index, title, url }` for `stamps_restore`, which is `u`.
+- **The menu: list and timeline.**
+  - Views: list or timeline, switched with `Tab` and remembered (`vimscopeStampsView`).
+  - Moving pauses the video and sets `currentTime` to the start. `Enter`/`Space` plays from there and closes. `q`/`Esc` restores the time and play state from when it opened, if anything moved.
+  - Timeline lanes: `assignLanes()`, greedy, with a dot counting as ~14px of time, so sections and close points don't overlap.
+  - Keys go through `createTranslator("stamps")` (picker-keymap.js's `MODES.stamps`; keys-panel set `stamps`; keybindings.html "Video timestamps").
+  - Inline inputs in the footer: `/` filter, `r` label, `C` colour (`toHex()` takes any CSS colour).
+- **Opening one.** page-nav's `seekToHashStamp()` (on load and on `hashchange`, top frame only) waits up to 15 s for the video, then seeks and plays.
+- **Other changes.** `startPrompt` gained `allowEmpty`, so Enter with no label still saves. Options: `vimscopeStampDefaultColor` (synced by github-sync.js, as is `vimscopeStampsView`).
+- **2026-11-22, at request: menu play/pause.** `Enter`/`Space`/(list) `l` = `togglePlay()`, which keeps the menu open. `s.playing` makes moves keep playing; `s.playedHere` stops `q`/`Esc` from restoring the original time.
+- **Colours.** `NAMED_PALETTE`, 16 colours; `c`/`C` (`stepColor` ±1).
+  - `p` (`colorGrid`): 4×4 grid, `hjkl` and `c`/`C` move.
+  - `w` (`colorWheel`): HSV disc drawn with ImageData (`hsvToHex`/`hexToHsv`), a crosshair moved by pointer or `hjkl` ±n px, and a brightness bar on `+`/`-`.
+  - `#` (`typeColor`): typed colour. Pickers show their colour on the stamp (`colorOf`) until `Enter`/`Space` commits or `Esc` cancels.
+  - Picker keys go through the same `stamps` translator, so rebinding `moveDown` moves the grid too.
+- **Label links.** `vimscopeStampLabelColors` `{ label (lower-case): hex }`, edited on the options page or with `m` (`linkLabel`, which toggles). Applied by page-nav's `saveStamp` and by relabelling in the menu (`linkedColor()`).
+- **Section ends.** page-nav's `sectionWatch`: a capture-phase `play` listener attaches `timeupdate` to the playing media and loads its sections (`stamps_get`). It loads them again after a save or when the menu closes.
+  - An end is `last < end ≤ now`, with `last ≥ start − 0.3` and a forward step ≤ max(1.5 s, 1.2 × rate), so seeks don't count.
+  - `vimscopeStampSectionEndNote` (default true) shows `VimscopeVideoStamps.toast()`. `vimscopeStampSectionEndPause` (default false) pauses at the end.
+- **Live key hints.** Hints that name a rebindable key read it at paint time:
+  - picker.js: `boundKey()`, `K()` per picker; `paintVisualIndicator`'s `dupesKey`.
+  - marks-list.js and video-stamps.js: `K()` from the loaded keymap.
+  - page-nav.js: `bindingOf()`, and `pageKeys` handed to the marks list and the menu.
+  - site-modes.js: `builtinKey`.
+  - Action labels that named other keys were reworded.
+- **2026-11-23, at request: video link.** background.js `ensureVideoLink(folderId, url)`: in a folder whose parent is "Vimscope timestamps", makes a link titled like the folder → `videoPageUrl()` (YouTube plain watch URL, else no fragment) at index 0, or moves an existing non-stamp link with the same `videoKey` back to 0. Called by `stamps_add`, the `stamps_restore` fallback, and `stamps_get` (once per parent folder, which backfills old folders).
+- **Colour layers.** `LAYERS`: 8 named palettes × 16 (layer 1 = `PALETTE`). The grid keeps `p.layers[16]`; `c`/`C` change `layers[index]`, `L`/`H` (`allLayerNext`/`allLayerPrev`) fill them all (±1 from the current spot's, or `{n}` → layer n). Saved as `vimscopeStampGridLayers` (synced). Opening puts the stamp's colour's spot on its layer (`layerOf()`). Menu `stepColor` cycles within the colour's layer.
