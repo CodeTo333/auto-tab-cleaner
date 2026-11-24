@@ -336,6 +336,7 @@ A cached placeholder (`lazy.html`) is always swapped for its real page, never re
 
 - **The `e` menu opens where you are.** It (and its links / buttons / inputs / media versions) starts on the element nearest the middle of the screen, with its row in the middle of the list, and opening it no longer moves the page — before, building the list scrolled the page to its first element. The page moves only when the cursor goes to a different element.
 - **Clearing a search keeps your place.** After `/` and `Enter` in the `e` menu, `Esc` or `q` clears the search and stays on the element you'd found, with the list back in page order around it (`q` closes only once there's no search). `Esc` while still typing does the same.
+- **Quick `Ctrl+D`.** Options page → "`Ctrl+D` (bookmark this page)": **Opens the folder picker** (default) or **Saves straight into a folder**, with the folder chosen from your bookmark folders (Bookmarks bar by default). Saving straight in names the bookmark after the tab's title, puts it at the end of the folder, and says where it went in the corner of the page. Pressing `Ctrl+D` again within 4 seconds takes that bookmark back out and opens the folder picker instead. A page already in that folder isn't added twice. The bare-key trigger and the `b` of the `e` menu and marks list go the same way. The folder is remembered by id and by its path of names, so it's found on another synced device too.
 
 ## Later: the `:` command line reaching other extensions and DevTools
 

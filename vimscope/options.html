@@ -343,6 +343,25 @@
     save sessions often.
   </p>
 
+  <label class="row">
+    <span><code>Ctrl+D</code> (bookmark this page):</span>
+    <select id="quick-bookmark-mode">
+      <option value="ask">Opens the folder picker</option>
+      <option value="folder">Saves straight into a folder, named after the tab</option>
+    </select>
+  </label>
+  <label class="row" id="quick-bookmark-folder-row">
+    <span>Folder:</span>
+    <select id="quick-bookmark-folder"></select>
+  </label>
+  <p class="hint">
+    Default: the folder picker. Saving straight into a folder skips it — the bookmark goes to the
+    end of the folder you pick here, named after the tab's title, and a note in the corner says
+    where it went. Pressing <code>Ctrl+D</code> again within a few seconds takes it back out and
+    opens the folder picker after all. The same goes for <code>b</code> in the <code>e</code> menu
+    and the marks list. A page already in that folder isn't added twice.
+  </p>
+
   <label>
     <input type="checkbox" id="name-folder-windows" />
     <span>Name a window opened from a folder (bookmarks mode <code>W</code>) after the folder</span>

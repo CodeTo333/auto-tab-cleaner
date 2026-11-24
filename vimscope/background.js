@@ -824,7 +824,64 @@ chrome.commands.onCommand.addListener((command) => {
 async function bookmarkCurrentPage() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab || !tab.url) return;
-  await openPicker("bookmark-page", { bookmarkPage: { title: tab.title || tab.url, url: tab.url } });
+  const page = { title: tab.title || tab.url, url: tab.url };
+  if (await quickBookmark(page, tab)) return;
+  await openPicker("bookmark-page", { bookmarkPage: page });
+}
+
+// Quick bookmarking (options page, added 2026-11-24 at request): Ctrl+D
+// — and anything else that would open the folder picker for a new
+// bookmark (e's b, the marks list's b) — saves straight into one folder,
+// named after the tab, without opening anything. Pressing it again within
+// a few seconds takes that bookmark back out and opens the folder picker
+// instead, for the times you do want to choose.
+const QUICK_BOOKMARK_KEY = "vimscopeQuickBookmark"; // { on, folderId, path: [titles] }
+const QUICK_AGAIN_MS = 4000;
+let lastQuickBookmark = null; // { id, tabId, at, page }
+
+async function quickBookmarkFolder(setting) {
+  if (setting.folderId) {
+    const [node] = await chrome.bookmarks.get(String(setting.folderId)).catch(() => []);
+    if (node && !node.url) return node;
+  }
+  const [root] = await chrome.bookmarks.getTree();
+  // The folder's id is different on another synced device: find it by
+  // its path of titles instead.
+  if (Array.isArray(setting.path) && setting.path.length) {
+    let node = root;
+    for (const title of setting.path) {
+      node = (node.children || []).find((c) => !c.url && c.title === title);
+      if (!node) break;
+    }
+    if (node && node !== root) return node;
+  }
+  return (root.children || []).find((c) => c.id === "1") || (root.children || [])[0] || null;
+}
+
+// True when it handled the bookmark (or the "again" that undoes one).
+async function quickBookmark(page, tab) {
+  const setting = (await chrome.storage.local.get(QUICK_BOOKMARK_KEY))[QUICK_BOOKMARK_KEY];
+  if (!setting || !setting.on) return false;
+  const hud = (text) => tab && sendToTab(tab, { type: "vimscope:hud", text }).catch(() => {});
+  const last = lastQuickBookmark;
+  if (last && tab && last.tabId === tab.id && Date.now() - last.at < QUICK_AGAIN_MS) {
+    // The second press: undo the quick one and let the user choose.
+    lastQuickBookmark = null;
+    if (last.id) await chrome.bookmarks.remove(last.id).catch(() => {});
+    return false;
+  }
+  const folder = await quickBookmarkFolder(setting);
+  if (!folder) return false;
+  const children = await chrome.bookmarks.getChildren(folder.id).catch(() => []);
+  if (children.some((c) => c.url === page.url)) {
+    lastQuickBookmark = { id: null, tabId: tab?.id, at: Date.now() };
+    hud(`Already in ${folder.title || "that folder"} — Ctrl+D again to choose a folder`);
+    return true;
+  }
+  const made = await chrome.bookmarks.create({ parentId: folder.id, title: page.title, url: page.url });
+  lastQuickBookmark = { id: made.id, tabId: tab?.id, at: Date.now() };
+  hud(`Bookmarked to ${folder.title || "bookmarks"} — Ctrl+D again to choose a folder instead`);
+  return true;
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -873,6 +930,7 @@ async function handleMessage(message, sender) {
             ? { title: own.title.slice(0, 300), url: own.url }
             : { title: sender.tab.title || sender.tab.url, url: sender.tab.url }
           : undefined;
+      if (bookmarkPage && (await quickBookmark(bookmarkPage, sender.tab))) return { ok: true };
       try {
         await sendToTab(sender.tab, {
           type: "vimscope:toggle",

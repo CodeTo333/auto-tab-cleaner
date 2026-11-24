@@ -2118,6 +2118,11 @@
   // A mark's page (or "" back to it), reached from another tab. The tab
   // that sent us here already left its spot with background.js for "".
   chrome.runtime.onMessage.addListener((message) => {
+    // background.js's quick bookmarking (Ctrl+D straight into a folder).
+    if (message && message.type === "vimscope:hud" && typeof message.text === "string" && window === top) {
+      showHud(message.text.slice(0, 200));
+      return;
+    }
     if (message && message.type === "vimscope:go_to_mark" && message.mark) {
       goToMark(message.mark);
       showHud(message.key === '"' ? "Back to where you were" : `Mark ${message.key}`);

@@ -753,6 +753,52 @@ nameFolderWindowsCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [NAME_FOLDER_WINDOWS_KEY]: nameFolderWindowsCheckbox.checked });
 });
 
+// Ctrl+D straight into a folder (background.js's quickBookmark).
+const QUICK_BOOKMARK_KEY = "vimscopeQuickBookmark";
+const quickBookmarkMode = document.getElementById("quick-bookmark-mode");
+const quickBookmarkFolder = document.getElementById("quick-bookmark-folder");
+const quickBookmarkFolderRow = document.getElementById("quick-bookmark-folder-row");
+let quickBookmarkPaths = new Map(); // folder id → [titles from the top]
+async function loadQuickBookmark() {
+  const [root] = await chrome.bookmarks.getTree();
+  const setting = (await chrome.storage.local.get(QUICK_BOOKMARK_KEY))[QUICK_BOOKMARK_KEY] || {};
+  quickBookmarkPaths = new Map();
+  const options = [];
+  const walk = (node, path, depth) => {
+    for (const child of node.children || []) {
+      if (child.url) continue;
+      const childPath = [...path, child.title];
+      quickBookmarkPaths.set(child.id, childPath);
+      const option = document.createElement("option");
+      option.value = child.id;
+      option.textContent = "\u00a0\u00a0".repeat(depth) + (child.title || "(untitled)");
+      options.push(option);
+      walk(child, childPath, depth + 1);
+    }
+  };
+  walk(root, [], 0);
+  quickBookmarkFolder.replaceChildren(...options);
+  let id = setting.folderId && quickBookmarkPaths.has(String(setting.folderId)) ? String(setting.folderId) : null;
+  if (!id && Array.isArray(setting.path)) {
+    const want = JSON.stringify(setting.path);
+    id = [...quickBookmarkPaths].find(([, p]) => JSON.stringify(p) === want)?.[0] || null;
+  }
+  quickBookmarkFolder.value = id || (quickBookmarkPaths.has("1") ? "1" : options[0]?.value || "");
+  quickBookmarkMode.value = setting.on ? "folder" : "ask";
+  quickBookmarkFolderRow.hidden = !setting.on;
+}
+function saveQuickBookmark() {
+  const on = quickBookmarkMode.value === "folder";
+  quickBookmarkFolderRow.hidden = !on;
+  const folderId = quickBookmarkFolder.value;
+  chrome.storage.local.set({
+    [QUICK_BOOKMARK_KEY]: { on, folderId, path: quickBookmarkPaths.get(folderId) || [] }
+  });
+}
+loadQuickBookmark();
+quickBookmarkMode.addEventListener("change", saveQuickBookmark);
+quickBookmarkFolder.addEventListener("change", saveQuickBookmark);
+
 const SESSION_BOOKMARK_LOCATION_KEY = "vimscopeSessionBookmarkLocation";
 const sessionBookmarkLocationSelect = document.getElementById("session-bookmark-location");
 chrome.storage.local.get(SESSION_BOOKMARK_LOCATION_KEY).then((result) => {

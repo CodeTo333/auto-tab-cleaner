@@ -62,7 +62,7 @@
     "vimscopeOpenMode", "vimscopeOpenModeFallback", "vimscopeOpenModeFallbackThreshold",
     "vimscopeUndoRestoreMode", "vimscopeUndoRestoreFallback", "vimscopeUndoRestoreFallbackThreshold", "vimscopeUndoCap",
     "vimscopeTabHistoryLimit", "vimscopeStartFolderId", "vimscopeSessionBookmarkLocation", "vimscopeSessionBookmarkAskName",
-    "vimscopeNameFolderWindows", "vimscopeBookmarkTabsMode", "vimscopeBookmarksSearchScope", "vimscopeBookmarksRegexNarrow", "vimscopeTabsRegexNarrow", "vimscopeMarksScope", "vimscopeElementSearchSeconds",
+    "vimscopeNameFolderWindows", "vimscopeBookmarkTabsMode", "vimscopeBookmarksSearchScope", "vimscopeBookmarksRegexNarrow", "vimscopeTabsRegexNarrow", "vimscopeMarksScope", "vimscopeElementSearchSeconds", "vimscopeQuickBookmark",
     "vimscopeMarksDefaultSort", "vimscopeMarksLineNumbers", "vimscopeMarksDefaultDock", "vimscopeMarksRememberDock", "vimscopeStampDefaultColor", "vimscopeStampsView", "vimscopeStampLabelColors", "vimscopeStampSectionEndNote", "vimscopeStampSectionEndPause", "vimscopeStampGridLayers", "vimscopeSupporter", "vimscopeBookmarksPreviewPath",
     "vimscopeBookmarksConfirmUnsaved", "vimscopeFoldersOnlyPreviewBookmarks",
     "vimscopeBulkOpenConfirmThreshold", "vimscopeBulkDeleteConfirmThreshold", "vimscopeBulkCloseConfirmThreshold",
