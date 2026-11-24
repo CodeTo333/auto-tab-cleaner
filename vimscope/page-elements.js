@@ -42,7 +42,8 @@
   //                      a small "3/40" tag stay); . again brings it back
   //   a                  auto-fit on/off: reshape around the highlighted
   //                      element so the list never covers it (options too)
-  //   q / Esc            close (Esc clears a search first)
+  //   q / Esc            close (either clears a search first, staying on
+  //                      the element you were on)
   //
   // page-nav.js routes every key here through handleKey() while it's open
   // (handleModalKey), and hands over its element walker, click simulation
@@ -670,7 +671,12 @@
       return `${item.text} ${item.url ? shortUrl(item.url) : ""}`;
     }
 
-    function applyFilter(keepEl) {
+    // Moves the page to the cursor's element only when that's a different
+    // element than before (a search finding something) — not when a rescan
+    // or clearing a search leaves you on the same one, and not on opening
+    // (noScroll), which picks its start from where the page already is.
+    function applyFilter(keepEl, noScroll = false) {
+      const before = keepEl || current()?.el || null;
       const matches = [];
       ui.items.forEach((item, i) => {
         if (ui.filter !== "all" && item.kind !== ui.filter) return;
@@ -687,7 +693,7 @@
         if (at >= 0) ui.cursor = at;
       }
       ui.cursor = Math.max(0, Math.min(ui.cursor, ui.visible.length - 1));
-      buildRows();
+      buildRows(!noScroll && (current()?.el || null) !== before);
     }
 
     function current() {
@@ -774,7 +780,7 @@
       drainPreviews();
     }
 
-    function buildRows() {
+    function buildRows(scrollPage = true) {
       spacer.style.height = `${ui.visible.length * ROW_H}px`;
       emptyEl.style.display = ui.visible.length ? "none" : "";
       emptyEl.textContent = ui.items.length
@@ -785,7 +791,7 @@
       scrollRowIntoView();
       renderWindow();
       paintHeader();
-      paintCursor(true);
+      paintCursor(scrollPage);
     }
 
     function scrollRowIntoView() {
@@ -1097,11 +1103,20 @@
       applyFilter(null);
     }
 
+    // Clearing a search stays on the element you were on (the list goes
+    // back to page order around it) rather than jumping to the top.
+    function clearQuery() {
+      const keep = current()?.el || null;
+      ui.query = "";
+      ui.cursor = 0;
+      applyFilter(keep);
+    }
+
     function handleSearchKey(event) {
       const k = event.key;
       if (k === "Escape") {
         ui.searching = false;
-        return setQuery("");
+        return clearQuery();
       }
       if (k === "Enter") {
         ui.searching = false;
@@ -1143,8 +1158,8 @@
       const n = ui.count ? Math.min(parseInt(ui.count, 10), 9999) : 1;
       ui.count = "";
 
-      if (k === "Escape") {
-        if (ui.query) return setQuery("");
+      if (k === "Escape" || (plain && k === "q" && ui.query)) {
+        if (ui.query) return clearQuery();
         return close();
       }
       if (source && source.handleKey(event, current())) return;
@@ -1371,15 +1386,43 @@
       opts.onClose();
     }
 
-    // Start where you are: the first element at or below the top of the
-    // viewport, not the top of the page.
+    // Start where you are: on the element nearest the middle of the
+    // screen (whatever the filter — links, buttons, inputs, media), not at
+    // the top of the page. Its row is put in the middle of the list too,
+    // so what's above and below it on the page shows around it.
+    function nearestCenter() {
+      const cx = innerWidth / 2;
+      const cy = innerHeight / 2;
+      let best = -1;
+      let bestScore = Infinity;
+      ui.visible.forEach((i, pos) => {
+        const el = ui.items[i].el;
+        if (!el.isConnected) return;
+        const r = source && source.rectOf ? source.rectOf(el) : el.getBoundingClientRect();
+        if (!r || (!r.width && !r.height)) return;
+        // Distance from the screen's middle to the nearest point of the box;
+        // vertical distance counts most (the list is in page order).
+        const dx = Math.max(r.left - cx, 0, cx - r.right);
+        const dy = Math.max(r.top - cy, 0, cy - r.bottom);
+        const score = dy * 4 + dx;
+        if (score < bestScore) {
+          bestScore = score;
+          best = pos;
+        }
+      });
+      return best;
+    }
+
     ui.items = collect();
     ui.lastScan = Date.now();
-    applyFilter(null);
+    applyFilter(null, true);
     const startAt = source && source.startEl ? ui.visible.findIndex((i) => ui.items[i].el === source.startEl) : -1;
-    const firstOnScreen = startAt >= 0 ? startAt : ui.visible.findIndex((i) => ui.items[i].el.getBoundingClientRect().bottom > 0);
-    ui.cursor = Math.max(0, firstOnScreen);
+    ui.cursor = Math.max(0, startAt >= 0 ? startAt : nearestCenter());
     applyDock();
+    {
+      const height = listEl.clientHeight;
+      if (height) listEl.scrollTop = Math.max(0, ui.cursor * ROW_H - (height - ROW_H) / 2);
+    }
     paintCursor(false);
     trackMark();
 

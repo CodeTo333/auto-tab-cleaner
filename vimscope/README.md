@@ -332,6 +332,10 @@ A cached placeholder (`lazy.html`) is always swapped for its real page, never re
   - The bookmark's URL is the page's with `#vimscope-at=…` added.
 - **Bookmarking a mark.** In the marks list (`M`), `b` bookmarks the mark under the cursor the same way: the bookmark opens the page at the mark, or at its element.
 
+**Added, at request (2026-11-24):**
+
+- **The `e` menu opens where you are.** It (and its links / buttons / inputs / media versions) starts on the element nearest the middle of the screen, with its row in the middle of the list, and opening it no longer moves the page — before, building the list scrolled the page to its first element. The page moves only when the cursor goes to a different element.
+- **Clearing a search keeps your place.** After `/` and `Enter` in the `e` menu, `Esc` or `q` clears the search and stays on the element you'd found, with the list back in page order around it (`q` closes only once there's no search). `Esc` while still typing does the same.
 
 ## Later: the `:` command line reaching other extensions and DevTools
 

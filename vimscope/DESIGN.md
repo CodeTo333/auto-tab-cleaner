@@ -957,3 +957,7 @@ User presses hotkey
   - `bookmarkSpot` sends `vimscope:global_open` with `bookmarkPage`; background.js accepts it only for an http(s) URL under 8000 characters.
   - page-elements.js `b` / `M` call `opts.bookmarkElement` / `opts.markElement`. marks-list.js `b` calls `opts.onBookmark`.
 - **Tests.** links_tasks_test (20), elmarks_test (9).
+
+### More changes (2026-11-24)
+
+- **e menu start.** `nearestCenter()` scores each listed element by distance from the viewport's middle (vertical ×4). The first `applyFilter` passes `noScroll`; after that, `applyFilter` scrolls the page only when the cursor's element changed (so rescans and clearing a search don't move it). `clearQuery()` keeps the current element; `q` with a query clears it instead of closing.
