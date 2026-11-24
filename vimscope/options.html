@@ -782,6 +782,17 @@
     separately, so switching back and forth loses nothing.
   </p>
 
+  <label class="row">
+    <span>Keep looking for a marked or bookmarked element for (seconds):</span>
+    <input type="number" id="page-nav-element-search-seconds" min="0" max="600" step="1" />
+  </label>
+  <p class="hint">
+    Default 12. Going to an element mark (<code>M</code> in the <code>e</code> menu) or opening an
+    element bookmark (<code>b</code> in the <code>e</code> menu) waits for the element to load, scrolling
+    back to where it was so things like comments that load as you scroll show up. This is how long it
+    keeps trying before giving up. Esc or <code>q</code> stops it at any time.
+  </p>
+
   <h3 style="margin: 18px 0 6px">Marks list (<code>M</code> on a page)</h3>
   <label class="row">
     <span>Sorted by default</span>

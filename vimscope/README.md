@@ -328,7 +328,7 @@ A cached placeholder (`lazy.html`) is always swapped for its real page, never re
   - `c` on a task ticks the whole task off by hand, even with steps left (done as an exception).
   - The state is kept in the titles (`☑ ` for done), so it syncs and shows in Brave's own bookmarks bar too. Like every edit in bookmarks mode, `T` and `c` need `:w` (or quitting) to save, and `u` undoes them.
 - **Bookmarking an element (`e` menu).** In the `e` menu, `b` bookmarks the highlighted link, button, video or input: Ctrl+D's folder chooser opens with a bookmark named `⌖ <element> — <page>`. Opening that bookmark loads the page, scrolls the element to the middle and outlines it. `M` then a key marks the element instead, and `"` then the key comes back to it, like `m` marks.
-  - The element is found again by its text, link, label and place on the page, so it still works if the page changes a little. If it loads late (comments that load as you scroll), vimscope scrolls to where it was and keeps looking for about 12 seconds.
+  - The element is found again by its text, link, label and place on the page, so it still works if the page changes a little. If it loads late (comments that load as you scroll), vimscope scrolls to where it was and keeps looking — 12 seconds by default, set on the options page ("Keep looking for a marked or bookmarked element for"). `Esc` or `q` stops it while it's looking, so you're back in control.
   - The bookmark's URL is the page's with `#vimscope-at=…` added.
 - **Bookmarking a mark.** In the marks list (`M`), `b` bookmarks the mark under the cursor the same way: the bookmark opens the page at the mark, or at its element.
 

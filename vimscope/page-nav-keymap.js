@@ -43,6 +43,10 @@
   // SHARED_MARKS_KEY as { key: { url, title, position } }; "a takes you to
   // whichever page holds a, switching tabs or opening it).
   const MARKS_SCOPE_KEY = "vimscopeMarksScope";
+  // How long (seconds) going to an element mark or element bookmark keeps
+  // scrolling and looking for an element that hasn't loaded yet.
+  const ELEMENT_SEARCH_SECONDS_KEY = "vimscopeElementSearchSeconds";
+  const ELEMENT_SEARCH_SECONDS_DEFAULT = 12;
   const MARKS_SCOPES = ["page", "shared"];
   const MARKS_KEY = "vimscopeMarks";
   const SHARED_MARKS_KEY = "vimscopeSharedMarks";
@@ -247,6 +251,8 @@
     FIND_ACROSS_LINES_KEY,
     RELATIVE_NUMBER_COLOR_KEY,
     MARKS_SCOPE_KEY,
+    ELEMENT_SEARCH_SECONDS_KEY,
+    ELEMENT_SEARCH_SECONDS_DEFAULT,
     MARKS_SCOPES,
     MARKS_KEY,
     SHARED_MARKS_KEY,

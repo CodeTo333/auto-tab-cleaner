@@ -558,6 +558,19 @@ pageNavMarksScopeSelect.addEventListener("change", () => {
   chrome.storage.local.set({ [pageNavKeymap.MARKS_SCOPE_KEY]: pageNavMarksScopeSelect.value });
 });
 
+const pageNavElementSearchInput = document.getElementById("page-nav-element-search-seconds");
+chrome.storage.local.get(pageNavKeymap.ELEMENT_SEARCH_SECONDS_KEY).then((result) => {
+  const v = Number(result[pageNavKeymap.ELEMENT_SEARCH_SECONDS_KEY]);
+  pageNavElementSearchInput.value = Number.isFinite(v) && v >= 0 ? v : pageNavKeymap.ELEMENT_SEARCH_SECONDS_DEFAULT;
+});
+pageNavElementSearchInput.addEventListener("change", () => {
+  let v = Number(pageNavElementSearchInput.value);
+  if (!Number.isFinite(v) || v < 0) v = pageNavKeymap.ELEMENT_SEARCH_SECONDS_DEFAULT;
+  v = Math.min(600, v);
+  pageNavElementSearchInput.value = v;
+  chrome.storage.local.set({ [pageNavKeymap.ELEMENT_SEARCH_SECONDS_KEY]: v });
+});
+
 // The M marks list (marks-list.js): default sort, line numbers, dock.
 const marksDefaultSortSelect = document.getElementById("marks-default-sort");
 const marksLineNumbersSelect = document.getElementById("marks-line-numbers");

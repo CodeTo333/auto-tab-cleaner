@@ -961,3 +961,4 @@ User presses hotkey
 ### More changes (2026-11-24)
 
 - **e menu start.** `nearestCenter()` scores each listed element by distance from the viewport's middle (vertical ×4). The first `applyFilter` passes `noScroll`; after that, `applyFilter` scrolls the page only when the cursor's element changed (so rescans and clearing a search don't move it). `clearQuery()` keeps the current element; `q` with a query clears it instead of closing.
+- **Element search limit and cancel.** `vimscopeElementSearchSeconds` (default 12, 0–600) sets how many 300 ms tries `goToElementMark` makes. The search in progress is `elementSearch`; `handleModalKey` takes Esc, or `q` when no text field has focus, to stop it (`stopElementSearch`). `goToSpot` takes an `alive` callback so its own retries stop too. A sticky HUD says it's looking after the second try.

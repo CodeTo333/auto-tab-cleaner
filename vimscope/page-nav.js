@@ -74,6 +74,10 @@
     if (km.RELATIVE_NUMBER_COLOR_KEY in result) relativeColor = result[km.RELATIVE_NUMBER_COLOR_KEY] || "#f38ba8";
     if (km.SMOOTH_SCROLL_KEY in result) smoothScroll = result[km.SMOOTH_SCROLL_KEY] !== false;
     if (km.MARKS_SCOPE_KEY in result) marksScope = result[km.MARKS_SCOPE_KEY] === "shared" ? "shared" : "page";
+    if (km.ELEMENT_SEARCH_SECONDS_KEY in result) {
+      const secs = Number(result[km.ELEMENT_SEARCH_SECONDS_KEY]);
+      elementSearchSeconds = Number.isFinite(secs) && secs >= 0 ? Math.min(secs, 600) : km.ELEMENT_SEARCH_SECONDS_DEFAULT;
+    }
     if (km.HINT_CHARS_KEY in result) {
       // Deduped, lowercase; fewer than 2 distinct characters can't form a
       // hint alphabet at all, so that falls back to the default.
@@ -95,6 +99,7 @@
     km.FIND_ACROSS_LINES_KEY,
     km.RELATIVE_NUMBER_COLOR_KEY,
     km.MARKS_SCOPE_KEY,
+    km.ELEMENT_SEARCH_SECONDS_KEY,
     ...(CC ? [CC.STORAGE_KEY] : []),
     ...(SM ? [SM.STORAGE_KEY] : [])
   ];
@@ -1658,6 +1663,9 @@
   // "" goes back to where you were before the last jump, as vim's ``.
 
   let marksScope = "page";
+  let elementSearchSeconds = km.ELEMENT_SEARCH_SECONDS_DEFAULT;
+  // The element search in progress (goToElementMark), so Esc / q can stop it.
+  let elementSearch = null;
   let markPending = null; // "set" | "jump" — waiting for the mark's key
   let beforeJump = null; // the spot "" returns to
 
@@ -1733,10 +1741,11 @@
 
   // Scrolls back to a spot. A page still loading may not be long enough
   // yet, so it tries again for a few seconds until the spot is reachable.
-  function goToSpot(mark) {
+  function goToSpot(mark, alive = () => true) {
     const root = document.scrollingElement || document.documentElement;
     let tries = 0;
     const attempt = () => {
+      if (!alive()) return;
       const target = (mark.path && elementAt(mark.path)) || (mark.path ? findScrollTarget("y") : root);
       const top = Math.max(0, mark.y - viewportSize(target, "y") / 2);
       const left = Math.max(0, mark.x - viewportSize(target, "x") / 2);
@@ -1866,23 +1875,53 @@
   }
 
   // Finds the element and scrolls it to the middle. Not there yet (the
-  // page still loading, or it loads as you scroll — comments): goes to
-  // where it was, which also wakes lazy loading, and looks again for
-  // about 12 seconds.
+  // page still loading, or it loads as you scroll — comments): looks
+  // every 300 ms, going back to where it was every fourth try (which
+  // wakes lazy loading), for the time set on the options page (12 s by
+  // default). Esc or q stops it.
   function goToElementMark(mark) {
-    let tries = 0;
+    stopElementSearch(false);
+    const maxTries = Math.max(1, Math.round((elementSearchSeconds * 1000) / 300));
+    const search = { timer: null, tries: 0 };
     const attempt = () => {
+      if (elementSearch !== search) return;
       const el = findByLocator(mark.el);
       if (el) {
+        stopElementSearch(false);
         el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
         flashElement(el);
         return;
       }
-      if (tries % 4 === 0) goToSpot(mark);
-      if (++tries < 40) setTimeout(attempt, 300);
-      else showHud("Couldn't find that element — this is where it was");
+      if (search.tries % 4 === 0) goToSpot(mark, () => elementSearch === search);
+      if (++search.tries < maxTries) {
+        if (search.tries === 2) showHud("Looking for that element… (Esc or q stops)", true);
+        search.timer = setTimeout(attempt, 300);
+      } else {
+        stopElementSearch(false);
+        showHud("Couldn't find that element — this is where it was");
+      }
     };
+    elementSearch = search;
     attempt();
+  }
+
+  // A text field has focus (through shadow roots): q there is typing.
+  function typingInField() {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    if (!el) return false;
+    if (el.isContentEditable) return true;
+    if (el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+    return el.tagName === "INPUT" && !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/i.test(el.type || "");
+  }
+
+  function stopElementSearch(announce) {
+    if (!elementSearch) return;
+    clearTimeout(elementSearch.timer);
+    const started = elementSearch.tries >= 2;
+    elementSearch = null;
+    if (announce) showHud("Stopped looking for that element");
+    else if (started) hideHud();
   }
 
   // A mark for an element: its locator, and the spot it's at.
@@ -2450,6 +2489,17 @@
   // the page (untouched, not even stopPropagation'd) until Esc. Returns
   // true if the key belonged to one of them.
   function handleModalKey(event) {
+    // Esc or q while an element mark / bookmark is still being looked for
+    // stops looking (and scrolling), handing the page back.
+    if (
+      elementSearch &&
+      (event.key === "Escape" || (event.key === "q" && !event.ctrlKey && !event.altKey && !event.metaKey && !typingInField())) &&
+      !findBarOpen
+    ) {
+      consume(event);
+      stopElementSearch(true);
+      return true;
+    }
     // Esc while a section waits for its end (g r) drops it.
     if (pendingSection && event.key === "Escape" && !findBarOpen) {
       consume(event);
