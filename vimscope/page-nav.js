@@ -1777,12 +1777,23 @@
     return ((el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title"))) || "").slice(0, 120);
   }
 
-  // A short CSS path up to the nearest id (or 12 levels). Stops at a
-  // shadow root; the text search below covers those.
+  // Sites like YouTube repeat the same id in every comment, so an id only
+  // identifies an element when nothing else in its document has it.
+  function uniqueId(el) {
+    try {
+      const root = el.getRootNode();
+      return (root.querySelectorAll ? root.querySelectorAll("#" + CSS.escape(el.id)).length : 0) === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  // A short CSS path up to the nearest unique id (or 12 levels). Stops at
+  // a shadow root; the text search below covers those.
   function cssPath(el) {
     const parts = [];
     for (let n = el; n && n.nodeType === 1 && n !== document.documentElement && parts.length < 12; n = n.parentElement) {
-      if (n.id && /^[A-Za-z][\w-]*$/.test(n.id)) {
+      if (n.id && /^[A-Za-z][\w-]*$/.test(n.id) && uniqueId(n)) {
         parts.unshift("#" + n.id);
         break;
       }
@@ -1798,9 +1809,40 @@
     return parts.join(" > ");
   }
 
+  // The text around an element — for a comment's Like or avatar button,
+  // the comment itself: the nearest ancestor (8 levels at most, crossing
+  // shadow roots) with some text of its own beyond the element's.
+  // Stops at a list (an ancestor with 6+ children like the one it came up
+  // through — the comments section itself): the list changes as items
+  // load, so the item it's in is used, even if that's short.
+  function contextText(el) {
+    const own = elText(el);
+    let n = el;
+    let last = "";
+    for (let depth = 0; depth < 8; depth++) {
+      const up = n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
+      if (!up || up === document.body || up === document.documentElement) break;
+      if (n.parentElement === up) {
+        let like = 0;
+        for (const c of up.children) if (c.tagName === n.tagName && ++like >= 6) break;
+        if (like >= 6) break;
+      }
+      n = up;
+      const text = elText(n);
+      if (text !== own) last = text;
+      if (text.length >= 30 && text !== own) return text;
+    }
+    return last.length >= 8 ? last : "";
+  }
+
+  // Numbers on their own (like counts, "3 days ago") change; compare
+  // without them. Digits inside a word (@user33) stay.
+  const withoutNumbers = (s) => s.replace(/(^|\s)[\d.,]+[KMB]?(?=\s|$)/g, "$1#");
+
   function elementLocator(el) {
     const r = el.getBoundingClientRect();
     return {
+      ctx: contextText(el),
       tag: el.tagName.toLowerCase(),
       id: el.id || "",
       sel: cssPath(el),
@@ -1811,8 +1853,22 @@
     };
   }
 
-  // How well an element fits a locator: text, link, label and id.
-  function locatorScore(el, loc) {
+  // Share of the remembered context's words still there (≥3 letters,
+  // no numbers), so "3 days ago" becoming "1 week ago" barely matters.
+  function contextOverlap(now, then) {
+    const words = (s) => (s.toLowerCase().match(/[^\s.,!?:;()"']+/g) || []).filter((w) => w.length >= 3 && !/^[\d.,]+[kmb]?$/.test(w));
+    const want = new Set(words(then));
+    if (!want.size) return 1;
+    const have = new Set(words(now));
+    let hit = 0;
+    for (const w of want) if (have.has(w)) hit++;
+    return hit / want.size;
+  }
+
+  // How well an element fits a locator: text, link, label, id and the
+  // text around it. need: what the caller wants; the costly context check is skipped when
+  // it couldn't reach that anyway.
+  function locatorScore(el, loc, need = -Infinity) {
     let score = 0;
     if (loc.text) {
       const text = elText(el);
@@ -1821,23 +1877,41 @@
       else score -= 2;
     }
     if (loc.href) score += el.href === loc.href ? 3 : -1;
-    if (loc.label && elLabel(el) === loc.label) score += 2;
+    if (loc.label) {
+      // Labels with a count in them ("Like this comment along with 12
+      // other people") change; the same words with other numbers is
+      // neither for nor against.
+      const label = elLabel(el);
+      score += label === loc.label ? 2 : withoutNumbers(label) === withoutNumbers(loc.label) ? 0 : -2;
+    }
     if (loc.id && el.id === loc.id) score += 3;
+    if (loc.ctx && score + 2 >= need) {
+      // The text around it (a comment's author and words) has to be
+      // nearly all still there: the same button in another comment is the
+      // wrong one, however well the rest fits. Better to stop where it was
+      // than at someone else's comment.
+      const overlap = contextOverlap(contextText(el), loc.ctx);
+      score = overlap >= 0.85 ? score + 2 : -Infinity;
+    }
     return score;
   }
 
   function findByLocator(loc) {
     if (!loc || !loc.tag) return null;
     const need = loc.text || loc.href ? 3 : 2;
+    // The id or CSS path, when it picks out one element and that element
+    // fits. Sites like YouTube repeat ids in every comment, so a repeated
+    // one goes to the full search below, where the label and the place on
+    // the page tell them apart.
     if (loc.id) {
       const el = document.getElementById(loc.id);
-      if (el && el.tagName.toLowerCase() === loc.tag && locatorScore(el, loc) >= need) return el;
+      if (el && uniqueId(el) && el.tagName.toLowerCase() === loc.tag && locatorScore(el, loc, need) >= need) return el;
     }
-    let bySel = null;
+    let bySel = [];
     try {
-      bySel = loc.sel ? document.querySelector(loc.sel) : null;
+      bySel = loc.sel ? document.querySelectorAll(loc.sel) : [];
     } catch {}
-    if (bySel && bySel.tagName.toLowerCase() === loc.tag && locatorScore(bySel, loc) >= need) return bySel;
+    if (bySel.length === 1 && bySel[0].tagName.toLowerCase() === loc.tag && locatorScore(bySel[0], loc, need) >= need) return bySel[0];
     // Everything with that tag (shadow roots too): the best fit, and of
     // equal ones the nearest to where it was.
     const TAG = loc.tag.toUpperCase();
@@ -1847,7 +1921,7 @@
     for (const el of walkElements(document.documentElement)) {
       if (el.tagName !== TAG) continue;
       if (++seen > 20000) break;
-      const base = locatorScore(el, loc);
+      const base = locatorScore(el, loc, need);
       if (base < need) continue;
       let score = base;
       if (loc.docY != null) {
