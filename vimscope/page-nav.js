@@ -831,6 +831,8 @@
       isVisibleBox,
       simulateClick,
       openMediaMenu: (el) => openMediaMenu(el),
+      bookmarkElement,
+      markElement,
       copyText: (text) => copyText(text, "Copied"),
       send,
       fuzzyScore: (q, h) => {
@@ -1722,9 +1724,16 @@
     return { url: pageUrl(), title: document.title, ...markHere() };
   }
 
-  // Scrolls back to a mark. A page still loading may not be long enough
-  // yet, so it tries again for a few seconds until the spot is reachable.
+  // Scrolls back to a mark: to its element when it marks one (below),
+  // otherwise to the spot.
   function goToMark(mark) {
+    if (mark && mark.el) return goToElementMark(mark);
+    goToSpot(mark);
+  }
+
+  // Scrolls back to a spot. A page still loading may not be long enough
+  // yet, so it tries again for a few seconds until the spot is reachable.
+  function goToSpot(mark) {
     const root = document.scrollingElement || document.documentElement;
     let tries = 0;
     const attempt = () => {
@@ -1738,7 +1747,222 @@
     attempt();
   }
 
+  // ---------------------------------------------------------------------
+  // Element marks and bookmarks. In the e menu, M then a key marks the
+  // element itself and b bookmarks it; the marks list's b bookmarks a mark.
+  // An element is remembered by a locator (tag, id, a CSS path, its text,
+  // href and aria-label, where it sat on the page) and found again by the
+  // best match, so the page can change around it. A bookmark carries the
+  // mark in its URL — #vimscope-at=<base64url JSON> — and opening it
+  // scrolls there and outlines the element.
+
+  const AT_KEY = "vimscope-at";
+  const AT_RE = /[#&]vimscope-at=([A-Za-z0-9_-]+)/;
+  let elementToMark = null; // the e menu's element, while M waits for a key
+
+  function elText(el) {
+    return (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  }
+
+  function elLabel(el) {
+    return ((el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title"))) || "").slice(0, 120);
+  }
+
+  // A short CSS path up to the nearest id (or 12 levels). Stops at a
+  // shadow root; the text search below covers those.
+  function cssPath(el) {
+    const parts = [];
+    for (let n = el; n && n.nodeType === 1 && n !== document.documentElement && parts.length < 12; n = n.parentElement) {
+      if (n.id && /^[A-Za-z][\w-]*$/.test(n.id)) {
+        parts.unshift("#" + n.id);
+        break;
+      }
+      const parent = n.parentElement;
+      const tag = n.tagName.toLowerCase();
+      if (!parent) {
+        parts.unshift(tag);
+        break;
+      }
+      const same = [...parent.children].filter((c) => c.tagName === n.tagName);
+      parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(n) + 1})` : tag);
+    }
+    return parts.join(" > ");
+  }
+
+  function elementLocator(el) {
+    const r = el.getBoundingClientRect();
+    return {
+      tag: el.tagName.toLowerCase(),
+      id: el.id || "",
+      sel: cssPath(el),
+      text: elText(el),
+      href: el.getAttribute && el.getAttribute("href") ? el.href || "" : "",
+      label: elLabel(el),
+      docY: Math.round(r.top + r.height / 2 + scrollY)
+    };
+  }
+
+  // How well an element fits a locator: text, link, label and id.
+  function locatorScore(el, loc) {
+    let score = 0;
+    if (loc.text) {
+      const text = elText(el);
+      if (text === loc.text) score += 4;
+      else if (text && text.slice(0, 40) === loc.text.slice(0, 40)) score += 2;
+      else score -= 2;
+    }
+    if (loc.href) score += el.href === loc.href ? 3 : -1;
+    if (loc.label && elLabel(el) === loc.label) score += 2;
+    if (loc.id && el.id === loc.id) score += 3;
+    return score;
+  }
+
+  function findByLocator(loc) {
+    if (!loc || !loc.tag) return null;
+    const need = loc.text || loc.href ? 3 : 2;
+    if (loc.id) {
+      const el = document.getElementById(loc.id);
+      if (el && el.tagName.toLowerCase() === loc.tag && locatorScore(el, loc) >= need) return el;
+    }
+    let bySel = null;
+    try {
+      bySel = loc.sel ? document.querySelector(loc.sel) : null;
+    } catch {}
+    if (bySel && bySel.tagName.toLowerCase() === loc.tag && locatorScore(bySel, loc) >= need) return bySel;
+    // Everything with that tag (shadow roots too): the best fit, and of
+    // equal ones the nearest to where it was.
+    const TAG = loc.tag.toUpperCase();
+    let best = null;
+    let bestScore = -Infinity;
+    let seen = 0;
+    for (const el of walkElements(document.documentElement)) {
+      if (el.tagName !== TAG) continue;
+      if (++seen > 20000) break;
+      const base = locatorScore(el, loc);
+      if (base < need) continue;
+      let score = base;
+      if (loc.docY != null) {
+        const r = el.getBoundingClientRect();
+        score -= Math.min(1.5, Math.abs(r.top + r.height / 2 + scrollY - loc.docY) / 4000);
+      }
+      if (score > bestScore) {
+        best = el;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  function flashElement(el) {
+    const r = el.getBoundingClientRect();
+    const box = document.createElement("div");
+    box.style.cssText =
+      `position:fixed;left:${r.left - 4}px;top:${r.top - 4}px;width:${r.width + 8}px;height:${r.height + 8}px;` +
+      "border:2px solid #f9e2af;border-radius:6px;box-shadow:0 0 0 4px rgba(249,226,175,0.25);" +
+      "z-index:2147483647;pointer-events:none;transition:opacity 0.6s";
+    document.documentElement.append(box);
+    setTimeout(() => (box.style.opacity = "0"), 1800);
+    setTimeout(() => box.remove(), 2500);
+  }
+
+  // Finds the element and scrolls it to the middle. Not there yet (the
+  // page still loading, or it loads as you scroll — comments): goes to
+  // where it was, which also wakes lazy loading, and looks again for
+  // about 12 seconds.
+  function goToElementMark(mark) {
+    let tries = 0;
+    const attempt = () => {
+      const el = findByLocator(mark.el);
+      if (el) {
+        el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        flashElement(el);
+        return;
+      }
+      if (tries % 4 === 0) goToSpot(mark);
+      if (++tries < 40) setTimeout(attempt, 300);
+      else showHud("Couldn't find that element — this is where it was");
+    };
+    attempt();
+  }
+
+  // A mark for an element: its locator, and the spot it's at.
+  function elementMark(el, label) {
+    const r = el.getBoundingClientRect();
+    const root = document.scrollingElement || document.documentElement;
+    const range = root.scrollHeight - innerHeight;
+    return {
+      x: Math.round(scrollX + r.left + r.width / 2),
+      y: Math.round(scrollY + r.top + r.height / 2),
+      path: null,
+      pct: range > 0 ? Math.min(1, Math.max(0, scrollY / range)) : 0,
+      text: String(label || elText(el) || el.tagName.toLowerCase()).slice(0, 120),
+      el: elementLocator(el)
+    };
+  }
+
+  function b64url(text) {
+    const bytes = new TextEncoder().encode(text);
+    let bin = "";
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function unb64url(text) {
+    const bin = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+    return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+  }
+
+  // href + #vimscope-at=… (after the page's own hash, if it has one).
+  function spotUrl(href, mark) {
+    const clean = href.replace(/[#&]vimscope-at=[A-Za-z0-9_-]*/, "").replace(/#$/, "");
+    const { t, url, title, ...kept } = mark;
+    return `${clean}${clean.includes("#") ? "&" : "#"}${AT_KEY}=${b64url(JSON.stringify(kept))}`;
+  }
+
+  function parseSpotUrl(href) {
+    const m = AT_RE.exec(href || "");
+    if (!m) return null;
+    try {
+      const mark = JSON.parse(unb64url(m[1]));
+      return mark && typeof mark === "object" && typeof mark.y === "number" ? mark : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Ctrl+D's folder chooser (bookmarks mode), for a bookmark to the spot.
+  function bookmarkSpot(mark, href, pageTitle) {
+    const what = mark.el ? mark.text : mark.text ? `${Math.round((mark.pct || 0) * 100)}% · ${mark.text}` : `${Math.round((mark.pct || 0) * 100)}% down`;
+    const title = `⌖ ${String(what).slice(0, 80)} — ${pageTitle || document.title}`;
+    send({ type: "vimscope:global_open", mode: "bookmark-page", bookmarkPage: { title, url: spotUrl(href, mark) } });
+  }
+
+  function bookmarkElement(el, label) {
+    if (!el || !el.isConnected) return showHud("That element is gone");
+    bookmarkSpot(elementMark(el, label), location.href);
+  }
+
+  function markElement(el, label) {
+    if (!el || !el.isConnected) return showHud("That element is gone");
+    elementToMark = { el, label };
+    markPending = "set";
+    showHud("Mark this element: press a key (Esc cancels)", true);
+  }
+
+  // A bookmark to a spot or element opened (#vimscope-at=…): go there.
+  function goToHashSpot() {
+    const mark = parseSpotUrl(location.href);
+    if (mark) goToMark(mark);
+  }
+  if (window === window.top) {
+    // After this script has finished loading (the helpers it uses are
+    // declared further down).
+    setTimeout(goToHashSpot, 0);
+    window.addEventListener("hashchange", goToHashSpot);
+  }
+
   function startMark(kind) {
+    elementToMark = null;
     markPending = kind;
     showHud(kind === "set" ? "Set mark: press a key (Esc cancels)" : "Go to mark: press its key (Esc cancels)", true);
   }
@@ -1778,9 +2002,14 @@
   }
 
   async function setMark(key) {
-    const mark = { ...markHere(), ...markDetails(), t: Date.now() };
+    const target = elementToMark;
+    elementToMark = null;
+    const mark =
+      target && target.el.isConnected
+        ? { ...elementMark(target.el, target.label), t: Date.now() }
+        : { ...markHere(), ...markDetails(), t: Date.now() };
     await saveMark(key, marksScope === "shared" ? { url: pageUrl(), title: document.title, ...mark } : mark);
-    showHud(`Mark ${key} set${marksScope === "shared" ? " (shared across pages)" : ""}`);
+    showHud(`Mark ${key} set${mark.el ? " on that element" : ""}${marksScope === "shared" ? " (shared across pages)" : ""}`);
   }
 
   // "{key}. In shared mode the spot you leave is kept by background.js
@@ -1839,6 +2068,7 @@
     const kind = markPending;
     markPending = null;
     if (event.key === "Escape" || event.key.length !== 1 || event.ctrlKey || event.altKey || event.metaKey) {
+      elementToMark = null;
       hideHud();
       return;
     }
@@ -1911,6 +2141,12 @@
         await chrome.storage.local.set({ [shared ? km.SHARED_MARKS_KEY : km.MARKS_KEY]: now });
       },
       openKeys: () => openKeymapPanel("marks"),
+      // b: a bookmark to the mark (its element, or its spot).
+      onBookmark: (entry) => {
+        const m = entry.mark;
+        if (shared && m.url && m.url !== url) bookmarkSpot(m, m.url, m.title);
+        else bookmarkSpot(m, location.href);
+      },
       pageKeys: { setMark: bindingOf("setMark"), jumpMark: bindingOf("jumpMark") },
       onClose: () => {
         marksList = null;

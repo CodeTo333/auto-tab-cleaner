@@ -861,8 +861,18 @@ async function handleMessage(message, sender) {
       // same {title, url} bookmarkCurrentPage() below builds from a fresh
       // chrome.tabs.query — sender.tab already has both fields for free
       // here, no extra round-trip needed.
+      // message.bookmarkPage: a bookmark to something on the page rather
+      // than the page itself (page-nav.js's element and mark bookmarks):
+      // a web page's URL with #vimscope-at=… added.
+      const own = message.bookmarkPage;
+      const ownOk =
+        own && typeof own.title === "string" && typeof own.url === "string" && /^https?:\/\//.test(own.url) && own.url.length < 8000;
       const bookmarkPage =
-        message.mode === "bookmark-page" ? { title: sender.tab.title || sender.tab.url, url: sender.tab.url } : undefined;
+        message.mode === "bookmark-page"
+          ? ownOk
+            ? { title: own.title.slice(0, 300), url: own.url }
+            : { title: sender.tab.title || sender.tab.url, url: sender.tab.url }
+          : undefined;
       try {
         await sendToTab(sender.tab, {
           type: "vimscope:toggle",
@@ -1463,6 +1473,9 @@ async function handleMessage(message, sender) {
             // id can be a pending:… temp id too — a node created earlier in
             // this batch, placed again after a delete (see computeSaveOps).
             await chrome.bookmarks.move(resolveParent(op.id), { parentId: resolveParent(op.parentId), index: op.index });
+          } else if (op.kind === "update") {
+            // A title change: T (task) or c (tick a step off).
+            await chrome.bookmarks.update(op.id, { title: op.title });
           }
         } catch (err) {
           errors.push({ op, error: String(err?.message || err) });

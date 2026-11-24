@@ -9,6 +9,16 @@ const isRealNtpOpen = windowIdParam == null;
 // as o on a page opens it. Used by launcher shortcuts, e.g.
 // blank.html?mode=tabs&insert=0 (tabs mode) or ?mode=bookmarks.
 const startInInsert = params.get("insert") !== "0";
+// A bookmarks-mode folder link (picker.js makeLinkUrl) clicked from
+// Brave's own bookmarks bar or menu: bookmarks mode opens at the linked
+// folder (by id, else by its path of titles). picker.js reads this once.
+if (params.has("vimscope-link")) {
+  let path = [];
+  try {
+    path = JSON.parse(params.get("path") || "[]");
+  } catch {}
+  window.__vimscopeLinkTarget = { id: params.get("vimscope-link") || "", path: Array.isArray(path) ? path.map(String) : [] };
+}
 
 // Chrome disallows content-script injection into any chrome-extension://
 // page, including the extension's own — neither the manifest's static

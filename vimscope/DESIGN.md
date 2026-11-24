@@ -933,3 +933,27 @@ User presses hotkey
 - **Key tool.** `tools/supporter-key.mjs init | make | check`. The private key is at `~/.config/vimscope/supporter-private.jwk` (mode 600) and is never in the repo.
 - **Limits.** Payment isn't automatic: keys are made by hand after a Ko-fi donation. A Ko-fi webhook plus a small server could automate it later. The check is client-side, so it can be patched out; LICENSE §2 is what forbids that.
 - **LICENSE.** Source-available, not OSI open source. Free use, modification and distribution, with the condition that every copy keeps the donate buttons. The exceptions are a supporter key, or a $1000 fork license.
+
+### Folder links, tasks, element bookmarks (2026-11-23)
+
+- **Links.** picker.js `isLinkUrl` / `parseLinkUrl` / `makeLinkUrl` / `resolveLinkPath`.
+  - A link is a plain bookmark to `chrome-extension://<id>/blank.html?mode=bookmarks&insert=0&vimscope-link=<folder id>&path=<JSON of titles from the top>`. Any extension id is accepted, since unpacked ids differ per install.
+  - `resolveLinkPath`: by id, else by the titles, compared without a checkbox so ticking a task doesn't break links to it.
+  - `descendLink` pushes only the target onto `folderStack`, so the stack isn't a real ancestor chain past a link. `linkReturns` ({depth, link}) makes `h` land on the link. `Enter` on a link enters it. Opening a folder's bookmarks skips links.
+  - `L` (`pasteLink`) pastes links to the yanked or cut folders. A folder not saved yet has no id, so it asks for `:w` first.
+  - blank.js sets `window.__vimscopeLinkTarget` from the URL; bookmarks mode's `load()` opens there once.
+  - Recursive search doesn't follow links, so loops can't happen there.
+- **Tasks.** `TASK_OPEN` "☐ ", `TASK_DONE` "☑ ".
+  - `isTask`: a folder titled with either. `isDone`: ticked by hand, or a task with steps all done, or a link to a done task. Its `seen` set is the chain being followed, so loops return false and two links to one task both count.
+  - `done()` caches per render (`doneCache`); `taskNextNode` is the first open step.
+  - `T` (`toggleTask`) and `c` (`toggleDone`) change titles through `stageTitles`.
+- **Title edits are staged.** `originalTitleOf` (set by `snapshotOriginal`); `computeSaveOps` adds `update` ops last; background.js `apply_bookmark_ops` runs `chrome.bookmarks.update`. Undo snapshots carry `titleSnapshots`. The save dialog counts them as "renamed or ticked".
+- **Element bookmarks and marks.** page-nav.js.
+  - `elementLocator`: tag, id, CSS path (up to the nearest id or 12 levels), `textContent` (120 chars), href, aria-label or title, and `docY`.
+  - `findByLocator`: by id, then the CSS path (each checked by `locatorScore`), then every element with that tag through `walkElements` (shadow roots too), best score, ties to the one nearest `docY`.
+  - `goToElementMark` retries for 12 s, going to the spot every fourth try to wake lazy loading. `flashElement` outlines the element.
+  - `elementMark` is a normal mark plus `el`, so marks, `"` and the marks list work unchanged. `goToMark` dispatches to `goToElementMark` or `goToSpot`.
+  - `spotUrl` adds `#vimscope-at=<base64url JSON>` (after the page's own hash with `&`); `goToHashSpot` runs on load and on `hashchange`.
+  - `bookmarkSpot` sends `vimscope:global_open` with `bookmarkPage`; background.js accepts it only for an http(s) URL under 8000 characters.
+  - page-elements.js `b` / `M` call `opts.bookmarkElement` / `opts.markElement`. marks-list.js `b` calls `opts.onBookmark`.
+- **Tests.** links_tasks_test (20), elmarks_test (9).

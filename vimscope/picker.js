@@ -917,6 +917,118 @@ window.VimscopePicker = (function () {
     return b || (keymap && name in keymap ? "(unbound)" : "?");
   }
 
+  // ---------------------------------------------------------------------
+  // Folder links and tasks (bookmarks mode).
+  //
+  // A link is an ordinary bookmark whose URL is vimscope's own page with
+  // ?vimscope-link=<folder id>&path=<the folder's titles from the top, as
+  // JSON>. Bookmarks mode shows it as the folder it points at: l goes in,
+  // h comes back out to the link. Clicked anywhere else (Brave's bookmarks
+  // bar), blank.html opens bookmarks mode at that folder. Folder ids differ
+  // between devices under sync, so the path is the fallback.
+  //
+  // A task is a folder whose title starts with "☐ " (or "☑ ", ticked by
+  // hand). Everything in it is a step with a checkbox: a step is done when
+  // its title starts with "☑ ", or — for a subtask, or a link to a task —
+  // when that task is done. A task is done when it's ticked by hand or
+  // every step is. A link step to another task is a dependency: until that
+  // task is done, the step (and so the task) stays open. Titles carry the
+  // state, so it syncs and reads the same in Brave's own bookmarks bar.
+  const TASK_OPEN = "☐ ";
+  const TASK_DONE = "☑ ";
+  const LINK_PARAM = "vimscope-link";
+
+  function isLinkUrl(url) {
+    return typeof url === "string" && /^chrome-extension:\/\/[^/]+\/blank\.html\?/.test(url) && url.includes(LINK_PARAM + "=");
+  }
+
+  function parseLinkUrl(url) {
+    if (!isLinkUrl(url)) return null;
+    try {
+      const params = new URL(url).searchParams;
+      let path = [];
+      try {
+        path = JSON.parse(params.get("path") || "[]");
+      } catch {}
+      return { id: params.get(LINK_PARAM) || "", path: Array.isArray(path) ? path.map(String) : [] };
+    } catch {
+      return null;
+    }
+  }
+
+  // folderPath: root -> … -> the folder (nodes). The root itself isn't
+  // named in the path.
+  function makeLinkUrl(folderPath) {
+    const target = folderPath[folderPath.length - 1];
+    const titles = folderPath.slice(1).map((n) => n.title || "");
+    const base = chrome.runtime.getURL("blank.html");
+    return `${base}?mode=bookmarks&insert=0&${LINK_PARAM}=${encodeURIComponent(target.id || "")}&path=${encodeURIComponent(
+      JSON.stringify(titles)
+    )}`;
+  }
+
+  // The folder a link points at, as its path from root (nodes), or null.
+  // By id first; then by the titles, comparing them without a checkbox so
+  // ticking a task off doesn't break links to it.
+  function resolveLinkPath(root, link) {
+    if (!root || !link) return null;
+    if (link.id) {
+      const byId = findPathById(root, link.id);
+      if (byId && byId[byId.length - 1].children) return byId;
+    }
+    if (!link.path.length) return null;
+    let path = [root];
+    for (const title of link.path) {
+      const want = stripCheckbox(title);
+      const next = (path[path.length - 1].children || []).find((c) => c.children && stripCheckbox(c.title || "") === want);
+      if (!next) return null;
+      path.push(next);
+    }
+    return path;
+  }
+
+  function findPathById(node, id) {
+    if (node.id === id) return [node];
+    for (const child of node.children || []) {
+      if (!child.children) continue;
+      const rest = findPathById(child, id);
+      if (rest) return [node, ...rest];
+    }
+    return null;
+  }
+
+  function stripCheckbox(title) {
+    return title.startsWith(TASK_OPEN) || title.startsWith(TASK_DONE) ? title.slice(TASK_OPEN.length) : title;
+  }
+
+  function isTask(node) {
+    return !!(node && node.children && node.title && (node.title.startsWith(TASK_OPEN) || node.title.startsWith(TASK_DONE)));
+  }
+
+  function tickedByHand(node) {
+    return !!(node && node.title && node.title.startsWith(TASK_DONE));
+  }
+
+  // Done-ness for steps and tasks (see above). resolve(linkNode) gives a
+  // link's target folder node. seen guards against links that loop.
+  function isDone(node, resolve, seen = new Set()) {
+    if (tickedByHand(node)) return true;
+    // seen is the chain being followed right now, not everything visited:
+    // two steps linking to the same task both count it.
+    if (seen.has(node)) return false;
+    seen.add(node);
+    try {
+      if (isTask(node)) return node.children.length > 0 && node.children.every((c) => isDone(c, resolve, seen));
+      if (node.url && isLinkUrl(node.url)) {
+        const target = resolve(node);
+        return !!(target && isTask(target) && isDone(target, resolve, seen));
+      }
+      return false;
+    } finally {
+      seen.delete(node);
+    }
+  }
+
   function setUpKeyTranslator(mode) {
     const keymaps = globalThis.VimscopePickerKeymap;
     if (!keymaps) return { translate: (event) => event, keymap: null, dispose() {} };
@@ -1140,6 +1252,7 @@ window.VimscopePicker = (function () {
     let originalParentOf = new Map(); // real bookmark id -> real parent id
     let originalIndexOf = new Map(); // real bookmark id -> index within its original parent
     let originalIds = new Set();
+    let originalTitleOf = new Map(); // real bookmark id -> its title when loaded or last saved (T, c rename)
     let pendingTempCounter = 0;
 
     // Ctrl+D's "bookmark this page, pick a folder" flow (added 2026-09-08,
@@ -1592,6 +1705,185 @@ window.VimscopePicker = (function () {
       return currentChildren() !== currentFolder().children;
     }
 
+    // Folder links and tasks (see isLinkUrl()/isTask() at the top).
+    // linkReturns: folders entered through a link — h out of one lands back
+    // on the link rather than in the folder's real parent.
+    let linkReturns = []; // { depth: its index in folderStack, link }
+    // done() per node, cleared by render() and every title change.
+    let doneCache = new Map();
+    // The first open step of the task being shown (the "next" one).
+    let taskNextNode = null;
+
+    function isLink(node) {
+      return !!(node && node.url && isLinkUrl(node.url));
+    }
+
+    function linkPathOf(node) {
+      return isLink(node) ? resolveLinkPath(folderStack[0], parseLinkUrl(node.url)) : null;
+    }
+
+    function linkTargetOf(node) {
+      const path = linkPathOf(node);
+      return path ? path[path.length - 1] : null;
+    }
+
+    function done(node) {
+      if (!doneCache.has(node)) doneCache.set(node, isDone(node, linkTargetOf));
+      return doneCache.get(node);
+    }
+
+    function pathLabelOf(path) {
+      return path
+        .slice(1)
+        .map((n) => n.title || "Bookmarks")
+        .join(" / ");
+    }
+
+    function titleWithoutBox(node) {
+      return stripCheckbox(node.title || "") || node.url || "(untitled)";
+    }
+
+    // A task row's own summary: "task 2/5 · next: …", or what it's waiting
+    // on when its next step is another task.
+    function taskSummary(task) {
+      const steps = task.children;
+      const n = steps.filter(done).length;
+      if (done(task)) return `task · done${steps.length ? ` ${n}/${steps.length}` : ""}`;
+      if (!steps.length) return "task · no steps yet";
+      let text = `task ${n}/${steps.length}`;
+      const next = steps.find((step) => !done(step));
+      if (next) {
+        const target = isLink(next) ? linkTargetOf(next) : null;
+        text += target && isTask(target) ? ` · waiting on ${titleWithoutBox(target)}` : ` · next: ${titleWithoutBox(next)}`;
+      }
+      return text;
+    }
+
+    // Title edits (T, c): staged like every other edit (:w saves them),
+    // undoable. changes: [{ node, title }].
+    function stageTitles(changes) {
+      if (!changes.length) return;
+      pushUndoSnapshot([], changes.map((c) => c.node));
+      for (const { node, title } of changes) node.title = title;
+      doneCache = new Map();
+      render();
+    }
+
+    // T: a folder becomes a task (its title gets "☐ "), or stops being one.
+    function toggleTask() {
+      if (atRootLevel()) {
+        setStatusOverride("The top-level folders can't be renamed, so they can't be tasks");
+        return;
+      }
+      const folders = getActionTargets().filter((n) => n.children);
+      if (!folders.length) {
+        setStatusOverride(`${K("toggleTask")} makes a folder a task — this isn't a folder`);
+        return;
+      }
+      const makeTasks = folders.some((n) => !isTask(n));
+      stageTitles(
+        folders.map((node) => ({
+          node,
+          title: makeTasks ? (isTask(node) ? node.title : TASK_OPEN + (node.title || "")) : stripCheckbox(node.title || "")
+        }))
+      );
+      setStatusOverride(
+        makeTasks
+          ? `${folders.length === 1 ? "Now a task" : `${folders.length} tasks`} — ${K("toggleDone")} ticks steps off inside it (:w saves)`
+          : `${folders.length === 1 ? "No longer a task" : `${folders.length} folders are no longer tasks`} (:w saves)`
+      );
+    }
+
+    // c: ticks the step (or a task) off, or back on. A task done because
+    // every step is stays done until a step is unticked.
+    function toggleDone() {
+      const inTask = !visibleNodes && isTask(currentFolder());
+      const targets = getActionTargets().filter((n) => inTask || isTask(n));
+      if (!targets.length) {
+        setStatusOverride(`${K("toggleDone")} ticks things off inside a task — ${K("toggleTask")} makes a folder one`);
+        return;
+      }
+      if (atRootLevel()) return;
+      const tick = targets.some((n) => !done(n));
+      const changes = [];
+      for (const node of targets) {
+        const bare = stripCheckbox(node.title || "");
+        if (tick) {
+          if (!done(node)) changes.push({ node, title: TASK_DONE + bare });
+        } else if (tickedByHand(node)) {
+          changes.push({ node, title: isTask(node) ? TASK_OPEN + bare : bare });
+        }
+      }
+      if (!changes.length) {
+        setStatusOverride("Done because everything in it is — untick a step inside to reopen it");
+        return;
+      }
+      stageTitles(changes);
+      const stillDone = !tick && targets.some((n) => done(n));
+      setStatusOverride(
+        `${tick ? "Ticked off" : "Unticked"} ${changes.length === 1 ? titleWithoutBox(changes[0].node) : `${changes.length} items`}${
+          stillDone ? " — still done: everything in it is" : ""
+        } (:w saves)`
+      );
+    }
+
+    // L: links to the yanked (or cut) folders, pasted after the cursor.
+    function pasteLinks() {
+      const root = folderStack[0];
+      const folders = buffer ? buffer.nodes.filter((n) => n.children) : [];
+      if (!folders.length) {
+        setStatusOverride(`${K("pasteLink")} pastes a link to a folder: yank the folder first (${K("yank")}${K("yank")}), then ${K("pasteLink")} here`);
+        return;
+      }
+      const paths = folders.map((f) => (f.id ? findPathById(root, f.id) : null));
+      if (paths.some((p) => !p)) {
+        setStatusOverride("Save (:w) first — a folder that isn't saved yet can't be linked to");
+        return;
+      }
+      if (blockedBySearch()) return;
+      if (atRootLevel()) {
+        setStatusOverride("Can't add items at the top level — only Bookmarks Bar/Other Bookmarks/Mobile Bookmarks can live here");
+        return;
+      }
+      visualModeActive = false;
+      pushUndoSnapshot([currentFolder()]);
+      const links = paths.map((path) => ({
+        title: stripCheckbox(path[path.length - 1].title || ""),
+        url: makeLinkUrl(path),
+        __pendingCreate: true,
+        __tempId: "pending:" + ++pendingTempCounter
+      }));
+      const children = currentChildren();
+      const insertIndex = children.length ? Math.min(cursor + 1, children.length) : 0;
+      children.splice(insertIndex, 0, ...links);
+      cursor = insertIndex;
+      render();
+      setStatusOverride(
+        `${links.length === 1 ? `Link to ${pathLabelOf(paths[0])}` : `${links.length} links`} pasted — ${K("descend")} goes in, ${K("ascend")} comes back here (:w saves)`
+      );
+    }
+
+    // l on a link: into the folder it points at, remembering the link.
+    // Returns false when it isn't one.
+    function descendLink(node) {
+      if (!isLink(node)) return false;
+      const path = linkPathOf(node);
+      if (!path) {
+        const link = parseLinkUrl(node.url);
+        setStatusOverride(`That link's folder isn't there any more (${link && link.path.length ? link.path.join(" / ") : "unknown"})`);
+        return true;
+      }
+      visualModeActive = false;
+      const before = visibleNodes ? flatPathOf.get(node) || [] : [];
+      if (visibleNodes) clearSearch();
+      folderStack.push(...before, path[path.length - 1]);
+      linkReturns = linkReturns.filter((r) => r.depth < folderStack.length - 1);
+      linkReturns.push({ depth: folderStack.length - 1, link: node });
+      cursor = 0;
+      render();
+      return true;
+    }
+
     // Shared guard for every mutation entry point below — returns true (and
     // explains why via the status line) if the action was blocked.
     // Selecting (Space, V, Ctrl-a) doesn't change the tree, so a search
@@ -1813,6 +2105,7 @@ window.VimscopePicker = (function () {
     // of it immediately is fine.
     function iconHtml(node) {
       if (!node.url) return `<span class="bm-icon bm-folder-icon">▸</span>`;
+      if (isLink(node)) return `<span class="bm-icon bm-folder-icon bm-link-icon">↪</span>`;
       return `<img class="bm-icon favicon" src="${escapeHtml(faviconUrlFor(node.url))}" />`;
     }
 
@@ -1829,6 +2122,7 @@ window.VimscopePicker = (function () {
     // moves (or a render happens).
     function iconHtmlLazy(node) {
       if (!node.url) return `<span class="bm-icon bm-folder-icon">▸</span>`;
+      if (isLink(node)) return `<span class="bm-icon bm-folder-icon bm-link-icon">↪</span>`;
       return `<img class="bm-icon favicon" src="${FAVICON_BLANK}" data-favicon-src="${escapeHtml(
         faviconUrlFor(node.url)
       )}" />`;
@@ -1854,11 +2148,17 @@ window.VimscopePicker = (function () {
       // immediately after by updateRelativeNumbers(), which is already
       // viewport-bounded — see render()'s tail.
       const relativeHtml = relativeNumbersEnabled ? `<span class="rownum relative"></span>` : "";
-      const titleText = node.title || node.url || "(untitled)";
       const ranges = isMatch && matchRanges ? matchRanges.get(node) : null;
+      // Inside a task every row gets a checkbox; a task gets one anywhere.
+      // (Not on a highlighted search match: its ranges index the raw title.)
+      const boxed = !ranges && ((!visibleNodes && isTask(currentFolder())) || isTask(node));
+      const isDoneRow = boxed && done(node);
+      if (isDoneRow) classes.push("done");
+      const titleText = boxed ? titleWithoutBox(node) : node.title || node.url || "(untitled)";
       const titleHtml = ranges
         ? highlightRanges(titleText, node.title ? ranges.title : ranges.url)
         : escapeHtml(titleText);
+      const checkHtml = boxed ? `<span class="bm-check">${isDoneRow ? "☑" : "☐"}</span>` : "";
       // Only ever populated for a node discovered via the recursive-scope
       // flatten (see ensureFlatCache()) — undefined/empty for every direct
       // child in normal, non-search browsing, so this never shows up
@@ -1868,13 +2168,29 @@ window.VimscopePicker = (function () {
       const path = visibleNodes ? flatPathOf.get(node) : null;
       const markers = [];
       if (path && path.length) markers.push(path.map((f) => f.title || "Bookmarks").join(" / "));
-      if (node.children) markers.push(`${node.children.length} item${node.children.length === 1 ? "" : "s"}`);
+      if (node === taskNextNode) markers.push("next");
+      if (isTask(node)) markers.push(taskSummary(node));
+      else if (node.children) markers.push(`${node.children.length} item${node.children.length === 1 ? "" : "s"}`);
+      if (isLink(node)) {
+        const target = linkPathOf(node);
+        const last = target && target[target.length - 1];
+        // Short — just the folder's name (and a task's progress): the full
+        // path is in the bottom strip and the preview.
+        let what = "→ folder not found";
+        if (last && isTask(last)) {
+          const n = last.children.filter(done).length;
+          what = `→ ${titleWithoutBox(last)} ${done(last) ? "✓" : `${n}/${last.children.length}`}`;
+        } else if (last) {
+          what = `→ ${titleWithoutBox(last)} · ${last.children.length} item${last.children.length === 1 ? "" : "s"}`;
+        }
+        markers.push(what);
+      }
       const markerHtml = markers.length ? `<span class="marker">${escapeHtml(markers.join(" · "))}</span>` : "";
       return `<div class="${classes.join(
         " "
       )}" data-index="${index}">${relativeHtml}<span class="rownum">${index + 1}</span>${iconHtmlLazy(
         node
-      )}<span class="bm-item-title">${titleHtml}</span>${markerHtml}</div>`;
+      )}${checkHtml}<span class="bm-item-title">${titleHtml}</span>${markerHtml}</div>`;
     }
 
     // Small, non-interactive strip at the bottom, one line each for the
@@ -1889,8 +2205,13 @@ window.VimscopePicker = (function () {
         return;
       }
       const titleHtml = `<div class="bm-detail-title">${escapeHtml(node.title || "(untitled)")}</div>`;
-      const subtitle = node.url
+      const linkPath = isLink(node) ? linkPathOf(node) : null;
+      const subtitle = isLink(node)
+        ? escapeHtml(linkPath ? `Link to ${pathLabelOf(linkPath)}` : "Link to a folder that isn't there any more")
+        : node.url
         ? escapeHtml(node.url)
+        : isTask(node)
+        ? escapeHtml(taskSummary(node))
         : `${node.children ? node.children.length : 0} item${node.children && node.children.length === 1 ? "" : "s"}`;
       setHTML(detailEl, `${titleHtml}<div class="bm-detail-url">${subtitle}</div>`);
     }
@@ -1906,7 +2227,14 @@ window.VimscopePicker = (function () {
     // when the search started, so "here's its url" alone doesn't say
     // where it actually is.
     function renderFolderPreview() {
-      const node = currentChildren()[cursor];
+      const row = currentChildren()[cursor];
+      // A link previews the folder it points at.
+      const linkPath = isLink(row) ? linkPathOf(row) : null;
+      const node = linkPath ? linkPath[linkPath.length - 1] : row;
+      if (isLink(row) && !linkPath) {
+        setHTML(previewEl, `<div class="empty">Link to a folder that isn't there any more</div>`);
+        return;
+      }
       if (!node) {
         setHTML(previewEl, `<div class="empty">—</div>`);
         return;
@@ -1921,9 +2249,9 @@ window.VimscopePicker = (function () {
       // preview-pane copy, per request.
       const path = showPreviewPath && visibleNodes ? flatPathOf.get(node) : null;
       const pathHtml =
-        path && path.length
+        (path && path.length
           ? `<div class="bm-preview-path">${escapeHtml(path.map((f) => f.title || "Bookmarks").join(" / "))}</div>`
-          : "";
+          : "") + (linkPath ? `<div class="bm-preview-path">→ ${escapeHtml(pathLabelOf(linkPath))}</div>` : "");
       if (!node.children) {
         setHTML(previewEl, `${pathHtml}<div class="empty">${escapeHtml(node.url || "")}</div>`);
         return;
@@ -1946,13 +2274,16 @@ window.VimscopePicker = (function () {
       }
       const shown = previewChildren.slice(0, FOLDER_PREVIEW_MAX_ITEMS);
       const remaining = previewChildren.length - shown.length;
+      const boxedPreview = isTask(node);
       const rowsHtml = shown
-        .map(
-          (child) =>
-            `<div class="row preview-row">${iconHtml(child)}<span class="bm-item-title">${escapeHtml(
-              child.title || child.url || "(untitled)"
-            )}</span></div>`
-        )
+        .map((child) => {
+          const childDone = boxedPreview && done(child);
+          return `<div class="row preview-row${childDone ? " done" : ""}">${iconHtml(child)}${
+            boxedPreview ? `<span class="bm-check">${childDone ? "☑" : "☐"}</span>` : ""
+          }<span class="bm-item-title">${escapeHtml(
+            boxedPreview ? titleWithoutBox(child) : child.title || child.url || "(untitled)"
+          )}</span></div>`;
+        })
         .join("");
       const moreHtml = remaining > 0 ? `<div class="empty preview-more">… and ${remaining} more</div>` : "";
       setHTML(previewEl, pathHtml + rowsHtml + moreHtml);
@@ -2080,6 +2411,8 @@ window.VimscopePicker = (function () {
     function render() {
       const children = currentChildren();
       const n = children.length;
+      doneCache = new Map();
+      taskNextNode = !visibleNodes && isTask(currentFolder()) ? children.find((c) => !done(c)) || null : null;
       if (!n) {
         setHTML(listEl, `<div class="empty">Empty folder</div>`);
         rowEls = [];
@@ -2443,7 +2776,7 @@ window.VimscopePicker = (function () {
       const walk = (n) => {
         if (n.children) {
           for (const child of n.children) walk(child);
-        } else if (n.url) {
+        } else if (n.url && !isLinkUrl(n.url)) {
           urls.push(n.url);
         }
       };
@@ -2463,7 +2796,7 @@ window.VimscopePicker = (function () {
       const walk = (n) => {
         if (n.children) {
           for (const child of n.children) walk(child);
-        } else if (n.url) {
+        } else if (n.url && !isLinkUrl(n.url)) {
           entries.push({ url: n.url, title: n.title || "" });
         }
       };
@@ -2598,6 +2931,7 @@ window.VimscopePicker = (function () {
     function descend() {
       const node = currentChildren()[cursor];
       if (!node) return;
+      if (descendLink(node)) return;
       if (node.children) {
         // A live Shift-V block's [visualAnchor, cursor] range is indices
         // into the folder being LEFT — stops meaning anything the instant
@@ -2634,7 +2968,18 @@ window.VimscopePicker = (function () {
       // Same reasoning as descend()'s own reset — the range a live block
       // was tracking belongs to the folder being left.
       visualModeActive = false;
+      const leavingDepth = folderStack.length - 1;
       const leaving = folderStack.pop();
+      const via = linkReturns.length ? linkReturns[linkReturns.length - 1] : null;
+      linkReturns = linkReturns.filter((r) => r.depth < leavingDepth);
+      if (via && via.depth === leavingDepth) {
+        const linkIdx = currentChildren().indexOf(via.link);
+        if (linkIdx >= 0) {
+          cursor = linkIdx;
+          render();
+          return;
+        }
+      }
       // leaving.id is null for a folder that only exists as a staged paste
       // (__pendingCreate) — every such node still gets its own __tempId, so
       // that's what identifies it here instead. Comparing raw `id` alone
@@ -2804,6 +3149,7 @@ window.VimscopePicker = (function () {
       }
       const node = children[cursor];
       if (!node) return;
+      if (descendLink(node)) return;
       if (node.children) {
         if (pendingBulkOpenConfirm === node) {
           clearTimeout(pendingBulkOpenConfirmTimer);
@@ -2838,9 +3184,11 @@ window.VimscopePicker = (function () {
       originalParentOf = new Map();
       originalIndexOf = new Map();
       originalIds = new Set();
+      originalTitleOf = new Map();
       const walk = (node) => {
         if (node.id != null) {
           originalIds.add(node.id);
+          originalTitleOf.set(node.id, node.title || "");
           if (node.parentId != null) originalParentOf.set(node.id, node.parentId);
         }
         (node.children || []).forEach((child, index) => {
@@ -2893,16 +3241,18 @@ window.VimscopePicker = (function () {
       return [lo, hi];
     }
 
-    function captureSnapshot(folders) {
+    // titleNodes: nodes whose titles the edit changes (T, c).
+    function captureSnapshot(folders, titleNodes = []) {
       return {
         cursor,
         buffer: buffer ? { ...buffer } : null,
-        folderSnapshots: folders.map((folder) => ({ folder, children: folder.children.slice() }))
+        folderSnapshots: folders.map((folder) => ({ folder, children: folder.children.slice() })),
+        titleSnapshots: titleNodes.map((node) => ({ node, title: node.title }))
       };
     }
 
-    function pushUndoSnapshot(folders) {
-      undoStack.push(captureSnapshot(folders));
+    function pushUndoSnapshot(folders, titleNodes = []) {
+      undoStack.push(captureSnapshot(folders, titleNodes));
       redoStack = [];
     }
 
@@ -2912,6 +3262,8 @@ window.VimscopePicker = (function () {
       // from under any live block's index-based range.
       visualModeActive = false;
       for (const { folder, children } of snap.folderSnapshots) folder.children = children;
+      for (const { node, title } of snap.titleSnapshots || []) node.title = title;
+      doneCache = new Map();
       buffer = snap.buffer ? { ...snap.buffer } : null;
       cursor = snap.cursor;
       render();
@@ -2920,14 +3272,14 @@ window.VimscopePicker = (function () {
     function undo() {
       if (!undoStack.length) return;
       const entry = undoStack.pop();
-      redoStack.push(captureSnapshot(entry.folderSnapshots.map((s) => s.folder)));
+      redoStack.push(captureSnapshot(entry.folderSnapshots.map((s) => s.folder), (entry.titleSnapshots || []).map((s) => s.node)));
       restoreSnapshot(entry);
     }
 
     function redo() {
       if (!redoStack.length) return;
       const entry = redoStack.pop();
-      undoStack.push(captureSnapshot(entry.folderSnapshots.map((s) => s.folder)));
+      undoStack.push(captureSnapshot(entry.folderSnapshots.map((s) => s.folder), (entry.titleSnapshots || []).map((s) => s.node)));
       restoreSnapshot(entry);
     }
 
@@ -3367,6 +3719,7 @@ window.VimscopePicker = (function () {
       const seenIds = new Set();
       const createOps = [];
       const moveOps = [];
+      const updateOps = [];
 
       function walk(node, parentNode) {
         const parentRef = parentNode.__tempId || parentNode.id;
@@ -3381,6 +3734,9 @@ window.VimscopePicker = (function () {
           });
         } else {
           seenIds.add(node.id);
+          if (originalTitleOf.has(node.id) && originalTitleOf.get(node.id) !== (node.title || "")) {
+            updateOps.push({ kind: "update", id: node.id, title: node.title || "" });
+          }
           const currentIndex = parentNode.children.indexOf(node);
           const movedIntoPendingParent = !!parentNode.__tempId;
           const movedToDifferentRealParent = !movedIntoPendingParent && originalParentOf.get(node.id) !== parentNode.id;
@@ -3444,7 +3800,7 @@ window.VimscopePicker = (function () {
       // pushed, before its children); moves next, since a move's parentId
       // may reference a folder this same batch just created; then the
       // deletes that had to wait for those moves, and the final placement.
-      return [...earlyDeletes, ...createOps, ...moveOps, ...lateDeletes, ...settleOps];
+      return [...earlyDeletes, ...createOps, ...moveOps, ...lateDeletes, ...settleOps, ...updateOps];
     }
 
     function saveChanges(onDone) {
@@ -3794,7 +4150,8 @@ window.VimscopePicker = (function () {
       const parts = [
         [count("create"), "added"],
         [count("move"), "moved"],
-        [count("delete"), "deleted"]
+        [count("delete"), "deleted"],
+        [count("update"), "renamed or ticked"]
       ]
         .filter(([n]) => n > 0)
         .map(([n, what]) => `${n} ${what}`);
@@ -4200,6 +4557,18 @@ window.VimscopePicker = (function () {
           event.preventDefault();
           enterNewFolderMode();
           break;
+        case "L":
+          event.preventDefault();
+          pasteLinks();
+          break;
+        case "T":
+          event.preventDefault();
+          toggleTask();
+          break;
+        case "c":
+          event.preventDefault();
+          toggleDone();
+          break;
         case "u":
           event.preventDefault();
           undo();
@@ -4429,7 +4798,12 @@ window.VimscopePicker = (function () {
           return;
         }
         const startFolderId = storageResult[START_FOLDER_KEY];
-        folderStack = (startFolderId && findFolderPath(root, startFolderId)) || [root];
+        // A folder link clicked outside vimscope (blank.html?vimscope-link=…)
+        // opens at its folder — once.
+        const linkStart = !bookmarkPage && globalThis.__vimscopeLinkTarget;
+        if (linkStart) globalThis.__vimscopeLinkTarget = null;
+        folderStack =
+          (linkStart && resolveLinkPath(root, linkStart)) || (startFolderId && findFolderPath(root, startFolderId)) || [root];
         cursor = 0;
         snapshotOriginal(root);
         render();

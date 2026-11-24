@@ -449,6 +449,7 @@
           `Enter/${K("go")} go`,
           `${K("thisPage")} this page`,
           `${K("preview")} preview`,
+          `${K("bookmark")} bookmark`,
           `sort: ${K("sortPosition")} position, ${K("sortAlpha")} alphabetical, ${K("sortAscii")} ASCII, ${K("sortTime")} chronological`,
           `${K("filter")} filter${s.query ? ` (/${s.query})` : ""}`,
           `${K("delete")}${K("delete")}/${K("delete")}${K("jumpBottom")} delete`,
@@ -678,6 +679,15 @@
       }
       if (plain && k === ".") return toggleThisPage();
       if (plain && k === "p") return togglePreview();
+      // b: a bookmark to the mark — it opens the page at the mark (or its
+      // element). Closes the list; Ctrl+D's folder chooser takes over.
+      if (plain && k === "b") {
+        const entry = current();
+        if (!entry || !opts.onBookmark) return paint();
+        close();
+        opts.onBookmark(entry);
+        return;
+      }
       if (plain && k === "%") return setSort("pos");
       if (plain && k === "a") return setSort("alpha");
       if (plain && k === "A") return setSort("ascii");

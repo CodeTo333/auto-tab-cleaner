@@ -244,6 +244,21 @@
         .bm-folder-icon {
           opacity: 0.6;
         }
+        /* A folder link (picker.js isLinkUrl). */
+        .bm-link-icon {
+          color: #89b4fa;
+          opacity: 0.85;
+        }
+        /* Task checkboxes (picker.js isTask): done steps dim and struck. */
+        .bm-check {
+          flex: none;
+          margin-right: 6px;
+          color: #a6e3a1;
+        }
+        .row.done .bm-item-title {
+          opacity: 0.5;
+          text-decoration: line-through;
+        }
         .bm-item-title {
           flex: 1 1 auto;
           overflow: hidden;
@@ -348,7 +363,12 @@
         }
         .marker {
           margin-left: auto;
-          flex: 0 0 auto;
+          flex: 0 1 auto;
+          min-width: 0;
+          max-width: 55%;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
           font-size: 0.786em;
           opacity: 0.7;
         }

@@ -317,6 +317,22 @@ A cached placeholder (`lazy.html`) is always swapped for its real page, never re
   - The grid remembers each spot's layer.
   - Outside the grid, `c`/`C` step through the 16 colours of whichever layer the timestamp's colour is from.
 
+**Added, at request — folder links, tasks, and bookmarks to things on a page**:
+- **Folder links (bookmarks mode).** Yank a folder (`yy`), go where you want it to show up too, and press `L`. That pastes a link: a bookmark (marked `↪`) that stands for the folder. `l` or `Enter` goes into the real folder, and `h` comes back out to the link. The preview shows the folder's contents. Changes made inside are made to the real folder; deleting the link doesn't touch the folder.
+  - For example, put a link to a video's "Vimscope timestamps" folder next to the video's bookmark in your bookmarks bar.
+  - Clicked from Brave's own bookmarks bar, a link opens bookmarks mode at its folder.
+  - A link finds its folder by id, or by the folder's path if the id changed (another device under sync). If the folder was renamed or moved and the id doesn't match either, the link shows "folder not found".
+- **Tasks (bookmarks mode).** `T` makes a folder a task. Its title starts with `☐`, and everything in it is a step with a checkbox, done from the top down. `c` ticks a step off (or back on).
+  - A step can be a bookmark, a subfolder (a subtask, done when all its steps are), or a link to another task. A link to a task is a dependency: that step is done when the task it links to is, so the task "waits on" it.
+  - Each task row shows its progress and what's next, e.g. `task 1/3 · waiting on Scales`, and the first open step inside is marked `next`.
+  - `c` on a task ticks the whole task off by hand, even with steps left (done as an exception).
+  - The state is kept in the titles (`☑ ` for done), so it syncs and shows in Brave's own bookmarks bar too. Like every edit in bookmarks mode, `T` and `c` need `:w` (or quitting) to save, and `u` undoes them.
+- **Bookmarking an element (`e` menu).** In the `e` menu, `b` bookmarks the highlighted link, button, video or input: Ctrl+D's folder chooser opens with a bookmark named `⌖ <element> — <page>`. Opening that bookmark loads the page, scrolls the element to the middle and outlines it. `M` then a key marks the element instead, and `"` then the key comes back to it, like `m` marks.
+  - The element is found again by its text, link, label and place on the page, so it still works if the page changes a little. If it loads late (comments that load as you scroll), vimscope scrolls to where it was and keeps looking for about 12 seconds.
+  - The bookmark's URL is the page's with `#vimscope-at=…` added.
+- **Bookmarking a mark.** In the marks list (`M`), `b` bookmarks the mark under the cursor the same way: the bookmark opens the page at the mark, or at its element.
+
+
 ## Later: the `:` command line reaching other extensions and DevTools
 
 Notes for later, from a discussion on 2026-11-22. Nothing here is built yet. The goal: `:` commands that use another extension's features (say `:color-picker` for a color-dropper extension) or open DevTools (`:console`, `:selection-tool` for picking an element). Here is what Chrome allows, what doesn't work, and the routes that do.

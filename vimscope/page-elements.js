@@ -24,6 +24,10 @@
   //   p                  previews on/off (options page too)
   //   m                  mute / unmute media
   //   y                  copy the link's URL
+  //   b                  bookmark this element: the bookmark opens the
+  //                      page and scrolls to it (page-nav.js)
+  //   M                  mark this element: M, then a key (" then the key
+  //                      comes back to it, like m marks)
   //   f                  focus the element and close
   //   r                  rescan now (it also rescans by itself as the page
   //                      adds content — infinite scroll, lazy loading)
@@ -1193,6 +1197,16 @@
         return opts.openMediaMenu(el);
       }
       if (plain && k === "y") return copyUrl();
+      // b / M: bookmark or mark the element itself (page-nav.js finds it
+      // again by its text, link and place on the page).
+      if (plain && (k === "b" || k === "M")) {
+        const item = current();
+        const hand = k === "b" ? opts.bookmarkElement : opts.markElement;
+        if (!item || !hand) return;
+        const label = item.text || item.url || item.kind;
+        close();
+        return hand(item.el, label);
+      }
       if (plain && k === "f") return focusCurrent();
       if (plain && k === "r") {
         const added = rescan();
