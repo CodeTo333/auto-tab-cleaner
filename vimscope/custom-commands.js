@@ -23,6 +23,7 @@
   const STEPS = [
     { group: "Open", name: "new-tab", args: "[n] [url]", help: "Open n new tabs (default 1) right of this one — blank, or the url" },
     { group: "Open", name: "go", args: "<url>", help: "Load url (or search for the words) in this tab" },
+    { group: "Open", name: "goto", args: "<url>", help: "Open url in a new tab next to this one (goto youtube.com)" },
     { group: "Open", name: "duplicate", args: "[n]", help: "Duplicate this tab n times" },
     { group: "Open", name: "restore", args: "[n]", help: "Reopen the n most recently closed tabs (like Ctrl+Shift+T)" },
     { group: "Open", name: "new-window", args: "[url]", help: "Open a new window (blank, or the url)" },

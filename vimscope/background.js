@@ -1913,6 +1913,11 @@ async function runStep(step, ctx) {
     case "go":
       await chrome.tabs.update(cur.id, { url: CC.toUrl(a) });
       return;
+    case "goto": {
+      const made = await chrome.tabs.create({ windowId: ctx.windowId, index: cur.index + 1, url: CC.toUrl(a), active: true });
+      ctx.tabId = made.id;
+      return;
+    }
     case "duplicate":
       for (let i = 0; i < (a || 1); i++) await chrome.tabs.duplicate(cur.id);
       return;
