@@ -218,6 +218,22 @@
       border-top: 1px solid #45475a;
       margin: 20px 0;
     }
+    /* Kotu's socials, at the bottom: a picture and the handle, each a link. */
+    #socials .tagline { margin: 0 0 10px; opacity: 0.7; }
+    #socials .links { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+    #socials a.social {
+      display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+      border: 1px solid #45475a; border-radius: 8px; background: #181825; color: #cdd6f4;
+    }
+    #socials a.social:hover, #socials a.social:focus-visible { border-color: #89b4fa; }
+    #socials .pic {
+      flex: none; width: 40px; height: 40px; border-radius: 50%; object-fit: cover;
+    }
+    #socials .text { min-width: 0; }
+    #socials .work { margin: 12px 0 0; line-height: 1.5; }
+    #socials .work a { font-weight: bold; }
+    #socials .name { display: block; font-weight: bold; }
+    #socials .handle { display: block; font-size: 0.85em; opacity: 0.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -1177,6 +1193,53 @@
       <button type="button" id="supporter-key-remove" hidden>Remove key</button>
     </label>
     <p class="status" id="supporter-key-status"></p>
+  </section>
+
+  <hr />
+
+  <!-- The pictures are 96px copies in images/socials/ (2026-11-24);
+       replace one when it changes. -->
+  <section id="socials">
+    <h2>Kotu's socials</h2>
+    <p class="tagline">Stuck in grind limbo · I'm super important and special</p>
+    <div class="links">
+      <a class="social" href="https://linktr.ee/KotuQQ" target="_blank" rel="noopener">
+        <img class="pic" src="images/socials/linktree.jpg" alt="" />
+        <span class="text"><span class="name">Linktree</span><span class="handle">linktr.ee/KotuQQ</span></span>
+      </a>
+      <a class="social" href="https://www.youtube.com/@CodeTo333" target="_blank" rel="noopener">
+        <img class="pic" src="images/socials/youtube-codeto.jpg" alt="" />
+        <span class="text"><span class="name">YouTube · CodeTo</span><span class="handle">@CodeTo333</span></span>
+      </a>
+      <a class="social" href="https://discord.gg/YqFcgXRVB3" target="_blank" rel="noopener">
+        <img class="pic" src="images/socials/discord.jpg" alt="" />
+        <span class="text"><span class="name">Discord</span><span class="handle">Kotu's server</span></span>
+      </a>
+      <a class="social" href="https://www.instagram.com/kotuqq" target="_blank" rel="noopener">
+        <img class="pic" src="images/socials/instagram.jpg" alt="" />
+        <span class="text"><span class="name">Instagram</span><span class="handle">kotuqq</span></span>
+      </a>
+      <a class="social" href="https://www.tiktok.com/@kotuqq" target="_blank" rel="noopener">
+        <img class="pic" src="images/socials/tiktok.jpg" alt="" />
+        <span class="text"><span class="name">TikTok</span><span class="handle">@kotuqq</span></span>
+      </a>
+      <a class="social" href="https://x.com/KotuQQ" target="_blank" rel="noopener">
+        <img class="pic" src="images/socials/x.jpg" alt="" />
+        <span class="text"><span class="name">X / Twitter</span><span class="handle">@KotuQQ</span></span>
+      </a>
+      <a class="social" href="https://www.twitch.tv/kotuqq" target="_blank" rel="noopener">
+        <img class="pic" src="images/socials/twitch.jpg" alt="" />
+        <span class="text"><span class="name">Twitch</span><span class="handle">kotuqq</span></span>
+      </a>
+      <a class="social" href="https://www.youtube.com/@KotuQQ" target="_blank" rel="noopener">
+        <img class="pic" src="images/socials/youtube.jpg" alt="" />
+        <span class="text"><span class="name">YouTube · main</span><span class="handle">@KotuQQ</span></span>
+      </a>
+    </div>
+    <p class="work">
+      Please give me referrals. Here's my email for any job opportunities or inquiries you may have for me:
+      <a href="mailto:CodeTo333@gmail.com">CodeTo333@gmail.com</a>
+    </p>
   </section>
 
   <script src="page-nav-keymap.js"></script>
