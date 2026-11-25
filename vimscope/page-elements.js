@@ -18,9 +18,21 @@
   //                      media, put the cursor in the input box
   //   Shift+Enter / O    open the link (or image) in a new background tab
   //                      (stays open)
-  //   Space              click it and stay open (Space again undoes a
-  //                      like); plays / pauses video and audio; on an
-  //                      input box, the same as Enter
+  //   Space              on a link or image: select it (for d / Enter /
+  //                      B below) and go down a row; otherwise click it and stay open
+  //                      (Space again undoes a like); plays / pauses
+  //                      video and audio; on an input box, the same as
+  //                      Enter
+  //   Enter              with links selected: download them
+  //   d                  download the selected (or the cursor's link /
+  //                      image) — background.js's chrome.downloads
+  //   B                  bookmark the selected links (or the cursor's):
+  //                      into Ctrl+D's quick folder (else the Bookmarks
+  //                      bar), several into a new folder named after the
+  //                      page
+  //   *                  select every file link in the list (pdf, pptx,
+  //                      zip… — fileExtOf()), or every link and image if
+  //                      none are files; * again unselects them
   //   p                  previews on/off (options page too)
   //   m                  mute / unmute media
   //   y                  copy the link's URL
@@ -43,7 +55,7 @@
   //   a                  auto-fit on/off: reshape around the highlighted
   //                      element so the list never covers it (options too)
   //   q / Esc            close (either clears a search first, staying on
-  //                      the element you were on)
+  //                      the element you were on, then the selection)
   //
   // page-nav.js routes every key here through handleKey() while it's open
   // (handleModalKey), and hands over its element walker, click simulation
@@ -199,6 +211,10 @@
     .preview:empty { display: none; }
     .preview img.thumb, .preview canvas { max-height: ${PREVIEW_MAX_H}px; max-width: ${PREVIEW_MAX_W}px; border-radius: 3px; }
     .row.active { background: #313244; }
+    .row.selected { box-shadow: inset 3px 0 0 #f9e2af; }
+    .row.selected .text { color: #f9e2af; }
+    .sel { flex: none; width: 0.8em; color: #f9e2af; }
+    .filter.selcount { opacity: 1; color: #f9e2af; }
     .kind { flex: none; width: 4.2em; font-size: 0.8em; }
     .kind.link { color: #89b4fa; }
     .kind.button { color: #f9e2af; }
@@ -560,6 +576,34 @@
 
   // opts: { walkElements, isVisibleBox, simulateClick, copyText, send,
   //         fuzzyScore, resolveMove, onClose, source? }
+  // A link to a file rather than a page: its path ends in an extension
+  // that isn't a web page's (.pdf, .pptx, .zip — not .html, .php, .aspx).
+  // Returns the extension, lower-cased, or null.
+  const PAGE_EXTS = /^(html?|xhtml|shtml|php\d?|aspx?|jspx?|cgi|pl|cfm|do|action)$/i;
+  function fileExtOf(href) {
+    let u;
+    try {
+      u = new URL(href, location.href);
+    } catch {
+      return null;
+    }
+    if (!/^(https?|ftp|file):$/.test(u.protocol)) return null;
+    let last = u.pathname.split("/").pop() || "";
+    try {
+      last = decodeURIComponent(last);
+    } catch {}
+    const m = /\.([a-z0-9]{1,8})$/i.exec(last);
+    if (!m || !/[a-z]/i.test(m[1]) || PAGE_EXTS.test(m[1])) return null;
+    return m[1].toLowerCase();
+  }
+  // An <a> that's a file: by its extension, or a download attribute.
+  function fileLinkExt(el) {
+    if (!el || el.tagName !== "A" || !el.href) return null;
+    const ext = fileExtOf(el.href);
+    if (ext) return ext;
+    return el.hasAttribute("download") && /^(https?|ftp|file):/i.test(el.href) ? "file" : null;
+  }
+
   function open(opts) {
     const host = document.createElement("div");
     host.id = "vimscope-elements-host";
@@ -587,7 +631,7 @@
     const source = opts.source || null;
     helpEl.textContent = source
       ? source.help || "/ search · q close"
-      : "Enter open · Space click (stays open) · ⇧Enter/O new tab · y copy · / search · " +
+      : "Enter open · Space select link / click · Enter/d download selected · B bookmark · * select files · ⇧Enter/O new tab · y copy · / search · " +
         (opts.locked ? "" : "Tab filter · ") +
         "s media settings · n/N next/prev · r rescan · . hide · HJKL dock · _ | full · = reset · a fit · p previews · q close";
     panelEl.append(headerEl, searchEl, listEl, noticeEl, helpEl);
@@ -613,7 +657,10 @@
       dirty: false,
       lastScan: 0,
       rescanTimer: null,
-      frame: 0
+      frame: 0,
+      // Links and images picked with Space or *, by element (rows are
+      // rebuilt on every rescan; the elements stay).
+      selected: new Set()
     };
 
     function collect() {
@@ -730,7 +777,8 @@
     function makeRow(pos) {
       const item = ui.items[ui.visible[pos]];
       const row = document.createElement("div");
-      row.className = "row" + (pos === ui.cursor ? " active" : "");
+      const picked = ui.selected.has(item.el);
+      row.className = "row" + (pos === ui.cursor ? " active" : "") + (picked ? " selected" : "");
       row.style.top = `${pos * ROW_H}px`;
       const kind = document.createElement("span");
       kind.className = `kind ${item.kind}`;
@@ -742,7 +790,10 @@
       const text = document.createElement("span");
       text.className = "text";
       text.textContent = rowLabel(item);
-      const parts = [kind, preview, text];
+      const sel = document.createElement("span");
+      sel.className = "sel";
+      sel.textContent = picked ? "●" : "";
+      const parts = ui.selected.size ? [sel, kind, preview, text] : [kind, preview, text];
       if (item.kind !== "media" && isOn(item.el)) {
         const on = document.createElement("span");
         on.className = "on-state";
@@ -869,7 +920,14 @@
       const position = document.createElement("span");
       position.className = "filter";
       position.textContent = ui.visible.length ? `${ui.cursor + 1}/${ui.visible.length}` : "0/0";
-      headerEl.replaceChildren(title, ...filters, position);
+      const extra = [];
+      if (ui.selected.size) {
+        const sel = document.createElement("span");
+        sel.className = "filter selcount";
+        sel.textContent = `${ui.selected.size} selected`;
+        extra.push(sel);
+      }
+      headerEl.replaceChildren(title, ...filters, ...extra, position);
       if (ui.hidden) {
         const item = current();
         const pos = document.createElement("span");
@@ -1013,11 +1071,96 @@
       opts.simulateClick(el);
     }
 
+    // --- Selecting, downloading, bookmarking ----------------------------
+
+    // What d / Enter / B act on for an item: a link's URL, an image's.
+    function itemUrl(item) {
+      if (item.kind === "link") return item.url || "";
+      if (item.el.tagName === "IMG") return item.el.currentSrc || item.el.src || "";
+      return "";
+    }
+    // Space selects any link (so Space Space walks a run) and any image;
+    // d / B then skip what they can't fetch (mailto:, javascript:).
+    const fetchable = (item) => /^(https?|ftp|file|data):/i.test(itemUrl(item));
+    const selectable = (item) => !source && (item.kind === "link" || (item.el.tagName === "IMG" && !!itemUrl(item)));
+    function selectedItems() {
+      // In page order, whatever the list's search order.
+      return ui.items.filter((item) => ui.selected.has(item.el));
+    }
+    function repaintRows() {
+      renderWindow();
+      paintHeader();
+    }
+    // Space: select (or unselect) and go on to the next row, so Space
+    // Space Space picks a run — as in tabs mode.
+    function toggleSelected(item) {
+      if (ui.selected.has(item.el)) ui.selected.delete(item.el);
+      else ui.selected.add(item.el);
+      const text = ui.selected.size ? `${ui.selected.size} selected — Enter or d downloads, B bookmarks, Esc clears` : "Nothing selected";
+      if (ui.cursor < ui.visible.length - 1) move(1);
+      repaintRows();
+      notice(text);
+    }
+    // *: every file link in the list as it stands (filter, search), or
+    // every link and image when there are no files in it.
+    function selectFiles() {
+      const shown = ui.visible.map((i) => ui.items[i]).filter((item) => selectable(item) && fetchable(item));
+      const files = shown.filter((item) => fileLinkExt(item.el) || (item.el.tagName === "IMG" && item.kind === "media"));
+      const pick = files.filter((item) => item.kind === "link").length ? files.filter((item) => item.kind === "link") : shown;
+      if (!pick.length) return notice("Nothing here to select — * picks links and images");
+      if (pick.every((item) => ui.selected.has(item.el))) {
+        pick.forEach((item) => ui.selected.delete(item.el));
+        notice(`Unselected ${pick.length}`);
+      } else {
+        pick.forEach((item) => ui.selected.add(item.el));
+        const isFiles = pick === files || pick.every((item) => fileLinkExt(item.el));
+        notice(`${ui.selected.size} selected${isFiles ? ` (${extSummary(pick.map((item) => fileLinkExt(item.el)))})` : ""} — Enter or d downloads, B bookmarks`);
+      }
+      repaintRows();
+    }
+    function targets() {
+      if (ui.selected.size) return selectedItems().filter(fetchable);
+      const item = current();
+      return item && selectable(item) && fetchable(item) ? [item] : [];
+    }
+    function download() {
+      const list = targets();
+      if (!list.length) return notice(ui.selected.size ? "None of those can be downloaded (mail or script links)" : "d downloads links and images — Space selects them");
+      const urls = [...new Set(list.map(itemUrl))];
+      opts.download(urls);
+      notice(`Downloading ${urls.length} file${urls.length === 1 ? "" : "s"}…`);
+      ui.selected.clear();
+      repaintRows();
+    }
+    function bookmarkLinks() {
+      const list = targets().filter((item) => /^(https?|ftp|file):/i.test(itemUrl(item)));
+      if (!list.length) return notice("B bookmarks links — Space selects them");
+      const seen = new Set();
+      const links = [];
+      for (const item of list) {
+        const url = itemUrl(item);
+        if (seen.has(url)) continue;
+        seen.add(url);
+        links.push({ url, title: item.text || shortUrl(url) });
+      }
+      opts.send({ type: "vimscope:bookmark_links", links, folderTitle: document.title || location.hostname }).then((r) => {
+        if (ui.closed) return;
+        notice(
+          r && r.ok
+            ? `Bookmarked ${r.count} link${r.count === 1 ? "" : "s"} to ${r.folder}`
+            : "Couldn't bookmark them"
+        );
+      });
+      ui.selected.clear();
+      repaintRows();
+    }
+
     // Space: click it where it is and stay open — like a button, Space
     // again to unlike. Media plays / pauses instead.
     function clickInPlace() {
       const item = current();
       if (!item) return;
+      if (selectable(item) && item.el.tagName !== "VIDEO" && item.el.tagName !== "AUDIO") return toggleSelected(item);
       const { el } = item;
       if (!el.isConnected) {
         notice("That element is gone — rescanning");
@@ -1158,8 +1301,13 @@
       const n = ui.count ? Math.min(parseInt(ui.count, 10), 9999) : 1;
       ui.count = "";
 
-      if (k === "Escape" || (plain && k === "q" && ui.query)) {
+      if (k === "Escape" || (plain && k === "q" && (ui.query || ui.selected.size))) {
         if (ui.query) return clearQuery();
+        if (ui.selected.size) {
+          ui.selected.clear();
+          notice("Selection cleared");
+          return repaintRows();
+        }
         return close();
       }
       if (source && source.handleKey(event, current())) return;
@@ -1188,7 +1336,11 @@
       }
       if (plain && k === ".") return toggleHidden();
       if (k === "Tab") return cycleFilter(event.shiftKey ? -1 : 1);
+      if (k === "Enter" && !event.shiftKey && ui.selected.size) return download();
       if (k === "Enter") return activate(event.shiftKey);
+      if (!source && plain && k === "d") return download();
+      if (!source && plain && k === "B") return bookmarkLinks();
+      if (!source && plain && k === "*") return selectFiles();
       if (plain && (k === "l" || k === "o")) return activate(false);
       if (plain && k === "O") return activate(true);
       if (plain && k === " ") return clickInPlace();
@@ -1460,9 +1612,22 @@
       },
       get renderedRows() {
         return [...rendered.values()];
+      },
+      get selected() {
+        return selectedItems();
+      },
+      get noticeText() {
+        return noticeEl.textContent;
       }
     };
   }
 
-  globalThis.VimscopePageElements = { open, labelOf, hoverHint };
+  // "12 pdf, 10 pptx, 3 ppt" — most first.
+  function extSummary(exts) {
+    const counts = new Map();
+    for (const e of exts) if (e) counts.set(e, (counts.get(e) || 0) + 1);
+    return [...counts].sort((a, b) => b[1] - a[1]).map(([e, n]) => `${n} ${e}`).join(", ");
+  }
+
+  globalThis.VimscopePageElements = { open, labelOf, hoverHint, fileExtOf, fileLinkExt, extSummary };
 })();

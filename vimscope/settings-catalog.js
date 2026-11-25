@@ -229,6 +229,17 @@
       float: true,
       unit: "s",
       label: "Keep looking for a marked or bookmarked element for"
+    },
+    {
+      id: "downloadAsk",
+      type: "choice",
+      key: "vimscopeDownloadAsk",
+      def: "browser",
+      label: "Downloads (e's d, f then *) ask where to save",
+      options: [
+        { value: "browser", label: "As the browser's own setting says" },
+        { value: "always", label: "Always — a save dialog for each file" }
+      ]
     }
   ]);
 

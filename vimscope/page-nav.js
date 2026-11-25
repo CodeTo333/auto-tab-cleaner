@@ -578,7 +578,7 @@
     document.documentElement.append(hintHost);
 
     const labelsByKind = { click: "Follow link", newTab: "Open in new tab", copy: "Copy link URL" };
-    showHud(`${labelsByKind[kind]} — type a hint, Esc to cancel`, true);
+    showHud(`${labelsByKind[kind]} — type a hint, * lists every file on the page to download, Esc to cancel`, true);
     window.addEventListener("wheel", exitHints, { capture: true, passive: true });
     window.addEventListener("resize", exitHints);
     window.addEventListener("blur", exitHints);
@@ -619,6 +619,12 @@
       renderHints();
       return;
     }
+    // * (f then *): download every file link on the page instead.
+    if (event.key === "*" && !hintChars.includes("*") && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      exitHints();
+      askDownloadAll();
+      return;
+    }
     const ch = event.key.length === 1 ? event.key.toLowerCase() : "";
     if (!ch || !hintChars.includes(ch) || event.ctrlKey || event.altKey || event.metaKey) return;
     const typed = hintState.typed + ch;
@@ -632,6 +638,142 @@
     }
     hintState.typed = typed;
     renderHints();
+  }
+
+  // --- Downloads (f then *, and the e list's d / Enter on a selection) ---
+  //
+  // background.js downloads each URL with chrome.downloads (the options
+  // page's "Ask where to save" decides whether each gets a save dialog),
+  // telling this tab as each one starts: by default one at a time, each
+  // finishing before the next; or, from the list's A then y, all at once,
+  // the save dialogs straight after each other. Cancelling a save dialog
+  // pauses it (that file dropped), and so does q / Esc here between
+  // dialogs: what hadn't started comes back as the download list, paused
+  // — Enter resumes, q / Esc stops for good.
+  let downloadJob = null; // { jobId, mode, total, started, at, current }
+  let downloadList = null; // download-list.js's list, while it's open
+
+  const extOf = (url) => globalThis.VimscopePageElements?.fileExtOf?.(url) || "";
+  const fileName = (url) => {
+    try {
+      return decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).pop() || url);
+    } catch {
+      return url;
+    }
+  };
+
+  // mode: "one" (each file finishes before the next) or "all" (the save
+  // dialogs straight after each other) — see background.js.
+  async function startDownloads(urls, mode = "one") {
+    if (!urls.length) return;
+    downloadJob = { jobId: null, mode, total: urls.length, started: 0, at: 0, current: urls[0] };
+    paintDownloadHud();
+    const response = await send({ type: "vimscope:download", urls, mode });
+    if (!response || !response.ok) {
+      downloadJob = null;
+      return showHud("Couldn't start the downloads");
+    }
+    if (downloadJob && downloadJob.jobId === null) downloadJob.jobId = response.jobId;
+  }
+
+  function paintDownloadHud() {
+    if (!downloadJob || window !== top) return;
+    const { mode, total, at, current } = downloadJob;
+    const where = `${Math.min(total, at + 1)}/${total}${current ? ` — ${fileName(current)}` : ""}`;
+    showHud(
+      mode === "all"
+        ? `All at once: ${where} · cancelling a save dialog pauses`
+        : `Downloading ${where} · one at a time · q/Esc or cancelling a save dialog pauses`,
+      true
+    );
+  }
+
+  // background.js, as each file starts and when the job is done.
+  function onDownloadProgress(message) {
+    if (window !== top) return;
+    if (!downloadJob || (downloadJob.jobId !== null && downloadJob.jobId !== message.jobId)) return;
+    downloadJob.jobId = message.jobId;
+    downloadJob.total = message.total;
+    downloadJob.started = message.started;
+    // A save dialog was cancelled: that file's dropped, the rest come
+    // back as the paused list.
+    if (message.paused) {
+      downloadJob = null;
+      hideHud();
+      if (!message.remaining.length) return showHud(`Skipped ${fileName(message.cancelled)} — that was the last one`);
+      openDownloadList(
+        message.remaining.map((url) => ({ url, ext: extOf(url) })),
+        { done: message.done, total: message.total, cancelled: fileName(message.cancelled) }
+      );
+      return;
+    }
+    if (message.finished) {
+      const { started, total } = message;
+      downloadJob = null;
+      const missed = total - started;
+      showHud(
+        total === 1 && !missed
+          ? "Downloaded"
+          : `Downloaded ${started} of ${total}${missed ? ` (${missed} cancelled or failed)` : ""}`
+      );
+      return;
+    }
+    if (message.current) downloadJob.current = message.current;
+    if (typeof message.at === "number") downloadJob.at = message.at;
+    paintDownloadHud();
+  }
+
+  async function pauseDownloads() {
+    const job = downloadJob;
+    downloadJob = null;
+    hideHud();
+    const response = job && job.jobId !== null ? await send({ type: "vimscope:download_stop", jobId: job.jobId }) : null;
+    if (!response || !response.ok) return showHud("Already finished");
+    if (!response.remaining.length) return showHud("Paused — the last one had already started, so nothing's left");
+    openDownloadList(
+      response.remaining.map((url) => ({ url, ext: extOf(url) })),
+      { done: response.done, total: response.total }
+    );
+  }
+
+  function openDownloadList(items, paused = null) {
+    const DL = globalThis.VimscopeDownloadList;
+    if (!DL || downloadList) return;
+    hideHud();
+    downloadList = DL.open({
+      items,
+      paused,
+      title: "Download from this page",
+      resolveMove: (event) => {
+        const result = resolveListMove(event);
+        return result && result.close ? null : result;
+      },
+      onSettings: () => send({ type: "vimscope:open_download_settings" }),
+      onAccept: (list, mode) => {
+        downloadList = null;
+        startDownloads(list.map((it) => it.url), mode);
+      },
+      onCancel: (list) => {
+        downloadList = null;
+        showHud(paused ? `Stopped — ${list.length} not downloaded` : "Not downloading");
+      }
+    });
+  }
+
+  // f then *: every link on the page to a file (pdf, pptx, zip… — not
+  // pages), the same file once, as the download list.
+  function askDownloadAll() {
+    const PE = globalThis.VimscopePageElements;
+    if (!PE) return;
+    const found = new Map(); // url → ext
+    for (const el of walkElements(document.documentElement)) {
+      const ext = PE.fileLinkExt(el);
+      if (!ext) continue;
+      const url = el.href.split("#")[0];
+      if (!found.has(url)) found.set(url, ext);
+    }
+    if (!found.size) return showHud("No links to files on this page");
+    openDownloadList([...found].map(([url, ext]) => ({ url, ext })));
   }
 
   // Full pointer/mouse sequence before click(): plenty of sites (menus,
@@ -840,6 +982,7 @@
       markElement,
       copyText: (text) => copyText(text, "Copied"),
       send,
+      download: (urls) => startDownloads(urls),
       fuzzyScore: (q, h) => {
         const fuzzy = globalThis.VimscopePicker?.fuzzyScore;
         if (fuzzy) return fuzzy(q, h);
@@ -2197,6 +2340,10 @@
       showHud(message.text.slice(0, 200));
       return;
     }
+    if (message && message.type === "vimscope:download_progress") {
+      onDownloadProgress(message);
+      return;
+    }
     if (message && message.type === "vimscope:go_to_mark" && message.mark) {
       goToMark(message.mark);
       showHud(message.key === '"' ? "Back to where you were" : `Mark ${message.key}`);
@@ -2568,6 +2715,14 @@
   // the page (untouched, not even stopPropagation'd) until Esc. Returns
   // true if the key belonged to one of them.
   function handleModalKey(event) {
+    // The download list sits on top of everything — the e list included,
+    // when its downloads are paused from a cancelled save dialog — so it
+    // gets the keys first.
+    if (downloadList) {
+      consume(event);
+      if (!MODIFIER_KEYS.has(event.key)) downloadList.handleKey(event);
+      return true;
+    }
     // Esc or q while an element mark / bookmark is still being looked for
     // stops looking (and scrolling), handing the page back.
     if (
@@ -2642,6 +2797,16 @@
     if (hintState) {
       consume(event);
       handleHintKey(event);
+      return true;
+    }
+    // Downloads running: q / Esc pauses them (not while typing in a box).
+    if (
+      downloadJob &&
+      (event.key === "Escape" || (event.key === "q" && !event.ctrlKey && !event.altKey && !event.metaKey)) &&
+      !typingInField()
+    ) {
+      consume(event);
+      pauseDownloads();
       return true;
     }
     if (insertMode) {
@@ -2724,7 +2889,7 @@
   // then also keeps the matching keyup/keypress from the page. Insert mode
   // isn't included: passing keys through to the page is its whole point.
   function ownsKeyboard() {
-    return !!(markPending || marksList || stampsMenu || panel || elementBrowser || siteMode || mediaMenu || textCursor || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState);
+    return !!(markPending || marksList || stampsMenu || panel || elementBrowser || siteMode || mediaMenu || textCursor || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState || downloadList);
   }
 
   globalThis.VimscopePageNav = { handleModalKey, handleEditableEscape, hasPending, handleKey, ownsKeyboard };

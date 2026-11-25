@@ -812,6 +812,21 @@
     keeps trying before giving up. Esc or <code>q</code> stops it at any time.
   </p>
 
+  <label class="row">
+    <span>Downloads from the page (<code>d</code> in the <code>e</code> menu, <code>f</code> then <code>*</code>) ask where to save:</span>
+    <select id="download-ask">
+      <option value="browser">As the browser's own "Ask where to save each file" setting says</option>
+      <option value="always">Always — a save dialog for each file</option>
+    </select>
+  </label>
+  <p class="hint">
+    In the <code>e</code> menu, Space selects links and images, <code>*</code> selects every link to a
+    file (pdf, pptx, zip…), and Enter or <code>d</code> downloads them. <code>f</code> then
+    <code>*</code> lists every file linked from the page to download. To download with no save
+    dialogs at all, turn off the browser's own "Ask where to save each file before downloading"
+    (<code>brave://settings/downloads</code>): an extension can't skip the dialog while that's on.
+  </p>
+
   <h3 style="margin: 18px 0 6px">Marks list (<code>M</code> on a page)</h3>
   <label class="row">
     <span>Sorted by default</span>

@@ -884,6 +884,120 @@ async function quickBookmark(page, tab) {
   return true;
 }
 
+// Downloads from a page (page-nav.js: f then *, the e list's d / Enter on
+// a selection). A job per request, one file handed to the browser at a
+// time — never more than one save dialog waiting, because the browser
+// can't take a queued dialog back. Two modes:
+//   "one"  each file downloads all the way before the next one starts (and
+//          gets its save dialog) — the default.
+//   "all"  the next one starts as soon as the last one's save dialog is
+//          answered (it has a file name), so the dialogs come straight
+//          after each other while the downloads run side by side.
+// chrome.downloads.download() comes back as soon as the download exists,
+// before its save dialog is answered, so both are watched for with
+// downloads.onChanged (and a search every second, in case an event is
+// missed).
+// Cancelling a save dialog (Esc in it) pauses the job: that file is
+// dropped and the rest go back to the tab as vimscope:download_progress
+// { paused, remaining }, for the paused list. A dialog on screen blocks
+// the whole browser, so that's the way to stop from inside one. Between
+// dialogs, q / Esc on the page sends vimscope:download_stop, which stops
+// before the next file and hands back the rest. A file already
+// downloading is left alone. vimscopeDownloadAsk: "browser" (the
+// browser's own "Ask where to save" decides) or "always". There's no
+// "never": saveAs: false doesn't override the browser's setting — with it
+// on, a dialog comes anyway.
+const DOWNLOAD_ASK_KEY = "vimscopeDownloadAsk";
+const downloadJobs = new Map(); // id → { urls, mode, next, started, stopped, tab, wakers }
+let nextDownloadJob = 1;
+
+// Resolves once download `id` is past `until`: "named" (its save dialog
+// answered — it has a file name — or it ended), "done" (complete,
+// interrupted, cancelled, erased). Or when the job is stopped.
+function waitForDownload(id, until, job) {
+  const past = (item) =>
+    !item || item.state !== "in_progress" || (until === "named" && !!item.filename);
+  return new Promise((resolve) => {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      chrome.downloads.onChanged.removeListener(onChanged);
+      clearInterval(poll);
+      job.wakers.delete(finish);
+      resolve();
+    };
+    const check = () =>
+      chrome.downloads
+        .search({ id })
+        .then((items) => past(items[0]) && finish())
+        .catch(finish);
+    const onChanged = (delta) => {
+      if (delta.id !== id) return;
+      if (delta.state || (until === "named" && delta.filename)) check();
+    };
+    chrome.downloads.onChanged.addListener(onChanged);
+    const poll = setInterval(check, 1000);
+    job.wakers.add(finish);
+    check();
+  });
+}
+// Cancelled in its save dialog: it never got a file name, and it's gone
+// (the browser drops it) or cancelled by the user.
+function dialogCancelled(item) {
+  return !item || (item.state === "interrupted" && !item.filename && item.error === "USER_CANCELED");
+}
+async function runDownloadJob(job) {
+  const ask = (await chrome.storage.local.get(DOWNLOAD_ASK_KEY))[DOWNLOAD_ASK_KEY];
+  const extra = ask === "always" ? { saveAs: true } : {};
+  const progress = (more) =>
+    job.tab &&
+    sendToTab(job.tab, { type: "vimscope:download_progress", jobId: job.id, total: job.urls.length, started: job.started, ...more }).catch(() => {});
+  // A save dialog can sit open for as long as you like; keep the service
+  // worker from being shut down under the loop meanwhile.
+  const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 20000);
+  try {
+    while (job.next < job.urls.length && !job.stopped) {
+      const url = job.urls[job.next++];
+      progress({ current: url, at: job.next - 1 });
+      let id;
+      try {
+        id = await chrome.downloads.download({ url, ...extra });
+      } catch {
+        continue; // a URL the browser won't download
+      }
+      await waitForDownload(id, job.mode === "all" ? "named" : "done", job);
+      if (job.stopped) break; // q / Esc on the page meanwhile
+      const [item] = await chrome.downloads.search({ id }).catch(() => []);
+      if (dialogCancelled(item)) {
+        job.stopped = true;
+        progress({ paused: true, cancelled: url, remaining: job.urls.slice(job.next), done: job.next });
+        break;
+      }
+      if (item.state === "complete" || (item.state === "in_progress" && item.filename)) job.started++;
+    }
+  } finally {
+    clearInterval(keepAlive);
+    downloadJobs.delete(job.id);
+  }
+  if (!job.stopped) progress({ finished: true });
+}
+
+// B in the e list: links into Ctrl+D's quick folder (or the Bookmarks
+// bar) — several go in a new folder there, named after the page.
+async function bookmarkLinks(links, folderTitle) {
+  const setting = (await chrome.storage.local.get(QUICK_BOOKMARK_KEY))[QUICK_BOOKMARK_KEY] || {};
+  let folder = await quickBookmarkFolder(setting);
+  if (!folder) return { ok: false };
+  if (links.length > 1) {
+    folder = await chrome.bookmarks.create({ parentId: folder.id, title: String(folderTitle || "Links").slice(0, 200) });
+  }
+  for (const link of links) {
+    await chrome.bookmarks.create({ parentId: folder.id, title: String(link.title || link.url).slice(0, 500), url: link.url });
+  }
+  return { ok: true, count: links.length, folder: folder.title || "bookmarks" };
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   handleMessage(message, sender).then(sendResponse);
   return true;
@@ -1004,6 +1118,52 @@ async function handleMessage(message, sender) {
     case "vimscope:open_keybindings": {
       const hash = /^[\w-]+$/.test(message.hash || "") ? "#" + message.hash : "";
       await chrome.tabs.create({ url: chrome.runtime.getURL("keybindings.html" + hash), index: sender.tab ? sender.tab.index + 1 : undefined, windowId: sender.tab?.windowId });
+      return { ok: true };
+    }
+    case "vimscope:download": {
+      const urls = (Array.isArray(message.urls) ? message.urls : []).filter(
+        (u) => typeof u === "string" && /^(https?|ftp|file|data):/i.test(u)
+      );
+      if (!urls.length) return { ok: false };
+      const job = {
+        id: nextDownloadJob++,
+        urls: urls.slice(0, 500),
+        mode: message.mode === "all" ? "all" : "one",
+        next: 0,
+        started: 0,
+        stopped: false,
+        tab: sender.tab,
+        wakers: new Set()
+      };
+      downloadJobs.set(job.id, job);
+      // Not awaited: with save dialogs this can take as long as you do.
+      runDownloadJob(job);
+      return { ok: true, jobId: job.id, count: job.urls.length };
+    }
+    // q / Esc on the page while a job runs: stop before the next file, and
+    // hand back what hadn't started.
+    case "vimscope:download_stop": {
+      const job = downloadJobs.get(message.jobId);
+      if (!job) return { ok: false };
+      job.stopped = true;
+      // Don't sit waiting on the file in hand: the loop ends now.
+      for (const wake of [...job.wakers]) wake();
+      return { ok: true, remaining: job.urls.slice(job.next), done: job.next, total: job.urls.length };
+    }
+    case "vimscope:bookmark_links": {
+      const links = (Array.isArray(message.links) ? message.links : []).filter(
+        (l) => l && typeof l.url === "string" && /^(https?|ftp|file):/i.test(l.url)
+      );
+      if (!links.length) return { ok: false };
+      return bookmarkLinks(links.slice(0, 500), message.folderTitle);
+    }
+    // s in the download list: the browser's download settings ("Ask where
+    // to save each file", the folder) in a new tab next to the page. A
+    // page can't link to chrome:// (Brave sends it on to brave://), an
+    // extension can open it.
+    case "vimscope:open_download_settings": {
+      const at = sender.tab ? { index: sender.tab.index + 1, windowId: sender.tab.windowId, openerTabId: sender.tab.id } : {};
+      await chrome.tabs.create({ url: "chrome://settings/downloads", active: true, ...at });
       return { ok: true };
     }
     case "vimscope:open_background_tab": {
@@ -2306,7 +2466,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "settings-catalog.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "download-list.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
   try {
     await chrome.tabs.sendMessage(tabId, message);

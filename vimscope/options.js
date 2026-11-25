@@ -571,6 +571,16 @@ pageNavElementSearchInput.addEventListener("change", () => {
   chrome.storage.local.set({ [pageNavKeymap.ELEMENT_SEARCH_SECONDS_KEY]: v });
 });
 
+// Downloads from the page: save dialog or not (background.js).
+const downloadAskSelect = document.getElementById("download-ask");
+chrome.storage.local.get("vimscopeDownloadAsk").then((result) => {
+  const v = result.vimscopeDownloadAsk;
+  downloadAskSelect.value = v === "always" ? v : "browser";
+});
+downloadAskSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ vimscopeDownloadAsk: downloadAskSelect.value });
+});
+
 // The M marks list (marks-list.js): default sort, line numbers, dock.
 const marksDefaultSortSelect = document.getElementById("marks-default-sort");
 const marksLineNumbersSelect = document.getElementById("marks-line-numbers");
