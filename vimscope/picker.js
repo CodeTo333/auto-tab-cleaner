@@ -688,7 +688,9 @@ window.VimscopePicker = (function () {
     return labels.sort().map((s) => s.split("").reverse().join(""));
   }
 
-  // Labels every .row[data-index] visible inside listEl. Returns null (and
+  // Labels every .row[data-index] visible inside listEl, plus each of
+  // extras ({ el, onPick }: the Ko-fi button, setUpDonate()'s
+  // hintTarget()), which get the last labels. Returns null (and
   // labels nothing) when there's nothing on screen; otherwise
   // { handleKey(event) } — the caller routes every keydown there until
   // onEnd() fires. onPick(index) runs after the labels are gone. Any key
@@ -713,16 +715,17 @@ window.VimscopePicker = (function () {
     }
   }
 
-  function startJumpHints({ listEl, settings, onPick, onEnd }) {
+  function startJumpHints({ listEl, settings, onPick, onEnd, extras = [] }) {
     const { chars } = settings;
     const listRect = listEl.getBoundingClientRect();
     const rows = [...listEl.querySelectorAll(".row[data-index]")].filter((row) => {
       const rect = row.getBoundingClientRect();
       return rect.bottom > listRect.top + 1 && rect.top < listRect.bottom - 1;
     });
-    if (!rows.length) return null;
-    const labels = hintLabels(rows.length, chars);
-    const hints = rows.map((row, i) => {
+    extras = extras.filter(Boolean);
+    if (!rows.length && !extras.length) return null;
+    const labels = hintLabels(rows.length + extras.length, chars);
+    const makeBadge = () => {
       const badge = document.createElement("span");
       Object.assign(badge.style, {
         position: "absolute",
@@ -737,11 +740,26 @@ window.VimscopePicker = (function () {
         boxShadow: "0 1px 3px rgba(0, 0, 0, 0.4)",
         pointerEvents: "none"
       });
-      const hint = { row, badge, label: labels[i], index: Number(row.dataset.index), position: row.style.position };
+      return badge;
+    };
+    const hints = rows.map((row, i) => {
+      const badge = makeBadge();
+      const index = Number(row.dataset.index);
+      const hint = { row, badge, label: labels[i], pick: () => onPick(index), position: row.style.position };
       row.style.position = "relative";
       row.append(badge);
       placeHintBadge(badge, row, settings);
       return hint;
+    });
+    // On the extra's top right corner, poking out to the right, so it
+    // covers neither its text nor the Linktree line above.
+    extras.forEach(({ el, onPick: pick }, i) => {
+      const badge = makeBadge();
+      badge.dataset.hintExtra = "";
+      hints.push({ row: el, badge, label: labels[rows.length + i], pick, position: el.style.position });
+      el.style.position = "relative";
+      Object.assign(badge.style, { top: "0", right: "0", transform: "translate(30%, -20%)" });
+      el.append(badge);
     });
     let typed = "";
 
@@ -787,7 +805,7 @@ window.VimscopePicker = (function () {
         const exact = !event.ctrlKey && !event.altKey && !event.metaKey && hints.find((h) => h.label === next);
         if (exact) {
           end();
-          onPick(exact.index);
+          exact.pick();
           return;
         }
         if (event.ctrlKey || event.altKey || event.metaKey || !hints.some((h) => h.label.startsWith(next))) {
@@ -1094,7 +1112,7 @@ window.VimscopePicker = (function () {
     const support = globalThis.VimscopeSupport;
     if (!support) {
       if (hideEl) hideEl.style.display = "none";
-      return { handleKey: () => false, dispose() {} };
+      return { handleKey: () => false, hintTarget: () => null, dispose() {} };
     }
     const button = support.makeButton();
     button.classList.add("vimscope-kofi-corner");
@@ -1214,6 +1232,12 @@ window.VimscopePicker = (function () {
     return {
       button,
       corner,
+      // w's jump hints: the button as one more target (when it's showing),
+      // which opens the Ko-fi page like clicking it.
+      hintTarget() {
+        if (button.style.display === "none" || !button.isConnected || !button.getClientRects().length) return null;
+        return { el: button, onPick: () => support.openDonatePage() };
+      },
       handleKey(event) {
         if (!keymaps || event.repeat) return false;
         if (pressed(event, "donate")) {
@@ -3020,6 +3044,7 @@ window.VimscopePicker = (function () {
       jumpHints = startJumpHints({
         listEl,
         settings: hintSettings,
+        extras: [donate && donate.hintTarget()],
         onEnd: () => {
           jumpHints = null;
         },
@@ -6141,6 +6166,7 @@ window.VimscopePicker = (function () {
       jumpHints = startJumpHints({
         listEl,
         settings: hintSettings,
+        extras: [donate && donate.hintTarget()],
         onEnd: () => {
           jumpHints = null;
         },
