@@ -1077,11 +1077,19 @@ window.VimscopePicker = (function () {
 
   // The Ko-fi button (supporter.js), in the layout's normal flow, never
   // over the rows: at the right end of both modes' bottom strip (the
-  // cursor row's title, and its URL or "504 items"). Hidden by a supporter
-  // key (just the button — the strip stays) — and the
-  // "donate" key, unbound by default. That action has no default key for
-  // translate() to turn a press into, so the raw press is checked against
-  // its binding before translating.
+  // cursor row's title, and its URL or "504 items"). Around it:
+  //   above   the CodeTo YouTube icon, then "linktr.ee/KotuQQ" (small,
+  //           grey, a link), right-aligned so they sit over the button
+  //   left    the Discord and X icons, one over the other
+  //   under   "Want to hide/remove this?", to the Supporter key section
+  // A supporter key hides them (supporter.js's pickerHides(): $10 the
+  // button and its two lines of text, $50 the icons too), unless its
+  // holder turned "Always hide" off on the options page. Two keys, both
+  // unbound by default: "donate" opens the Ko-fi page, "toggleSupporter"
+  // hides / shows them for as long as this picker's open — locked
+  // without a key, when it opens the Supporter key section instead.
+  // Neither has a default key for translate() to turn a press into, so
+  // the raw press is checked against their bindings before translating.
   function setUpDonate(keyTranslator, parent, hideEl) {
     const support = globalThis.VimscopeSupport;
     if (!support) {
@@ -1124,35 +1132,110 @@ window.VimscopePicker = (function () {
     }
     button.addEventListener("mouseenter", () => (button.style.background = BG_HOVER));
     button.addEventListener("mouseleave", () => (button.style.background = BG));
-    const toHide = hideEl || button;
-    // style.display, not .hidden: both carry an inline display, which
-    // would beat [hidden]'s display: none.
-    const shownDisplay = toHide.style.display;
-    const setHidden = (hidden) => {
-      toHide.style.display = hidden ? "none" : shownDisplay;
-    };
-    setHidden(true);
-    // Clicking it mustn't take focus from the picker's own keys.
-    button.addEventListener("mousedown", (event) => event.preventDefault());
-    parent.append(button);
-    const stop = support.watch((saved) => {
-      setHidden(support.hides(saved, "picker"));
-    });
-    const keymaps = globalThis.VimscopePickerKeymap;
-    return {
-      button,
-      handleKey(event) {
-        const binding = keyTranslator.keymap && keyTranslator.keymap.donate;
-        if (!binding || !keymaps || event.repeat) return false;
-        if (keymaps.tokenFromEvent(event) !== binding) return false;
+    const smallLink = (text, title, onClick) => {
+      const a = document.createElement("a");
+      a.href = "#";
+      a.textContent = text;
+      a.title = title;
+      a.style.cssText =
+        "color:#6c7086;font-size:9px;line-height:1.1;text-decoration:none;white-space:nowrap;cursor:pointer;font-family:inherit";
+      a.addEventListener("mouseenter", () => (a.style.textDecoration = "underline"));
+      a.addEventListener("mouseleave", () => (a.style.textDecoration = "none"));
+      a.addEventListener("mousedown", (event) => event.preventDefault());
+      a.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        support.openDonatePage();
+        onClick();
+      });
+      return a;
+    };
+    const linktree = support.SOCIALS.find((s) => s.id === "linktree");
+    const treeLink = smallLink(linktree.handle, "Kotu's Linktree (every link in one place)", () => support.openSocial(linktree.url));
+    treeLink.className = "vimscope-kofi-linktree";
+    const hideLink = smallLink("Want to hide/remove this?", "A $10 donation gets a supporter key that hides this (settings page → Supporter key)", () =>
+      support.openSupporterSettings()
+    );
+    hideLink.className = "vimscope-kofi-hide";
+    // Top, over the button, right-aligned: CodeTo's YouTube icon, the
+    // Linktree text. Middle: two icons stacked, then the button.
+    // Bottom: the hide link, right-aligned (centred, it runs past the
+    // strip's right edge).
+    const topIcons = document.createElement("span");
+    topIcons.style.cssText = "display:flex;align-items:center;gap:6px;flex:none";
+    topIcons.append(support.makeSocialIcon("youtube-codeto"));
+    const top = document.createElement("span");
+    top.style.cssText = "display:flex;align-items:center;justify-content:flex-end;gap:6px";
+    top.append(topIcons, treeLink);
+    const side = document.createElement("span");
+    side.className = "vimscope-socials";
+    side.style.cssText = "display:flex;flex-direction:column;gap:5px;flex:none";
+    side.append(support.makeSocialIcon("discord"), support.makeSocialIcon("x"));
+    const middle = document.createElement("span");
+    middle.style.cssText = "display:inline-flex;align-items:center;gap:8px;flex:none";
+    middle.append(side, button);
+    const corner = document.createElement("span");
+    corner.className = "vimscope-kofi-stack";
+    corner.style.cssText = "display:inline-flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none";
+    corner.append(top, middle, hideLink);
+    // style.display, not .hidden: they all carry an inline display, which
+    // would beat [hidden]'s display: none.
+    const show = (el, on, display) => (el.style.display = on ? display : "none");
+    let saved = null;
+    let prefs = {};
+    let loaded = false;
+    let override = null; // the hide key's choice, this picker only
+    const paint = () => {
+      if (!loaded) return show(corner, false);
+      const h = support.pickerHides(saved, prefs, override);
+      show(treeLink, !h.kofi, "inline");
+      show(button, !h.kofi, "inline-flex");
+      show(hideLink, !h.unlocked, "inline");
+      show(side, !h.socials, "flex");
+      show(topIcons, !h.socials, "flex");
+      show(top, !(h.kofi && h.socials), "flex");
+      show(corner, !(h.kofi && h.socials), "inline-flex");
+    };
+    paint();
+    // Clicking it mustn't take focus from the picker's own keys.
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    parent.append(corner);
+    const stop = support.watchAll((s, p) => {
+      saved = s;
+      prefs = p;
+      loaded = true;
+      if (!support.unlocked(saved)) override = null;
+      paint();
+    });
+    const keymaps = globalThis.VimscopePickerKeymap;
+    const pressed = (event, name) => {
+      const binding = keyTranslator.keymap && keyTranslator.keymap[name];
+      return !!binding && keymaps.tokenFromEvent(event) === binding;
+    };
+    return {
+      button,
+      corner,
+      handleKey(event) {
+        if (!keymaps || event.repeat) return false;
+        if (pressed(event, "donate")) {
+          support.openDonatePage();
+        } else if (pressed(event, "toggleSupporter")) {
+          // Locked without a key: to where you get one instead.
+          if (!support.unlocked(saved)) {
+            support.openSupporterSettings();
+          } else {
+            override = !support.pickerHides(saved, prefs, override).kofi;
+            paint();
+          }
+        } else {
+          return false;
+        }
+        event.preventDefault();
+        event.stopPropagation();
         return true;
       },
       dispose() {
         stop();
-        button.remove();
+        corner.remove();
       }
     };
   }

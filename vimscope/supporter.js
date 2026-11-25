@@ -34,6 +34,27 @@
     all: "every donate button (tabs mode, bookmarks mode and the settings pages)"
   };
 
+  // Kotu's socials, in the options page's order: the links openSocial()
+  // will open. The ones with an icon get one in the picker's corner
+  // (makeSocialIcon(): CodeTo's YouTube, Discord, X — per Kotu); Linktree
+  // is the grey text above the button there. Icons are Simple Icons'
+  // (CC0) one-path logos on a 24×24 box; color is the brand's, on hover.
+  const ICON_PATHS = {
+    youtube: "M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z",
+    discord: "M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z",
+    x: "M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z",
+  };
+  const SOCIALS = [
+    { id: "linktree", name: "Linktree", handle: "linktr.ee/KotuQQ", url: "https://linktr.ee/KotuQQ", color: "#43e660" },
+    { id: "youtube-codeto", name: "YouTube · CodeTo", handle: "@CodeTo333", url: "https://www.youtube.com/@CodeTo333", icon: "youtube", color: "#ff0033" },
+    { id: "discord", name: "Discord", handle: "Kotu's server", url: "https://discord.gg/YqFcgXRVB3", icon: "discord", color: "#5865f2" },
+    { id: "instagram", name: "Instagram", handle: "@kotuqq", url: "https://www.instagram.com/kotuqq", color: "#e4405f" },
+    { id: "tiktok", name: "TikTok", handle: "@kotuqq", url: "https://www.tiktok.com/@kotuqq", color: "#ff0050" },
+    { id: "x", name: "X / Twitter", handle: "@KotuQQ", url: "https://x.com/KotuQQ", icon: "x", color: "#e7e9ea" },
+    { id: "twitch", name: "Twitch", handle: "kotuqq", url: "https://www.twitch.tv/kotuqq", color: "#9146ff" },
+    { id: "youtube", name: "YouTube · main", handle: "@KotuQQ", url: "https://www.youtube.com/@KotuQQ", icon: "youtube", color: "#ff0033" }
+  ];
+
   function fromB64u(text) {
     const b64 = text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4);
     const bin = atob(b64);
@@ -89,6 +110,117 @@
     };
   }
 
+  // What a key holder chose (options page, Supporter key section):
+  // { alwaysHide } — false shows the button again even with a key. Unset
+  // means true, so pasting a key hides the button straight away.
+  const PREFS_KEY = "vimscopeSupporterPrefs";
+
+  // Any genuine key ($10 or $50) unlocks the hide key and the
+  // "Always hide" setting.
+  function unlocked(saved) {
+    return !!(saved && TIERS[saved.tier]);
+  }
+
+  // In tabs mode and bookmarks mode, what's hidden. hidden: the picker's
+  // hide key, this picker only — true / false beats the setting, null
+  // follows it.
+  //   kofi     the Ko-fi button, the Linktree text above it and the
+  //            "Want to hide/remove this?" under it ($10 or $50)
+  //   socials  the social icons beside it ($50 only)
+  function pickerHides(saved, prefs, hidden = null) {
+    if (!unlocked(saved)) return { kofi: false, socials: false, unlocked: false };
+    const hide = hidden === null ? !(prefs && prefs.alwaysHide === false) : hidden;
+    return { kofi: hide, socials: hide && saved.tier === "all", unlocked: true };
+  }
+
+  async function loadPrefs() {
+    try {
+      const r = await chrome.storage.local.get(PREFS_KEY);
+      return r[PREFS_KEY] || {};
+    } catch {
+      return {};
+    }
+  }
+
+  function setAlwaysHide(alwaysHide) {
+    return chrome.storage.local.get(PREFS_KEY).then((r) => chrome.storage.local.set({ [PREFS_KEY]: { ...(r[PREFS_KEY] || {}), alwaysHide } }));
+  }
+
+  // Like watch(), with the prefs too: fn(saved, prefs).
+  function watchAll(fn) {
+    let saved = null;
+    let prefs = {};
+    let stopped = false;
+    Promise.all([loadSaved(), loadPrefs()]).then(([s, p]) => {
+      saved = s;
+      prefs = p;
+      if (!stopped) fn(saved, prefs);
+    });
+    const onChanged = (changes, area) => {
+      if (area !== "local" || (!changes[STORAGE_KEY] && !changes[PREFS_KEY])) return;
+      if (changes[STORAGE_KEY]) saved = changes[STORAGE_KEY].newValue || null;
+      if (changes[PREFS_KEY]) prefs = changes[PREFS_KEY].newValue || {};
+      fn(saved, prefs);
+    };
+    try {
+      chrome.storage.onChanged.addListener(onChanged);
+    } catch {}
+    return () => {
+      stopped = true;
+      try {
+        chrome.storage.onChanged.removeListener(onChanged);
+      } catch {}
+    };
+  }
+
+  // A social link in a new tab next to this one (only the SOCIALS' URLs).
+  function openSocial(url) {
+    if (!SOCIALS.some((s) => s.url === url)) return;
+    try {
+      if (chrome.tabs && chrome.tabs.create) return chrome.tabs.create({ url, active: true });
+      return chrome.runtime.sendMessage({ type: "vimscope:open_social", url });
+    } catch {
+      window.open(url, "_blank", "noopener");
+    }
+  }
+
+  function socialSvg(icon, size) {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    for (const [k, v] of [["width", size], ["height", size], ["viewBox", "0 0 24 24"], ["aria-hidden", "true"]]) svg.setAttribute(k, String(v));
+    svg.style.cssText = "display:block;flex:none";
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", ICON_PATHS[icon]);
+    path.setAttribute("fill", "currentColor");
+    svg.append(path);
+    return svg;
+  }
+
+  // One small icon (SOCIALS id), grey (color) until hovered, then the
+  // brand's color; a link to that account, opened in a new tab.
+  function makeSocialIcon(id, { size = 13, color = "#7f849c" } = {}) {
+    const s = SOCIALS.find((x) => x.id === id);
+    const a = document.createElement("a");
+    a.href = s.url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.className = "vimscope-social";
+    a.dataset.social = s.id;
+    a.title = `Kotu on ${s.name}: ${s.handle}`;
+    a.setAttribute("aria-label", a.title);
+    a.style.cssText = `display:block;flex:none;width:${size}px;height:${size}px;color:${color};cursor:pointer;line-height:0`;
+    a.append(socialSvg(s.icon, size));
+    a.addEventListener("mouseenter", () => (a.style.color = s.color));
+    a.addEventListener("mouseleave", () => (a.style.color = color));
+    a.addEventListener("mousedown", (event) => event.preventDefault());
+    a.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openSocial(s.url);
+    });
+    return a;
+  }
+
   // The Ko-fi page, in a new tab next to this one.
   function openDonatePage() {
     try {
@@ -97,6 +229,17 @@
     } catch {
       window.open(KOFI_URL, "_blank", "noopener");
     }
+  }
+
+  // The options page's Supporter key section (how a $10 / $50 donation
+  // and a key hide the buttons), in a new tab: picker.js's "Want to
+  // hide/remove this?" under the corner button.
+  const SUPPORTER_SETTINGS = "options.html#supporter-key-box";
+  function openSupporterSettings() {
+    try {
+      if (chrome.tabs && chrome.tabs.create) return chrome.tabs.create({ url: chrome.runtime.getURL(SUPPORTER_SETTINGS), active: true });
+      return chrome.runtime.sendMessage({ type: "vimscope:open_supporter_settings" });
+    } catch {}
   }
 
   // Ko-fi's cup with a heart, drawn here: no remote image (content scripts
@@ -198,10 +341,22 @@
       event.preventDefault();
       openDonatePage();
     });
-    block.append(card, makeButton({ big: true }), note);
+    // The big button: at the bottom of the options page's Supporter key
+    // section; on the other settings pages, under the card.
+    const button = makeButton({ big: true });
+    const slot = document.getElementById("supporter-kofi-button");
+    if (slot) {
+      note.textContent = "Vimscope is free. If you use it, a donation keeps it going.";
+      slot.append(button);
+      block.append(card, note);
+    } else {
+      block.append(card, button, note);
+    }
     document.body.append(block);
     watch((saved) => {
       block.hidden = hides(saved, "settings");
+      // style.display: the button's inline display beats [hidden].
+      button.style.display = hides(saved, "settings") ? "none" : "inline-flex";
     });
     mountKeyBox();
   }
@@ -272,9 +427,58 @@
       input.value = "";
     });
     remove.addEventListener("click", () => chrome.storage.local.remove(STORAGE_KEY));
+    // "Always hide": locked (greyed, 🔒) until there's a key.
+    const row = box.querySelector("#supporter-always-hide-row");
+    const check = box.querySelector("#supporter-always-hide");
+    const hint = box.querySelector("#supporter-always-hide-hint");
+    if (row && check) {
+      watchAll((saved, prefs) => {
+        const open = unlocked(saved);
+        row.classList.toggle("locked", !open);
+        check.disabled = !open;
+        check.checked = open && prefs.alwaysHide !== false;
+        row.title = open ? "" : "Donate $10 on Ko-fi or add your supporter key to unlock this";
+        if (hint) {
+          hint.textContent = open
+            ? "Off shows the button again. The picker's hide key (if you've bound one) still hides or shows it for as long as the picker's open."
+            : "Locked: donate $10 on Ko-fi or add your supporter key above to unlock it.";
+        }
+      });
+      check.addEventListener("change", () => setAlwaysHide(check.checked));
+    }
+    // Arriving from "Want to hide/remove this?" (#supporter-key-box): the
+    // section in the middle of the screen, not jammed against the top.
+    const centre = () => {
+      if (location.hash === "#" + box.id) box.scrollIntoView({ block: "center" });
+    };
+    centre();
+    // Again once the page has laid out (fonts, images), which moves it.
+    window.addEventListener("load", centre, { once: true });
+    window.addEventListener("hashchange", centre);
   }
 
-  globalThis.VimscopeSupport = { KOFI_URL, STORAGE_KEY, TIERS, verifyKey, hides, loadSaved, watch, openDonatePage, makeButton };
+  globalThis.VimscopeSupport = {
+    KOFI_URL,
+    STORAGE_KEY,
+    TIERS,
+    SUPPORTER_SETTINGS,
+    PREFS_KEY,
+    SOCIALS,
+    verifyKey,
+    hides,
+    unlocked,
+    pickerHides,
+    loadSaved,
+    loadPrefs,
+    setAlwaysHide,
+    watch,
+    watchAll,
+    openDonatePage,
+    openSupporterSettings,
+    openSocial,
+    makeButton,
+    makeSocialIcon
+  };
 
   if (typeof document !== "undefined" && document.currentScript && "settings" in document.currentScript.dataset) {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mountSettings);

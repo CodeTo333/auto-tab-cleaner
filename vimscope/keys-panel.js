@@ -418,6 +418,11 @@
     );
   }
 
+  // Shown on a supporter-locked row (picker-keymap's supporter: true).
+  const LOCK_NOTE =
+    "🔒 Locked: donate $10 on Ko-fi or add your supporter key (settings page → Supporter key) to unlock it. " +
+    "You can bind it now — until then the key opens the Supporter key section.";
+
   // A set's rows — fixed for most, but the browser shortcuts are whatever
   // the browser reports, so they need the loaded state.
   function setRows(set, state) {
@@ -488,6 +493,11 @@
     }
     .box.settings-shown { border-color: #94e2d5; box-shadow: 0 0 0 1px #94e2d5, 0 8px 24px rgba(0, 0, 0, 0.5); }
     .empty { padding: 3px 6px; opacity: 0.5; }
+    .row.locked .label, .row.locked .key { opacity: 0.5; }
+    .lock-tag {
+      flex: none; font-size: 0.75em; padding: 0 6px; border-radius: 3px;
+      border: 1px solid #585b70; color: #7f849c; white-space: nowrap;
+    }
     .notice { font-size: 0.85em; margin-top: 8px; min-height: 1.2em; color: #f9e2af; white-space: pre-line; }
     [hidden] { display: none !important; }
   `;
@@ -660,6 +670,17 @@
       editing: null
     };
     let rowEls = [];
+    // Supporter-locked actions (picker-keymap's supporter: true): greyed
+    // with a 🔒 until a supporter key's pasted — still bindable.
+    let supporterUnlocked = false;
+    const support = globalThis.VimscopeSupport;
+    if (support) {
+      support.loadSaved().then((saved) => {
+        if (ui.closed) return;
+        supporterUnlocked = support.unlocked(saved);
+        paint();
+      });
+    }
     SETS.settings.load().then((state) => {
       if (ui.closed) return;
       if (!ui.settingsState) ui.settingsState = state;
@@ -765,6 +786,14 @@
         badge.className = "badge";
         badge.hidden = true;
         row.append(badge);
+        let lock = null;
+        if (action.supporter) {
+          lock = document.createElement("span");
+          lock.className = "lock-tag";
+          lock.textContent = "🔒 $10 or supporter key";
+          lock.title = LOCK_NOTE;
+          row.append(lock);
+        }
         if (all) {
           const tag = document.createElement("span");
           tag.className = `tag ${set}`;
@@ -787,7 +816,7 @@
           else startRecording();
         });
         listEl.append(row);
-        return { row, key, badge, heading, action, set };
+        return { row, key, badge, lock, heading, action, set };
       });
       const empty = document.createElement("div");
       empty.className = "empty";
@@ -877,13 +906,18 @@
       const shown = new Set(ui.visible);
       const shownHeadings = new Set(ui.visible.map((i) => rowEls[i].heading));
       rowEls.forEach((entry, i) => {
-        const { row, key, badge, heading, action } = entry;
+        const { row, key, badge, lock, heading, action } = entry;
         const rowSet = SETS[entry.set];
         const rowState = stateFor(entry);
         row.hidden = !shown.has(i);
         heading.hidden = !shownHeadings.has(heading);
         const active = i === ui.cursor;
         row.classList.toggle("active", active);
+        if (lock) {
+          const locked = !supporterUnlocked;
+          row.classList.toggle("locked", locked);
+          lock.hidden = !locked;
+        }
         if (!rowState) {
           key.className = "key unbound";
           key.textContent = "…";
@@ -917,7 +951,11 @@
         ? `/${ui.query}▏  ${ui.visible.length} of ${total} · Enter keep · Esc clear`
         : `/${ui.query}  ${ui.visible.length} of ${total} · / edit · Esc clear`;
       if (all) noticeEl.textContent = loaded ? "" : "Loading every mode's keys…";
-      else noticeEl.textContent = ui.notice || (ui.state ? set.warnings(ui.state).map((w) => `⚠ ${w}`).join("\n") : "");
+      else {
+        const onLocked = ui.visible.includes(ui.cursor) && rowEls[ui.cursor]?.lock && !supporterUnlocked;
+        noticeEl.textContent =
+          ui.notice || (onLocked ? LOCK_NOTE : "") || (ui.state ? set.warnings(ui.state).map((w) => `⚠ ${w}`).join("\n") : "");
+      }
       if (shown.has(ui.cursor)) rowEls[ui.cursor]?.row.scrollIntoView({ block: "nearest" });
       listEl.querySelector(".choice.active")?.scrollIntoView({ block: "nearest" });
     }

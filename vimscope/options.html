@@ -108,6 +108,20 @@
     button:hover {
       background: #45475a;
     }
+    #supporter-always-hide-row.locked {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    #supporter-always-hide-row:not(.locked) .lock {
+      display: none;
+    }
+    #supporter-kofi-button {
+      text-align: center;
+      margin: 22px 0 6px;
+    }
+    #supporter-kofi-button:empty {
+      display: none;
+    }
     .hint {
       opacity: 0.65;
       font-size: 12px;
@@ -1184,8 +1198,10 @@
     <h2>Supporter key</h2>
     <p class="hint">
       Donate on <a href="https://ko-fi.com/kotu" target="_blank" rel="noopener">Ko-fi</a> and put your email in the
-      message to get a key: <strong>$10</strong> hides the donate button in tabs mode and bookmarks mode,
-      <strong>$50</strong> hides it there and on these settings pages too. Paste the key here.
+      message to get a key: <strong>$10</strong> hides the Ko-fi button in tabs mode and bookmarks mode,
+      <strong>$50</strong> hides the social icons beside it too, and the donate button on these settings pages.
+      Paste the key here. It also unlocks the setting below and the picker's hide key
+      (<a href="keybindings.html">key bindings</a> → <em>Hide / show the Ko-fi button</em>).
     </p>
     <label class="row">
       <input type="text" id="supporter-key" placeholder="VS1.…" spellcheck="false" autocomplete="off" style="flex:1" />
@@ -1193,6 +1209,15 @@
       <button type="button" id="supporter-key-remove" hidden>Remove key</button>
     </label>
     <p class="status" id="supporter-key-status"></p>
+    <label id="supporter-always-hide-row" class="locked">
+      <input type="checkbox" id="supporter-always-hide" disabled />
+      <span><span class="lock" aria-hidden="true">🔒</span> Always hide the Ko-fi button (and its text) in tabs mode and bookmarks mode</span>
+    </label>
+    <p class="hint" id="supporter-always-hide-hint">
+      Locked: donate $10 on Ko-fi or add your supporter key above to unlock it. Off shows the button again;
+      the hide key still hides or shows it for as long as the picker's open.
+    </p>
+    <div id="supporter-kofi-button"></div>
   </section>
 
   <hr />

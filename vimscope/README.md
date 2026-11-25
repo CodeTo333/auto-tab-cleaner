@@ -4,9 +4,12 @@ Vim-motion tab & bookmark picker for Brave (Manifest V3). See [DESIGN.md](./DESI
 
 ## Support and license
 
-Vimscope is free. If you use it, you can support it on [Ko-fi](https://ko-fi.com/kotu): there's the Ko-fi card and a big donate button at the bottom of the settings pages, and a small one at the right end of the bottom strip in tabs mode and bookmarks mode (click it, or bind the `donate` key, unbound by default, on the keybindings page or with `?`).
+Vimscope is free. If you use it, you can support it on [Ko-fi](https://ko-fi.com/kotu): there's the Ko-fi card at the bottom of the settings pages, a big donate button at the bottom of Options → Supporter key (and under the card on the other settings pages), and a small one at the right end of the bottom strip in tabs mode and bookmarks mode (click it, or bind the `donate` key, unbound by default, on the keybindings page or with `?`). Around the small one: `linktr.ee/KotuQQ` in grey above it with the CodeTo YouTube icon just left of it (over the button), the Discord and X icons stacked to its left (grey, the brand's colour on hover; each opens that account), and "Want to hide/remove this?" under it.
 
-A supporter key hides them: **$10** for tabs mode and bookmarks mode, **$50** for those and the settings pages. Donate on Ko-fi with your email in the message, and paste the key you get under Options → Supporter key.
+A supporter key hides them: **$10** hides the Ko-fi button and its two lines of text in tabs mode and bookmarks mode, **$50** hides the social icons there too, and the settings pages' donate button and card. Donate on Ko-fi with your email in the message, and paste the key you get under Options → Supporter key. A key also unlocks two things that are greyed out with a 🔒 until then:
+
+- **Always hide the Ko-fi button** (Options → Supporter key), on by default once you have a key. Turn it off to keep the button showing.
+- **Hide / show the Ko-fi button and social icons**, a picker key (unbound by default) that flips them for as long as the picker's open. You can bind it before you have a key; until then it opens the Supporter key section.
 
 The code is source-available under [LICENSE](./LICENSE): you can use, change and share it, forks included, but every copy has to keep the donate buttons. A fork without them needs a $1000 fork license (ask on Ko-fi).
 
@@ -354,6 +357,9 @@ A cached placeholder (`lazy.html`) is always swapped for its real page, never re
   - Whether each gets a save dialog is the options page's **Ask where to save** (also in the `?` panel's settings): as the browser's own setting says (default) or always. For no dialogs at all, turn off the browser's own "Ask where to save each file before downloading" (`brave://settings/downloads`); while that's on, an extension can't skip the dialog. This needed a new `downloads` permission.
 - **The `e` list's cursor row stays in sight.** The line under the list (`7 selected — Enter or d downloads…`) used to cover the row you were on when `Space` moved down, and in a short panel it could squeeze the list to nothing. The list now scrolls to keep the row above it, and stays at least one row tall (the faint help line at the bottom gives up its room first).
 - **The `e` list on pages with no `<!doctype>`.** It opened below the bottom of the screen on old-style pages (like plain course pages) until you pressed `K` or `|`, and `=` sent it back off-screen. Fixed.
+- **"Want to hide/remove this?"** in small grey text under the Ko-fi button in tabs mode and bookmarks mode. It opens the settings page with **Supporter key** in the middle of the screen; that section explains the $10 donation and where to paste the key. A key hides the link.
+- **Social icons (CodeTo YouTube, Discord, X) and the Linktree link** around the Ko-fi button in tabs mode and bookmarks mode. A $50 key hides the icons; $10 hides the button and the Linktree text.
+- **The hide key** (*Hide / show the Ko-fi button and social icons*) and Options' **Always hide the Ko-fi button**, both locked (greyed, 🔒) until a supporter key is pasted.
 - **Kotu's socials** at the bottom of the settings page: Linktree, the CodeTo YouTube channel, Discord, Instagram, TikTok, X, Twitch and the main YouTube channel, each with its profile picture, and an email for referrals and job inquiries.
 - **Settings in the `?` panel.** Press `.` or `s` in the `?` panel to show the settings about that list's mode under its keys (tabs mode: the picker's look and tabs mode's; page keys: page navigation and the element list; and so on). `.`/`s` again hides them. `h` → **Settings** lists every one, and `.` in the all-keys search (`h` then `/`) adds them to it, so `/scrolloff` or `/font` finds them. On a setting, `Enter` or `l`:
   - **On/off settings** flip.

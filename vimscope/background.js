@@ -1313,6 +1313,23 @@ async function handleMessage(message, sender) {
       await chrome.tabs.create({ url: globalThis.VimscopeSupport.KOFI_URL, active: true, ...(sender && sender.tab ? { index: sender.tab.index + 1, windowId: sender.tab.windowId } : {}) });
       return { ok: true };
 
+    // The picker's social icons in a content script — only Kotu's own links.
+    case "vimscope:open_social": {
+      const social = globalThis.VimscopeSupport.SOCIALS.find((s) => s.url === message.url);
+      if (!social) return { ok: false };
+      await chrome.tabs.create({ url: social.url, active: true, ...(sender && sender.tab ? { index: sender.tab.index + 1, windowId: sender.tab.windowId } : {}) });
+      return { ok: true };
+    }
+
+    // "Want to hide/remove this?" under the picker's donate button.
+    case "vimscope:open_supporter_settings":
+      await chrome.tabs.create({
+        url: chrome.runtime.getURL(globalThis.VimscopeSupport.SUPPORTER_SETTINGS),
+        active: true,
+        ...(sender && sender.tab ? { index: sender.tab.index + 1, windowId: sender.tab.windowId } : {})
+      });
+      return { ok: true };
+
     case "vimscope:stamps_get":
     case "vimscope:stamps_add":
     case "vimscope:stamps_update":

@@ -41,6 +41,13 @@
     strong {
       color: #cba6f7;
     }
+    label.row.supporter-locked > span,
+    label.row.supporter-locked > input {
+      opacity: 0.5;
+    }
+    .supporter-lock-note[hidden] {
+      display: none;
+    }
     label.row {
       display: flex;
       align-items: center;
@@ -479,7 +486,7 @@
   <script src="picker-keymap.js"></script>
   <script src="custom-commands.js"></script>
   <script src="site-modes.js"></script>
-  <script src="keybindings.js"></script>
   <script src="supporter.js" data-settings></script>
+  <script src="keybindings.js"></script>
 </body>
 </html>

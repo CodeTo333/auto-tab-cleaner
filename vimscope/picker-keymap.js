@@ -32,6 +32,11 @@
   // character ("j", "G", "$"), "Space", or "Mod+KEY" ("Ctrl+D"). Chords
   // like gg/dd/d5j aren't bindings of their own — they're built from the
   // g/d/y prefix keys plus whatever the motion keys are bound to.
+  //
+  // supporter: true — locked until a supporter key is pasted: the
+  // keybindings page and the ? panel grey it out with a 🔒, but it can be
+  // bound anyway; until there's a key, pressing it opens the options
+  // page's Supporter key section instead (picker.js's setUpDonate()).
   const MODES = {
     tabs: [
       { group: "Moving", name: "moveDown", label: "Move down", key: "j" },
@@ -79,6 +84,7 @@
       { group: "Selecting & searching", name: "nextMatch", label: "Next match", key: "n" },
       { group: "Selecting & searching", name: "prevMatch", label: "Previous match", key: "N" },
       { group: "Closing", name: "donate", label: "Open vimscope's Ko-fi donate page in a new tab (the button in the bottom right)", key: "" },
+      { group: "Closing", name: "toggleSupporter", label: "Hide / show the Ko-fi button and social icons (bottom right)", key: "", supporter: true },
       { group: "Closing", name: "keymapPanel", label: "Show and rebind this mode's keys", key: "?" },
       { group: "Closing", name: "quit", label: "Close the picker (same as Escape)", key: "q" }
     ],
@@ -120,6 +126,7 @@
       { group: "Selecting & searching", name: "foldersOnly", label: "Show only folders (also filters searches; Ctrl+F while typing one)", key: "f" },
       { group: "Selecting & searching", name: "foldersOnlyPreview", label: "Folders-only: show bookmarks in the preview too, or only folders", key: "F" },
       { group: "Other", name: "donate", label: "Open vimscope's Ko-fi donate page in a new tab (the button in the bottom right)", key: "" },
+      { group: "Other", name: "toggleSupporter", label: "Hide / show the Ko-fi button and social icons (bottom right)", key: "", supporter: true },
       { group: "Other", name: "togglePlacementBookmarks", label: "After a search: hide/show duplicate bookmarks (same URL). While placing one (Ctrl+D): show/hide bookmarks", key: "." },
       { group: "Other", name: "keymapPanel", label: "Show and rebind this mode's keys", key: "?" },
       { group: "Other", name: "quit", label: "Close the picker (same as Escape)", key: "q" }

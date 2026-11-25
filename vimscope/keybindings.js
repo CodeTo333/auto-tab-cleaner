@@ -246,6 +246,28 @@ function attachPickerKeyRecorder(mode, name, input) {
   });
 }
 
+// A supporter-locked action (picker-keymap's supporter: true): greyed with
+// a 🔒 and a note until a supporter key's pasted. Still bindable — until
+// then the key opens the options page's Supporter key section.
+function lockSupporterRow(row, label, action) {
+  const note = document.createElement("p");
+  note.className = "hint supporter-lock-note";
+  note.append("🔒 Locked: donate $10 on Ko-fi or add your ");
+  const link = document.createElement("a");
+  link.href = "options.html#supporter-key-box";
+  link.textContent = "supporter key";
+  note.append(link, " to unlock it. You can bind it now — until then the key opens the Supporter key section.");
+  row.after(note);
+  const paint = (saved) => {
+    const locked = !(globalThis.VimscopeSupport && globalThis.VimscopeSupport.unlocked(saved));
+    row.classList.toggle("supporter-locked", locked);
+    label.textContent = `${locked ? "🔒 " : ""}${action.label}:`;
+    note.hidden = !locked;
+  };
+  paint(null);
+  if (globalThis.VimscopeSupport) globalThis.VimscopeSupport.watch(paint);
+}
+
 function buildPickerKeyRows(mode) {
   const container = document.getElementById(`picker-key-bindings-${mode}`);
   let currentGroup = null;
@@ -276,6 +298,7 @@ function buildPickerKeyRows(mode) {
     });
     row.append(label, input, reset);
     container.append(row);
+    if (action.supporter) lockSupporterRow(row, label, action);
     pickerKeyInputs[mode][action.name] = input;
     attachPickerKeyRecorder(mode, action.name, input);
   }
