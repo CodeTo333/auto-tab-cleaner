@@ -393,9 +393,30 @@ window.VimscopePicker = (function () {
       }
     }
     chrome.runtime.onMessage.addListener(onMessage);
+    // Changed while the picker is open (the ? panel's settings, or the
+    // options page): the font, size and colours follow at once.
+    const pct = (value, def) => (Number.isFinite(value) && value > 0 ? value : def);
+    function onStorage(changes, area) {
+      if (area !== "local" || stopped) return;
+      const now = (key) => changes[key].newValue;
+      if ([FONT_MIN_KEY, FONT_MAX_KEY, FONT_CONSTANT_KEY, FONT_LEGACY_KEY].some((key) => key in changes)) {
+        for (const key of [FONT_MIN_KEY, FONT_MAX_KEY, FONT_CONSTANT_KEY, FONT_LEGACY_KEY]) {
+          if (key in changes) settings = { ...settings, [key]: now(key) };
+        }
+        reapply();
+      }
+      if (WIDTH_PERCENT_KEY in changes) container.style.setProperty("--vimscope-picker-width", `${pct(now(WIDTH_PERCENT_KEY), DEFAULT_WIDTH_PERCENT)}vw`);
+      if (HEIGHT_PERCENT_KEY in changes) container.style.setProperty("--vimscope-picker-height", `${pct(now(HEIGHT_PERCENT_KEY), DEFAULT_HEIGHT_PERCENT)}vh`);
+      if (RELATIVE_NUMBER_COLOR_KEY in changes) {
+        container.style.setProperty("--vimscope-relative-number-color", now(RELATIVE_NUMBER_COLOR_KEY) || DEFAULT_RELATIVE_NUMBER_COLOR);
+      }
+      if (SELECTION_COLOR_KEY in changes) container.style.setProperty("--vimscope-selection-color", now(SELECTION_COLOR_KEY) || DEFAULT_SELECTION_COLOR);
+    }
+    chrome.storage.onChanged.addListener(onStorage);
     return function cleanup() {
       stopped = true;
       chrome.runtime.onMessage.removeListener(onMessage);
+      chrome.storage.onChanged.removeListener(onStorage);
     };
   }
 
@@ -4298,6 +4319,7 @@ window.VimscopePicker = (function () {
     }
 
     function handleKey(event) {
+      if (globalThis.VimscopeKeysPanel?.takeSummaryKey?.(event)) return;
       if (saveDialog) {
         handleSaveDialogKey(event);
         return;
@@ -7175,6 +7197,7 @@ window.VimscopePicker = (function () {
     }
 
     function handleKey(event) {
+      if (globalThis.VimscopeKeysPanel?.takeSummaryKey?.(event)) return;
       if (jumpHints) {
         jumpHints.handleKey(event);
         return;

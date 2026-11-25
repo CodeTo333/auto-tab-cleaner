@@ -9,6 +9,11 @@
   //   shared     the actions both picker modes have — one edit sets both
   //   page       page navigation + vomnibar  (page-nav-keymap.js)
   //   triggers   the bare keys that open the picker from a page
+  //   settings   the options page's settings (settings-catalog.js)
+  //
+  // Settings also show under each key list, hidden until . or s: the ones
+  // about that list's mode. Enter / l on one toggles it (on/off), opens
+  // its choices (j/k, Enter picks) or edits its value (type, Enter saves).
   //
   // Everything saves straight to chrome.storage, the same keys
   // keybindings.html edits; picker.js, page-nav.js, global-hotkeys.js and
@@ -282,6 +287,61 @@
       }
     }
   };
+  // The options page's settings (settings-catalog.js). Not a key list: its
+  // rows are edited (see editSetting() in open()), not rebound.
+  function vs() {
+    return globalThis.VimscopeSettings;
+  }
+  const settingById = (id) => vs().SETTINGS.find((s) => s.id === id);
+  SETS.settings = {
+    title: "Settings",
+    blurb: "The options page's settings — Enter changes one",
+    record: "setting",
+    rows: () => vs().SETTINGS.map((s) => ({ name: s.id, group: s.group, label: s.label })),
+    async load() {
+      return { store: await chrome.storage.local.get(vs().STORAGE_KEYS) };
+    },
+    show(state, name) {
+      const setting = settingById(name);
+      const value = vs().read(setting, state.store);
+      return {
+        text: vs().format(setting, value),
+        warn: false,
+        unbound: false,
+        changed: value !== setting.def,
+        def: vs().format(setting, setting.def),
+        setting: true
+      };
+    },
+    warnings: () => [],
+    async set(state, name, value) {
+      const patch = vs().patchFor(settingById(name), value, state.store);
+      await chrome.storage.local.set(patch);
+      return { state: { store: { ...state.store, ...patch } }, notice: "" };
+    },
+    reset(state, name) {
+      return this.set(state, name, settingById(name).def);
+    },
+    async unbind(state) {
+      return { state, notice: "r puts a setting back to its default." };
+    }
+  };
+  // Which settings show (with . or s) under each key list.
+  const SETTING_AREAS = {
+    tabs: ["picker", "tabs"],
+    bookmarks: ["picker", "bookmarks"],
+    shared: ["picker", "tabs", "bookmarks"],
+    page: ["page"],
+    marks: ["marks"],
+    stamps: ["stamps"]
+  };
+  function settingRowsFor(set) {
+    const areas = SETTING_AREAS[set] || [];
+    return vs()
+      .SETTINGS.filter((s) => areas.includes(s.area))
+      .map((s) => ({ name: s.id, group: s.group, label: s.label }));
+  }
+
   // Browser-shortcut names (manifest "commands") → labels for the panel.
   const COMMAND_LABELS = {
     "open-tab-scope": "Open the tabs picker",
@@ -333,7 +393,7 @@
   SETS.browser.rowsFor = (state) =>
     state.commands.map((c) => ({ name: c.name, group: "Set in the browser", label: COMMAND_LABELS[c.name] || c.description || c.name }));
 
-  const SET_ORDER = ["tabs", "bookmarks", "shared", "page", "triggers", "browser", "marks", "stamps"];
+  const SET_ORDER = ["tabs", "bookmarks", "shared", "page", "triggers", "browser", "marks", "stamps", "settings"];
   // The tag each row carries in the all-keys search (/ from the h menu).
   const SET_TAGS = {
     tabs: "Tabs mode",
@@ -343,15 +403,19 @@
     marks: "Marks list",
     stamps: "Video timestamps",
     triggers: "Opening the picker",
-    browser: "Browser shortcut"
+    browser: "Browser shortcut",
+    settings: "Setting"
   };
 
   // The all-keys search's rows: every set's, in menu order. An action both
   // picker modes have appears three times — under each mode, to set them
   // apart, and under "Both picker modes", to change both — with the
-  // per-mode rows badged while the two keys still match. → [{ set, action }]
-  function allEntries(states) {
-    return SET_ORDER.flatMap((set) => setRows(set, states[set]).map((action) => ({ set, action })));
+  // per-mode rows badged while the two keys still match. Settings only
+  // while they're shown (. or s). → [{ set, action }]
+  function allEntries(states, withSettings) {
+    return SET_ORDER.filter((set) => set !== "settings" || withSettings).flatMap((set) =>
+      setRows(set, states[set]).map((action) => ({ set, action }))
+    );
   }
 
   // A set's rows — fixed for most, but the browser shortcuts are whatever
@@ -408,10 +472,129 @@
     .tag.shared { color: #cba6f7; }
     .tag.page { color: #a6e3a1; }
     .tag.triggers { color: #fab387; }
+    .tag.settings { color: #94e2d5; }
+    .key.setting { color: #94e2d5; }
+    .key.setting.off { color: #6c7086; }
+    .key .swatch { display: inline-block; width: 0.9em; height: 0.9em; border-radius: 2px; margin-right: 0.4em; vertical-align: -0.1em; border: 1px solid #45475a; }
+    .group.settings-group { color: #94e2d5; opacity: 0.8; }
+    .choices { margin: 0 0 4px 1.5em; border-left: 2px solid #45475a; padding-left: 4px; }
+    .choice { padding: 2px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .choice.active { background: #313244; }
+    .choice .num { opacity: 0.5; margin-right: 0.6em; }
+    .choice .now { color: #a6e3a1; margin-left: 0.6em; font-size: 0.85em; }
+    .title .shown-pill {
+      font-weight: normal; font-size: 0.75em; margin-left: 0.6em; padding: 0 6px; border-radius: 3px;
+      background: #94e2d5; color: #1e1e2e; vertical-align: 0.1em;
+    }
+    .box.settings-shown { border-color: #94e2d5; box-shadow: 0 0 0 1px #94e2d5, 0 8px 24px rgba(0, 0, 0, 0.5); }
     .empty { padding: 3px 6px; opacity: 0.5; }
     .notice { font-size: 0.85em; margin-top: 8px; min-height: 1.2em; color: #f9e2af; white-space: pre-line; }
     [hidden] { display: none !important; }
   `;
+
+  // The "what you changed" note left behind when the panel closes: a count,
+  // then each key or setting with its new value (and the old one), for 5
+  // seconds. Always the bottom right of the whole window (mounted on the
+  // document root, position fixed — not inside the picker's pane), so
+  // closing the panel or picker doesn't take it with it. q, Esc or a click
+  // dismiss it early; takeSummaryKey() lets hosts whose own window-capture
+  // listener runs first (global-hotkeys.js, the picker) hand it the key.
+  const SUMMARY_MS = 5000;
+  const SUMMARY_MAX = 12;
+  const SUMMARY_STYLE = `
+    :host { all: initial; }
+    .toast {
+      background: #1e1e2e; border: 1px solid #94e2d5; border-radius: 8px; padding: 8px 12px;
+      font: 12px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #cdd6f4;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); max-width: min(520px, 92vw); cursor: pointer;
+    }
+    .head { font-weight: bold; color: #94e2d5; margin-bottom: 2px; }
+    .line { display: flex; gap: 8px; white-space: nowrap; }
+    .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .where { opacity: 0.55; }
+    .to { color: #f9e2af; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+    .from { opacity: 0.5; flex: none; }
+    .more { opacity: 0.55; }
+  `;
+  let dismissSummary = null;
+  function takeSummaryKey(event) {
+    if (!dismissSummary || event.ctrlKey || event.altKey || event.metaKey) return false;
+    if (event.key !== "Escape" && event.key !== "q") return false;
+    const target = event.composedPath ? event.composedPath()[0] : event.target;
+    const typing = target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || ""));
+    if (typing && event.key === "q") return false;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    dismissSummary();
+    return true;
+  }
+  function showSummary(list) {
+    if (dismissSummary) dismissSummary();
+    const host = document.createElement("div");
+    host.className = "vimscope-keys-summary";
+    host.style.cssText = "all: initial; position: fixed; right: 12px; bottom: 12px; z-index: 2147483647;";
+    const shadow = host.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = SUMMARY_STYLE;
+    const toast = document.createElement("div");
+    toast.className = "toast";
+    const settingsCount = list.filter((c) => c.where === "Settings").length;
+    const keysCount = list.length - settingsCount;
+    const counts = [
+      keysCount && `${keysCount} key${keysCount === 1 ? "" : "s"}`,
+      settingsCount && `${settingsCount} setting${settingsCount === 1 ? "" : "s"}`
+    ].filter(Boolean);
+    const head = document.createElement("div");
+    head.className = "head";
+    head.textContent = `Changed ${counts.join(" and ")}`;
+    toast.append(head);
+    list.slice(0, SUMMARY_MAX).forEach((c) => {
+      const line = document.createElement("div");
+      line.className = "line";
+      const what = document.createElement("span");
+      what.className = "what";
+      const where = document.createElement("span");
+      where.className = "where";
+      where.textContent = `${c.where} · `;
+      what.append(where, document.createTextNode(c.label));
+      const to = document.createElement("span");
+      to.className = "to";
+      to.textContent = c.to || "(unbound)";
+      const from = document.createElement("span");
+      from.className = "from";
+      from.textContent = `was ${c.from || "(unbound)"}`;
+      line.append(what, to, from);
+      toast.append(line);
+    });
+    if (list.length > SUMMARY_MAX) {
+      const more = document.createElement("div");
+      more.className = "more";
+      more.textContent = `…and ${list.length - SUMMARY_MAX} more`;
+      toast.append(more);
+    }
+    shadow.append(style, toast);
+    document.documentElement.append(host);
+    let gone = false;
+    const onKey = (event) => takeSummaryKey(event);
+    const remove = () => {
+      if (gone) return;
+      gone = true;
+      if (dismissSummary === remove) dismissSummary = null;
+      window.removeEventListener("keydown", onKey, true);
+      clearTimeout(timer);
+      host.remove();
+    };
+    dismissSummary = remove;
+    // Added after the close key's own keydown has finished, so the q or
+    // Esc that closed the panel doesn't dismiss the note straight away.
+    setTimeout(() => {
+      if (!gone) window.addEventListener("keydown", onKey, true);
+    });
+    toast.addEventListener("click", remove);
+    const timer = setTimeout(remove, SUMMARY_MS);
+    return host;
+  }
 
   // opts: {
   //   parent      element to mount in
@@ -421,6 +604,8 @@
   //   onClose     called once the panel is gone
   // }
   function open({ parent, fixed = false, mode = "tabs", resolveMove = () => null, onClose = () => {} }) {
+    // Reopening clears the last close's note, so q / Esc go to the panel.
+    if (dismissSummary) dismissSummary();
     const host = document.createElement("div");
     host.style.cssText = `all: initial; position: ${fixed ? "fixed" : "absolute"}; inset: 0; z-index: ${
       fixed ? 2147483647 : 20
@@ -466,12 +651,30 @@
       commitTimer: null,
       notice: "",
       loading: 0,
-      closed: false
+      closed: false,
+      // Settings: shown under the key lists (. or s), their values, and
+      // the one being changed — { id, type: "choice", cursor } or
+      // { id, type: "text", text }.
+      showSettings: false,
+      settingsState: null,
+      editing: null
     };
     let rowEls = [];
+    SETS.settings.load().then((state) => {
+      if (ui.closed) return;
+      if (!ui.settingsState) ui.settingsState = state;
+      paint();
+    });
 
     function rows() {
       return setRows(ui.set, ui.state);
+    }
+
+    // This view's rows: the set's own, then (. or s) its settings.
+    function viewEntries() {
+      const own = rows().map((action) => ({ set: ui.set, action }));
+      if (!ui.showSettings || ui.set === "settings") return own;
+      return [...own, ...settingRowsFor(ui.set).map((action) => ({ set: "settings", action }))];
     }
 
     // focusName: put the cursor on that action once it's loaded (the
@@ -485,6 +688,7 @@
       ui.query = "";
       ui.searching = false;
       ui.recording = null;
+      ui.editing = null;
       ui.notice = "";
       buildRows();
       if (focusName) ui.cursor = Math.max(0, rowEls.findIndex((e) => e.action.name === focusName));
@@ -492,6 +696,7 @@
       const state = await SETS[setName].load();
       if (ui.closed || seq !== ui.loading) return;
       ui.state = state;
+      if (setName === "settings") ui.settingsState = state;
       if (SETS[setName].rowsFor) {
         buildRows();
         if (focusName) ui.cursor = Math.max(0, rowEls.findIndex((e) => e.action.name === focusName));
@@ -518,7 +723,8 @@
       const loaded = await Promise.all(SET_ORDER.map((set) => SETS[set].load()));
       if (ui.closed || seq !== ui.loading || ui.view !== "all") return;
       ui.allStates = Object.fromEntries(SET_ORDER.map((set, i) => [set, loaded[i]]));
-      buildRows(allEntries(ui.allStates));
+      ui.settingsState = ui.allStates.settings;
+      buildRows(allEntries(ui.allStates, ui.showSettings));
       applyQuery();
       paint();
     }
@@ -526,23 +732,25 @@
     // The state a row's key is read from: its own set's, in the all-keys
     // view.
     function stateFor(entry) {
+      if (entry.set === "settings") return ui.settingsState;
       return ui.view === "all" ? ui.allStates && ui.allStates[entry.set] : ui.state;
     }
 
     // entries: [{ set, action }] — omitted, this set's own rows. Headings
     // are the action groups, or in the all-keys view the set names, with
     // each row also tagged with its set.
-    function buildRows(entries = rows().map((action) => ({ set: ui.set, action }))) {
+    function buildRows(entries = viewEntries()) {
       const all = ui.view === "all";
       listEl.replaceChildren();
       let group = null;
       let heading = null;
       rowEls = entries.map(({ set, action }, i) => {
-        const groupName = all ? SETS[set].title : action.group;
+        const isSetting = set === "settings";
+        const groupName = isSetting && (all || ui.set !== "settings") ? `Settings · ${action.group}` : all ? SETS[set].title : action.group;
         if (groupName !== group) {
           group = groupName;
           heading = document.createElement("div");
-          heading.className = "group";
+          heading.className = isSetting ? "group settings-group" : "group";
           heading.textContent = group;
           listEl.append(heading);
         }
@@ -575,6 +783,7 @@
         row.addEventListener("dblclick", () => {
           ui.cursor = i;
           if (all) goToResult();
+          else if (isSetting) editSetting();
           else startRecording();
         });
         listEl.append(row);
@@ -605,21 +814,64 @@
       if (!ui.visible.includes(ui.cursor) && ui.visible.length) ui.cursor = ui.visible[0];
     }
 
+    // The title, with a "settings shown" pill (and a teal outline on the
+    // box) while the normally hidden settings are listed under the keys.
+    function setTitle(text) {
+      const shown = ui.showSettings && (ui.view === "all" || ui.set !== "settings");
+      box.classList.toggle("settings-shown", shown);
+      if (!shown) return titleEl.replaceChildren(document.createTextNode(text));
+      const pill = document.createElement("span");
+      pill.className = "shown-pill";
+      pill.textContent = "⚙ hidden settings shown";
+      titleEl.replaceChildren(document.createTextNode(text), pill);
+    }
+
+    // Everything changed while the panel was open, for the summary shown
+    // when it closes: "set:name" → { where, label, from, to }. Changing a
+    // thing back to how it started drops it.
+    const changes = new Map();
+    function noteChange(setName, name, label, from, to) {
+      const key = `${setName}:${name}`;
+      const was = changes.get(key);
+      const start = was ? was.from : from;
+      if (start === to) changes.delete(key);
+      else changes.set(key, { where: SETS[setName].title, label, from: start, to });
+    }
+    const shownText = (setName, state, name) => {
+      try {
+        return SETS[setName].show(state, name).text;
+      } catch {
+        return "";
+      }
+    };
+
     function paint() {
+      if (ui.view === "menu") box.classList.remove("settings-shown");
       if (ui.view === "menu") return paintMenu();
       const all = ui.view === "all";
       const set = SETS[ui.set];
-      if (all) {
-        titleEl.replaceChildren(document.createTextNode("All keys"));
+      const dot = ui.showSettings ? ". hide settings" : ". settings";
+      const cur = currentEntry();
+      if (ui.editing) {
+        setTitle(all ? "All keys" : set.title);
+        const setting = settingById(ui.editing.id);
+        helpEl.textContent =
+          ui.editing.type === "choice"
+            ? "j/k move · Enter/l pick (or its number) · Esc/q/h cancel"
+            : `Type the value${setting.type === "number" ? ` (${setting.min}–${setting.max})` : setting.type === "color" ? " (#rrggbb)" : ""} · Enter save · Ctrl+U clear · Esc cancel`;
+      } else if (all) {
+        setTitle(ui.showSettings ? "All keys and settings" : "All keys");
         helpEl.textContent = ui.searching
           ? "Type to search every mode's keys · Enter keep · Esc clear"
-          : "j/k move · Enter go to that key (Enter again rebinds) · / search · q/Esc/h back";
+          : `j/k move · Enter go to it (Enter again changes it) · / search · ${dot} · q/Esc/h back`;
       } else {
-        titleEl.replaceChildren(document.createTextNode(set.title));
+        setTitle(set.title);
         helpEl.textContent =
-          set.record === "external"
-            ? "j/k move · / search · Enter open the browser's shortcuts page · h other keys · q/Esc close"
-            : "j/k move · / search · Enter rebind · Backspace unbind · r reset · h other keys · q/Esc close";
+          ui.set === "settings" || (cur && cur.set === "settings")
+            ? `j/k move · / search · Enter/l change · r default${ui.set === "settings" ? "" : ` · ${dot}`} · h other lists · q/Esc close`
+            : set.record === "external"
+              ? `j/k move · / search · Enter open the browser's shortcuts page · ${dot} · h other keys · q/Esc close`
+              : `j/k move · / search · Enter rebind · Backspace unbind · r reset · ${dot} · h other keys · q/Esc close`;
       }
       const loaded = all ? !!ui.allStates : !!ui.state;
       const shown = new Set(ui.visible);
@@ -637,6 +889,7 @@
           key.textContent = "…";
           return;
         }
+        if (entry.set === "settings") return paintSetting(entry, rowState);
         if (active && ui.recording) {
           key.className = "key recording";
           key.textContent =
@@ -656,6 +909,7 @@
       });
       const emptyEl = listEl.querySelector('[data-role="empty"]');
       if (emptyEl) emptyEl.hidden = ui.visible.length > 0 || !rowEls.length;
+      paintChoices();
       searchEl.hidden = !ui.searching && !ui.query;
       searchEl.classList.toggle("editing", ui.searching);
       const total = rowEls.length;
@@ -665,6 +919,62 @@
       if (all) noticeEl.textContent = loaded ? "" : "Loading every mode's keys…";
       else noticeEl.textContent = ui.notice || (ui.state ? set.warnings(ui.state).map((w) => `⚠ ${w}`).join("\n") : "");
       if (shown.has(ui.cursor)) rowEls[ui.cursor]?.row.scrollIntoView({ block: "nearest" });
+      listEl.querySelector(".choice.active")?.scrollIntoView({ block: "nearest" });
+    }
+
+    // A setting's row: its value (a swatch for a colour), or what's being
+    // typed while it's edited.
+    function paintSetting(entry, state) {
+      const { key, badge, action } = entry;
+      badge.hidden = true;
+      const setting = settingById(action.name);
+      const editing = ui.editing && ui.editing.id === action.name ? ui.editing : null;
+      if (editing) {
+        key.className = "key recording";
+        key.textContent = editing.type === "text" ? `${editing.text}▏` : "choose below ↓";
+        return;
+      }
+      const value = vs().read(setting, state.store);
+      const info = SETS.settings.show(state, action.name);
+      key.className = `key setting${setting.type === "bool" && !value ? " off" : ""}`;
+      key.replaceChildren();
+      if (setting.type === "color") {
+        const swatch = document.createElement("span");
+        swatch.className = "swatch";
+        swatch.style.background = value;
+        key.append(swatch);
+      }
+      key.append(document.createTextNode(info.text + (info.changed ? `  (default ${info.def})` : "")));
+    }
+
+    // The open choice list, right under its setting's row.
+    function paintChoices() {
+      listEl.querySelector(".choices")?.remove();
+      if (!ui.editing || ui.editing.type !== "choice" || !ui.settingsState) return;
+      const entry = rowEls.find((e) => e.set === "settings" && e.action.name === ui.editing.id);
+      if (!entry) return;
+      const setting = settingById(ui.editing.id);
+      const now = vs().read(setting, ui.settingsState.store);
+      const box = document.createElement("div");
+      box.className = "choices";
+      setting.options.forEach((option, i) => {
+        const el = document.createElement("div");
+        el.className = `choice${i === ui.editing.cursor ? " active" : ""}`;
+        const num = document.createElement("span");
+        num.className = "num";
+        num.textContent = String(i + 1);
+        el.append(num, document.createTextNode(option.label));
+        if (option.value === now) {
+          const tag = document.createElement("span");
+          tag.className = "now";
+          tag.textContent = "✓ now";
+          el.append(tag);
+        }
+        el.addEventListener("mousedown", (event) => event.preventDefault());
+        el.addEventListener("click", () => pickChoice(i));
+        box.append(el);
+      });
+      entry.row.after(box);
     }
 
     function paintMenu() {
@@ -734,7 +1044,12 @@
 
     async function apply(promise) {
       const set = ui.set;
+      const entry = currentEntry();
+      const before = ui.state;
       const { state, notice } = await promise;
+      if (entry && before && state) {
+        noteChange(set, entry.action.name, entry.action.label, shownText(set, before, entry.action.name), shownText(set, state, entry.action.name));
+      }
       if (ui.closed || set !== ui.set) return;
       ui.state = state;
       ui.notice = notice;
@@ -745,7 +1060,132 @@
       return ui.visible.includes(ui.cursor) ? rowEls[ui.cursor].action.name : null;
     }
 
+    function currentEntry() {
+      return ui.visible.includes(ui.cursor) ? rowEls[ui.cursor] : null;
+    }
+
+    // --- Settings --------------------------------------------------------
+
+    // . or s: show (or hide) the settings about this list, under its keys
+    // — or in the all-keys search, every setting. The cursor stays on the
+    // row it was on (or the last key, when a setting row disappears).
+    function toggleSettings() {
+      if (ui.set === "settings" && ui.view === "keys") {
+        ui.notice = "This list is the settings — h for the key lists.";
+        return paint();
+      }
+      const was = currentEntry();
+      ui.showSettings = !ui.showSettings;
+      ui.editing = null;
+      if (ui.view === "all") {
+        if (!ui.allStates) return paint();
+        buildRows(allEntries(ui.allStates, ui.showSettings));
+      } else {
+        buildRows();
+      }
+      const again = was ? rowEls.findIndex((e) => e.set === was.set && e.action.name === was.action.name) : -1;
+      ui.cursor = again >= 0 ? again : Math.max(0, rowEls.filter((e) => e.set !== "settings").length - 1);
+      applyQuery();
+      if (ui.showSettings && ui.view !== "all" && !settingRowsFor(ui.set).length) {
+        ui.notice = `No settings for ${SETS[ui.set].title.toLowerCase()} — h, then Settings, lists them all.`;
+      } else {
+        ui.notice = "";
+      }
+      paint();
+    }
+
+    async function applySetting(promise, id) {
+      const before = ui.settingsState;
+      const { state, notice } = await promise;
+      if (id && before && state) {
+        noteChange("settings", id, settingById(id).label, shownText("settings", before, id), shownText("settings", state, id));
+      }
+      if (ui.closed) return;
+      ui.settingsState = state;
+      if (ui.set === "settings") ui.state = state;
+      if (ui.allStates) ui.allStates.settings = state;
+      ui.notice = notice;
+      paint();
+    }
+
+    // Enter / l on a setting: a toggle flips; a choice opens its list; a
+    // number, colour or text opens for typing, starting from its value.
+    function editSetting() {
+      const entry = currentEntry();
+      if (!entry || entry.set !== "settings" || !ui.settingsState) return;
+      const setting = settingById(entry.action.name);
+      const value = vs().read(setting, ui.settingsState.store);
+      ui.notice = "";
+      if (setting.type === "bool") return applySetting(SETS.settings.set(ui.settingsState, setting.id, !value), setting.id);
+      if (setting.type === "choice") {
+        ui.editing = { id: setting.id, type: "choice", cursor: Math.max(0, setting.options.findIndex((o) => o.value === value)) };
+      } else {
+        ui.editing = { id: setting.id, type: "text", text: String(value) };
+      }
+      paint();
+    }
+
+    function pickChoice(i) {
+      const editing = ui.editing;
+      if (!editing || editing.type !== "choice") return;
+      const setting = settingById(editing.id);
+      const option = setting.options[i];
+      ui.editing = null;
+      if (!option) return paint();
+      applySetting(SETS.settings.set(ui.settingsState, setting.id, option.value), setting.id);
+    }
+
+    function handleEditKey(event) {
+      const editing = ui.editing;
+      const k = event.key;
+      const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
+      const cancel = () => {
+        ui.editing = null;
+        ui.notice = "";
+        paint();
+      };
+      if (editing.type === "choice") {
+        const count = settingById(editing.id).options.length;
+        const moveTo = (i) => {
+          editing.cursor = Math.max(0, Math.min(count - 1, i));
+          paint();
+        };
+        if (k === "Escape" || (plain && (k === "q" || k === "h"))) return cancel();
+        if (k === "Enter" || (plain && k === "l")) return pickChoice(editing.cursor);
+        if (plain && /^[1-9]$/.test(k) && Number(k) <= count) return pickChoice(Number(k) - 1);
+        if (k === "ArrowDown") return moveTo(editing.cursor + 1);
+        if (k === "ArrowUp") return moveTo(editing.cursor - 1);
+        const result = resolveMove(event);
+        if (!result) return;
+        if (result.close) return cancel();
+        if (result.to === "top") return moveTo(0);
+        if (result.to === "bottom") return moveTo(count - 1);
+        if (result.delta) moveTo(editing.cursor + result.delta);
+        return;
+      }
+      // Typing a value.
+      if (k === "Escape") return cancel();
+      if (k === "Enter") {
+        const setting = settingById(editing.id);
+        const parsed = vs().parse(setting, editing.text);
+        if (parsed.error) {
+          ui.notice = parsed.error;
+          return paint();
+        }
+        ui.editing = null;
+        return applySetting(SETS.settings.set(ui.settingsState, setting.id, parsed.value), setting.id);
+      }
+      if (k === "Backspace") editing.text = event.ctrlKey ? editing.text.replace(/\S*\s*$/, "") : editing.text.slice(0, -1);
+      else if (event.ctrlKey && k === "u") editing.text = "";
+      else if (event.ctrlKey && k === "w") editing.text = editing.text.replace(/\S*\s*$/, "");
+      else if (k.length === 1 && plain) editing.text += k;
+      else return;
+      ui.notice = "";
+      paint();
+    }
+
     function startRecording() {
+      if (currentEntry()?.set === "settings") return editSetting();
       if (!ui.state || !currentName()) return;
       if (SETS[ui.set].record === "external") {
         const set = ui.set;
@@ -868,6 +1308,7 @@
 
     function handleAllKey(event) {
       const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
+      if (plain && (event.key === "." || event.key === "s")) return toggleSettings();
       if (event.key === "Escape") return ui.query ? setQuery("") : openMenu();
       if (plain && (event.key === "q" || event.key === "h")) return openMenu();
       if (plain && event.key === "/") {
@@ -898,6 +1339,7 @@
       event.stopPropagation();
       if (ui.closed || ["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
       if (ui.view === "menu") return handleMenuKey(event);
+      if (ui.editing) return handleEditKey(event);
       if (ui.searching) return handleSearchKey(event);
       if (ui.view === "all") return handleAllKey(event);
       if (ui.recording) return handleRecordingKey(event);
@@ -913,6 +1355,16 @@
         ui.notice = "";
         return paint();
       }
+      if (plain && (event.key === "." || event.key === "s")) return toggleSettings();
+      const entry = currentEntry();
+      if (entry && entry.set === "settings") {
+        if (event.key === "Enter" || (plain && event.key === "l")) return editSetting();
+        if (plain && event.key === "r" && ui.settingsState) return applySetting(SETS.settings.reset(ui.settingsState, name), name);
+        if (event.key === "Backspace" || event.key === "Delete") {
+          ui.notice = "r puts a setting back to its default.";
+          return paint();
+        }
+      }
       if (event.key === "Enter") return startRecording();
       if ((event.key === "Backspace" || event.key === "Delete") && name && ui.state) return apply(set.unbind(ui.state, name));
       if (plain && event.key === "r" && name && ui.state) return apply(set.reset(ui.state, name));
@@ -926,6 +1378,7 @@
       ui.closed = true;
       clearTimeout(ui.commitTimer);
       host.remove();
+      if (changes.size) showSummary([...changes.values()]);
       onClose();
     }
 
@@ -941,9 +1394,18 @@
       get set() {
         return ui.set;
       },
+      get showSettings() {
+        return ui.showSettings;
+      },
+      get editing() {
+        return ui.editing;
+      },
+      get changes() {
+        return [...changes.values()];
+      },
       host
     };
   }
 
-  globalThis.VimscopeKeysPanel = { open, SET_ORDER };
+  globalThis.VimscopeKeysPanel = { open, SET_ORDER, takeSummaryKey };
 })();

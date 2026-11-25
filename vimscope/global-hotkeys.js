@@ -246,6 +246,8 @@
       if (event.defaultPrevented) return;
       // A custom command's press-key, sending the page its own shortcut.
       if (pressedByVimscope()) return;
+      // The ? panel's "what you changed" note: q / Esc dismiss it first.
+      if (globalThis.VimscopeKeysPanel?.takeSummaryKey?.(event)) return;
 
       // Panel already open: claim this keystroke outright, before Vimium
       // (or anything else listening on document or lower) ever sees it —

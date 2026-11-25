@@ -1,0 +1,429 @@
+(function () {
+  // The options page's settings, as data — so the ? keys panel can list,
+  // search and change them from the keyboard (keys-panel.js, . or s
+  // there). Each entry reads its value out of a chrome.storage snapshot
+  // and turns a new value into the storage patch to write, exactly as
+  // options.js does (same keys, defaults, bounds and stored shapes), so
+  // the two never disagree.
+  //
+  // Not here, on purpose: the GitHub sign-in, repos and backup settings
+  // (and how long deleted bookmarks stay restorable, which is checked
+  // against the backup schedule), the supporter key, and the settings that need the bookmarks tree to
+  // choose from (bookmarks mode's starting folder, Ctrl+D's folder) or a
+  // list editor (timestamp labels linked to colours) — those stay on the
+  // options page.
+  //
+  // Entry: { id, area, group, label, type: "bool" | "number" | "choice" |
+  // "color" | "text", def, min, max, unit, options: [{ value, label }],
+  // key (the storage key), read(store) → value, write(value, store) →
+  // patch, normalize(text) → { value } | { error } (text only) }. read /
+  // write default to the plain one-key forms.
+  //
+  // area: which ? panel key list it shows under (with . or s): "picker"
+  // (both picker modes), "tabs", "bookmarks", "page", "marks", "stamps".
+  //
+  // Loaded wherever keys-panel.js is (content script, popup.html,
+  // blank.html) — hence the guard.
+  if (globalThis.VimscopeSettings) return;
+
+  const OPEN_MODES = [
+    { value: "normal", label: "Normal — real, fully-loaded tabs" },
+    { value: "memory-saving", label: "Memory-saving — real tabs, unloaded immediately" },
+    { value: "full-load-discard", label: "Full load then discard — real tabs, loaded fully first" },
+    { value: "cached", label: "Cached — lazy placeholders, load on click" }
+  ];
+  const LINE_NUMBER_CHOICES = [
+    { value: "off", label: "Off" },
+    { value: "number", label: "Numbers" },
+    { value: "relative", label: "Relative" },
+    { value: "both", label: "Both (relative and numbers side by side)" }
+  ];
+  const INSERT_JUMP_KEY = "vimscopeInsertJumpAfter";
+  const INSERT_JUMP_DEFAULT = { i: true, I: true, a: true, A: true, "0": true, $: true };
+  const QUICK_BOOKMARK_KEY = "vimscopeQuickBookmark";
+
+  const S = [];
+  const add = (area, group, list) => list.forEach((s) => S.push({ area, group, ...s }));
+
+  // --- Picker (both modes) -------------------------------------------------
+  add("picker", "Picker look", [
+    { id: "relativeNumbers", type: "bool", key: "vimscopeRelativeNumbers", def: false, label: "Relative row numbers" },
+    { id: "relativeNumberColor", type: "color", key: "vimscopeRelativeNumberColor", def: "#f38ba8", label: "Relative row number colour" },
+    { id: "selectionColor", type: "color", key: "vimscopeSelectionColor", def: "#cba6f7", label: "Bulk selection (Space) colour" },
+    { id: "widthPercent", type: "number", key: "vimscopeWidthPercent", def: 50, min: 10, max: 100, unit: "%", label: "Picker width (% of the window)" },
+    { id: "heightPercent", type: "number", key: "vimscopeHeightPercent", def: 55, min: 10, max: 100, unit: "%", label: "Picker height (% of the window)" },
+    { id: "fontMin", type: "number", key: "vimscopeFontMinSize", def: 9, min: 1, max: 200, unit: "px", label: "Min font size" },
+    { id: "fontMax", type: "number", key: "vimscopeFontMaxSize", def: 26, min: 1, max: 200, unit: "px", label: "Max font size" },
+    { id: "fontConstant", type: "bool", key: "vimscopeFontSizeConstant", def: false, label: "Keep font size constant, whatever the window size or zoom" },
+    { id: "fontLegacy", type: "bool", key: "vimscopeFontSizeLegacy", def: false, label: "Use the old, fixed font size (ignores the font settings)" },
+    { id: "scrolloff", type: "number", key: "vimscopeScrolloff", def: 0, min: 0, max: 999, label: "Scrolloff (rows kept visible above/below the cursor)" },
+    {
+      id: "jumpHintPosition",
+      type: "choice",
+      key: "vimscopeJumpHintPosition",
+      def: "right",
+      label: "w label position",
+      options: [
+        { value: "right", label: "Right end of the row" },
+        { value: "middle", label: "Middle of the row" },
+        { value: "favicon", label: "Just right of the icon" },
+        { value: "custom", label: "Custom (percent across the row)" }
+      ]
+    },
+    { id: "jumpHintPercent", type: "number", key: "vimscopeJumpHintPercent", def: 50, min: 0, max: 100, unit: "%", label: "w label custom position (% across the row)" }
+  ]);
+  add("picker", "Picker behaviour", [
+    { id: "undoCap", type: "number", key: "vimscopeUndoCap", def: 1000, min: 1, max: 100000, label: "Undo/redo history limit" },
+    { id: "ntpOverride", type: "bool", key: "vimscopeNtpOverrideEnabled", def: true, label: "Open the tab picker (in insert mode) on every new tab" }
+  ]);
+
+  // --- Tabs mode ---------------------------------------------------------
+  add("tabs", "Tabs mode", [
+    { id: "keepOpen", type: "bool", key: "vimscopeKeepOpenAfterActivate", def: false, label: "Keep Vimscope open after activating a tab (Enter/l), until Escape" },
+    { id: "cursorStart", type: "bool", key: "vimscopeCursorStartOnActiveTab", def: true, label: "Start the cursor on the current tab" },
+    ...[
+      ["i", "i (retarget the hovered tab)"],
+      ["I", "I (new tab before the hovered row)"],
+      ["a", "a (new tab after the hovered row)"],
+      ["A", "A (new tab at the very end)"],
+      ["0", "0 (new tab at the very start)"],
+      ["$", "$ (new tab at the very end)"]
+    ].map(([k, what]) => ({
+      id: `insertJump_${k}`,
+      type: "bool",
+      key: INSERT_JUMP_KEY,
+      def: true,
+      label: `After ${what}, jump straight to it`,
+      read: (store) => !!{ ...INSERT_JUMP_DEFAULT, ...(store[INSERT_JUMP_KEY] || {}) }[k],
+      write: (value, store) => ({ [INSERT_JUMP_KEY]: { ...INSERT_JUMP_DEFAULT, ...(store[INSERT_JUMP_KEY] || {}), [k]: !!value } })
+    })),
+    { id: "insertSuggestionsOpen", type: "bool", key: "vimscopeInsertSuggestionsOpen", def: false, label: "Show history & bookmark suggestions as soon as the insert field opens" },
+    { id: "tabsRegexNarrow", type: "bool", key: "vimscopeTabsRegexNarrow", def: false, label: "> regex search shows only the matches" },
+    { id: "bulkCloseThreshold", type: "number", key: "vimscopeBulkCloseConfirmThreshold", def: 10, min: 1, max: 100000, label: "Confirm before D closes this many tabs or more" },
+    { id: "tabHistoryLimit", type: "number", key: "vimscopeTabHistoryLimit", def: 100, min: 1, max: 100000, label: "Tab history (o/O) limit per window" },
+    { id: "undoRestoreMode", type: "choice", key: "vimscopeUndoRestoreMode", def: "normal", options: OPEN_MODES, label: "Undo reopens closed tabs as" },
+    { id: "undoRestoreFallback", type: "choice", key: "vimscopeUndoRestoreFallback", def: "cached", options: OPEN_MODES, label: "…but for big undos, as" },
+    {
+      id: "undoRestoreFallbackThreshold",
+      type: "number",
+      key: "vimscopeUndoRestoreFallbackThreshold",
+      def: 20,
+      min: 1,
+      max: 100000,
+      label: "…when one undo reopens this many tabs or more"
+    },
+    {
+      id: "bookmarkTabsMode",
+      type: "choice",
+      key: "vimscopeBookmarkTabsMode",
+      def: "bookmarksBar",
+      label: "B (bookmark tabs)",
+      options: [
+        { value: "bookmarksBar", label: "Name a folder, add to the end of the Bookmarks bar" },
+        { value: "folderPicker", label: "Choose a folder in the bookmarks picker" }
+      ]
+    },
+    { id: "sessionAskName", type: "bool", key: "vimscopeSessionBookmarkAskName", def: false, label: "Ask for the folder name before bookmarking every tab (b / Ctrl+B / ZZ / ZX)" },
+    {
+      id: "sessionLocation",
+      type: "choice",
+      key: "vimscopeSessionBookmarkLocation",
+      def: "bar",
+      label: "Where b / Ctrl+B / ZZ / ZX put the folder",
+      options: [
+        { value: "bar", label: "End of Bookmarks bar" },
+        { value: "other", label: "Other bookmarks" }
+      ]
+    }
+  ]);
+
+  // --- Bookmarks mode ------------------------------------------------------
+  add("bookmarks", "Bookmarks mode", [
+    {
+      id: "quickBookmark",
+      type: "choice",
+      key: QUICK_BOOKMARK_KEY,
+      def: "ask",
+      label: "Ctrl+D (bookmark this page)",
+      options: [
+        { value: "ask", label: "Opens the folder picker" },
+        { value: "folder", label: "Saves straight into a folder (chosen on the options page; Bookmarks bar until then)" }
+      ],
+      read: (store) => (store[QUICK_BOOKMARK_KEY] && store[QUICK_BOOKMARK_KEY].on ? "folder" : "ask"),
+      write: (value, store) => ({ [QUICK_BOOKMARK_KEY]: { ...(store[QUICK_BOOKMARK_KEY] || {}), on: value === "folder" } })
+    },
+    {
+      id: "bookmarksSearchScope",
+      type: "choice",
+      key: "vimscopeBookmarksSearchScope",
+      def: "recursive",
+      label: "/ and > search reach",
+      options: [
+        { value: "recursive", label: "Current folder and all subfolders" },
+        { value: "folder", label: "Current folder only" }
+      ]
+    },
+    { id: "bookmarksRegexNarrow", type: "bool", key: "vimscopeBookmarksRegexNarrow", def: false, label: "> regex search shows only the matches" },
+    { id: "bookmarksPreviewPath", type: "bool", key: "vimscopeBookmarksPreviewPath", def: true, label: "Show a search match's folder path in the preview pane" },
+    { id: "foldersOnlyPreviewBookmarks", type: "bool", key: "vimscopeFoldersOnlyPreviewBookmarks", def: true, label: "Show bookmarks in the preview pane while the list is folders-only" },
+    { id: "confirmUnsaved", type: "bool", key: "vimscopeBookmarksConfirmUnsaved", def: false, label: "Ask to save or discard changes when closing bookmarks mode" },
+    { id: "bulkOpenThreshold", type: "number", key: "vimscopeBulkOpenConfirmThreshold", def: 20, min: 1, max: 100000, label: "Confirm before opening a folder with more than this many bookmarks" },
+    { id: "bulkDeleteThreshold", type: "number", key: "vimscopeBulkDeleteConfirmThreshold", def: 20, min: 1, max: 100000, label: "Confirm before D deletes more than this many bookmarks" },
+    { id: "openMode", type: "choice", key: "vimscopeOpenMode", def: "normal", options: OPEN_MODES, label: "Opening a folder's bookmarks: open them as" },
+    { id: "openModeFallback", type: "choice", key: "vimscopeOpenModeFallback", def: "cached", options: OPEN_MODES, label: "…but for big folders, as" },
+    { id: "openModeFallbackThreshold", type: "number", key: "vimscopeOpenModeFallbackThreshold", def: 7, min: 1, max: 100000, label: "…for folders with this many bookmarks or more" },
+    { id: "nameFolderWindows", type: "bool", key: "vimscopeNameFolderWindows", def: true, label: "Name a window opened from a folder (W) after the folder" }
+  ]);
+
+  // --- Page navigation -----------------------------------------------------
+  add("page", "Page navigation", [
+    { id: "pageNavEnabled", type: "bool", key: "vimscopePageNavEnabled", def: true, label: "Vimium-style page navigation (when the picker isn't open)" },
+    { id: "scrollStep", type: "number", key: "vimscopePageNavScrollStep", def: 60, min: 1, max: 2000, unit: "px", label: "Scroll step (j/k/h/l)" },
+    {
+      id: "scrollStyle",
+      type: "choice",
+      key: "vimscopePageNavSmoothScroll",
+      def: "smooth",
+      label: "Scrolling style",
+      options: [
+        { value: "smooth", label: "Smooth (Vimium-style)" },
+        { value: "instant", label: "Instant (jumps)" }
+      ],
+      read: (store) => (store.vimscopePageNavSmoothScroll === false ? "instant" : "smooth"),
+      write: (value) => ({ vimscopePageNavSmoothScroll: value === "smooth" })
+    },
+    {
+      id: "hintChars",
+      type: "text",
+      key: "vimscopePageNavHintChars",
+      def: "sadfjklewcmpgh",
+      label: "Link hint characters",
+      // Lower-case, no spaces, each once; at least two.
+      normalize(text) {
+        const chars = [...new Set(String(text).toLowerCase().replace(/\s/g, ""))].join("");
+        return chars.length >= 2 ? { value: chars } : { error: "Needs at least 2 different characters" };
+      }
+    },
+    { id: "bareTabJumps", type: "bool", key: "vimscopePageNavBareTabJumps", def: true, label: "Bare 0 / $ also go to the first / last tab" },
+    { id: "visualScrolloff", type: "number", key: "vimscopeVisualScrolloff", def: 0, min: 0, max: 999, label: "Visual mode scrolloff (lines; 999 keeps the line centred)" },
+    { id: "textLineNumbers", type: "choice", key: "vimscopeTextLineNumbers", def: "off", options: LINE_NUMBER_CHOICES, label: "Line numbers in a comment's cursor / visual mode" },
+    { id: "findAcrossLines", type: "bool", key: "vimscopeTextFindAcrossLines", def: false, label: "There, f / t / F / T go on to the next lines" },
+    {
+      id: "marksScope",
+      type: "choice",
+      key: "vimscopeMarksScope",
+      def: "page",
+      label: "Marks (m sets, \" goes back)",
+      options: [
+        { value: "page", label: "Per page — every page has its own a, b, …" },
+        { value: "shared", label: "Shared — one set for all pages" }
+      ]
+    },
+    {
+      id: "elementSearchSeconds",
+      type: "number",
+      key: "vimscopeElementSearchSeconds",
+      def: 12,
+      min: 0,
+      max: 600,
+      float: true,
+      unit: "s",
+      label: "Keep looking for a marked or bookmarked element for"
+    }
+  ]);
+
+  // Docks ({ x, w, y, h }, fractions) — the element list's and the marks
+  // list's, each shown as four settings.
+  function dockSettings(area, group, key, builtIn, minPercent, xs, ys) {
+    const dock = (store) => ({ ...builtIn, ...(store[key] || {}) });
+    return [
+      {
+        id: `${key}_x`,
+        type: "choice",
+        key,
+        def: builtIn.x,
+        label: "Opens on the",
+        options: xs,
+        read: (store) => dock(store).x,
+        write: (value, store) => ({ [key]: { ...dock(store), x: value, ...(value === "full" ? { w: 1 } : {}) } })
+      },
+      {
+        id: `${key}_w`,
+        type: "number",
+        key,
+        def: Math.round(builtIn.w * 100),
+        min: minPercent,
+        max: 100,
+        unit: "%",
+        label: "…this wide (% of the window)",
+        read: (store) => Math.round(dock(store).w * 100),
+        write: (value, store) => ({ [key]: { ...dock(store), w: value / 100 } })
+      },
+      {
+        id: `${key}_y`,
+        type: "choice",
+        key,
+        def: builtIn.y,
+        label: "…and the",
+        options: ys,
+        read: (store) => dock(store).y,
+        write: (value, store) => ({ [key]: { ...dock(store), y: value, ...(value === "full" ? { h: 1 } : {}) } })
+      },
+      {
+        id: `${key}_h`,
+        type: "number",
+        key,
+        def: Math.round(builtIn.h * 100),
+        min: minPercent,
+        max: 100,
+        unit: "%",
+        label: "…this tall (% of the window)",
+        read: (store) => Math.round(dock(store).h * 100),
+        write: (value, store) => ({ [key]: { ...dock(store), h: value / 100 } })
+      }
+    ].map((s) => ({ area, group, ...s }));
+  }
+
+  S.push(
+    ...dockSettings(
+      "page",
+      "Element list (e)",
+      "vimscopeElementsDefaultDock",
+      { x: "right", w: 0.4, y: "bottom", h: 0.5 },
+      10,
+      [
+        { value: "right", label: "right" },
+        { value: "left", label: "left" },
+        { value: "center", label: "centre" },
+        { value: "full", label: "full width" }
+      ],
+      [
+        { value: "bottom", label: "bottom" },
+        { value: "top", label: "top" },
+        { value: "center", label: "middle" },
+        { value: "full", label: "full height" }
+      ]
+    )
+  );
+  add("page", "Element list (e)", [
+    { id: "elementsRememberDock", type: "bool", key: "vimscopeElementsRememberDock", def: false, label: "Reopen it where I last left it" },
+    { id: "elementsAutoFit", type: "bool", key: "vimscopeElementsAutoFit", def: false, label: "Auto-fit around the highlighted element so it's never covered" },
+    { id: "elementsPreviews", type: "bool", key: "vimscopeElementsPreviews", def: true, label: "Show a preview beside each row" }
+  ]);
+
+  // --- Marks list ------------------------------------------------------------
+  add("marks", "Marks list (M)", [
+    {
+      id: "marksDefaultSort",
+      type: "choice",
+      key: "vimscopeMarksDefaultSort",
+      def: "pos",
+      label: "Sorted by default",
+      options: [
+        { value: "pos", label: "Position (%) — tabs in vimscope's order, then how far down" },
+        { value: "alpha", label: "Alphabetically (a A b B …)" },
+        { value: "ascii", label: "ASCII (A B … Z a b … z)" },
+        { value: "time", label: "Chronologically (oldest first)" }
+      ]
+    },
+    { id: "marksLineNumbers", type: "choice", key: "vimscopeMarksLineNumbers", def: "both", options: LINE_NUMBER_CHOICES, label: "Line numbers" }
+  ]);
+  S.push(
+    ...dockSettings(
+      "marks",
+      "Marks list (M)",
+      "vimscopeMarksDefaultDock",
+      { x: "center", w: 0, y: "top", h: 0 },
+      0,
+      [
+        { value: "center", label: "centre" },
+        { value: "left", label: "left" },
+        { value: "right", label: "right" },
+        { value: "full", label: "full width" }
+      ],
+      [
+        { value: "top", label: "top" },
+        { value: "center", label: "middle" },
+        { value: "bottom", label: "bottom" },
+        { value: "full", label: "full height" }
+      ]
+    )
+  );
+  add("marks", "Marks list (M)", [
+    { id: "marksRememberDock", type: "bool", key: "vimscopeMarksRememberDock", def: false, label: "Reopen it where I last left it" }
+  ]);
+
+  // --- Video timestamps ------------------------------------------------------
+  add("stamps", "Video timestamps", [
+    { id: "stampDefaultColor", type: "color", key: "vimscopeStampDefaultColor", def: "#ffd93d", label: "New timestamps' colour" },
+    { id: "stampSectionEndNote", type: "bool", key: "vimscopeStampSectionEndNote", def: true, label: "Show a note when a section ends while the video plays" },
+    { id: "stampSectionEndPause", type: "bool", key: "vimscopeStampSectionEndPause", def: false, label: "Pause the video when a section ends" }
+  ]);
+
+  // --- Reading and writing ---------------------------------------------------
+
+  const COLOR_RE = /^#[0-9a-f]{6}$/i;
+
+  // The value options.js would show for this setting.
+  function read(setting, store) {
+    if (setting.read) return setting.read(store);
+    const v = store[setting.key];
+    switch (setting.type) {
+      case "bool":
+        return setting.key in store && typeof v === "boolean" ? v : setting.def;
+      case "number": {
+        const n = Number(v);
+        return v != null && v !== "" && Number.isFinite(n) && n >= setting.min && n <= setting.max ? n : setting.def;
+      }
+      case "choice":
+        return setting.options.some((o) => o.value === v) ? v : setting.def;
+      case "color":
+        return COLOR_RE.test(v || "") ? v.toLowerCase() : setting.def;
+      default:
+        return typeof v === "string" && v ? v : setting.def;
+    }
+  }
+
+  // Typed text → { value } or { error }, for number, color and text.
+  function parse(setting, text) {
+    const t = String(text).trim();
+    if (setting.type === "number") {
+      if (!/^-?\d+(\.\d+)?$/.test(t)) return { error: `"${t}" isn't a number` };
+      const n = setting.float ? Number(t) : Math.round(Number(t));
+      if (n < setting.min || n > setting.max) return { error: `Has to be ${setting.min}–${setting.max}` };
+      return { value: n };
+    }
+    if (setting.type === "color") {
+      const c = t.startsWith("#") ? t : "#" + t;
+      if (/^#[0-9a-f]{3}$/i.test(c)) return { value: ("#" + [...c.slice(1)].map((x) => x + x).join("")).toLowerCase() };
+      return COLOR_RE.test(c) ? { value: c.toLowerCase() } : { error: `"${t}" isn't a colour — #rrggbb, like #f38ba8` };
+    }
+    if (setting.normalize) return setting.normalize(t);
+    return t ? { value: t } : { error: "Can't be empty" };
+  }
+
+  function patchFor(setting, value, store) {
+    return setting.write ? setting.write(value, store) : { [setting.key]: value };
+  }
+
+  // How a value reads in the panel.
+  function format(setting, value) {
+    switch (setting.type) {
+      case "bool":
+        return value ? "on" : "off";
+      case "choice": {
+        const option = setting.options.find((o) => o.value === value);
+        return option ? option.label : String(value);
+      }
+      case "number":
+        return `${value}${setting.unit ? (setting.unit === "%" ? "%" : " " + setting.unit) : ""}`;
+      default:
+        return String(value);
+    }
+  }
+
+  // Every storage key the catalog reads, for one chrome.storage get.
+  const STORAGE_KEYS = [...new Set(S.map((s) => s.key))];
+
+  globalThis.VimscopeSettings = { SETTINGS: S, STORAGE_KEYS, read, parse, patchFor, format };
+})();
