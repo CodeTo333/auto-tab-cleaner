@@ -1257,8 +1257,13 @@
     }
 
     // The viewport without its scrollbars — what position: fixed lays out in.
-    const viewW = () => document.documentElement.clientWidth || window.innerWidth;
-    const viewH = () => document.documentElement.clientHeight || window.innerHeight;
+    // The visible area, minus scrollbars. On a page with no <!doctype>
+    // (quirks mode) the root's clientHeight is the whole document's height,
+    // which put the dock below the screen; there it's body's that is the
+    // viewport.
+    const viewRoot = () => (document.compatMode === "BackCompat" && document.body) || document.documentElement;
+    const viewW = () => viewRoot().clientWidth || window.innerWidth;
+    const viewH = () => viewRoot().clientHeight || window.innerHeight;
 
     let dock = cleanDock(settings.remember && settings.lastDock ? settings.lastDock : settings.defaultDock);
 
