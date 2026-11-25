@@ -190,6 +190,7 @@
       background: #1e1e2e; color: #cdd6f4; border: 1px solid #45475a; border-radius: 8px;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
       font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      overflow: hidden;
     }
     .header { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 8px 12px; border-bottom: 1px solid #313244; }
     .title { color: #cba6f7; font-weight: bold; }
@@ -198,7 +199,7 @@
     .search { padding: 4px 12px; border-bottom: 1px solid #313244; color: #f9e2af; white-space: pre; overflow: hidden; }
     .search .caret { display: inline-block; width: 0.6em; background: #f9e2af; animation: blink 1s steps(1) infinite; }
     @keyframes blink { 50% { opacity: 0; } }
-    .list { flex: 1; overflow-y: auto; position: relative; }
+    .list { flex: 1 0 ${ROW_H}px; overflow-y: auto; position: relative; }
     .spacer { position: relative; }
     .row {
       position: absolute; left: 0; right: 0; height: ${ROW_H}px; box-sizing: border-box;
@@ -225,9 +226,11 @@
     .text { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; max-width: 70%; }
     .url { overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; opacity: 0.5; font-size: 0.9em; }
     .empty { padding: 6px 12px; opacity: 0.5; }
-    .notice { padding: 4px 12px; color: #a6e3a1; border-top: 1px solid #313244; }
+    .notice { flex: none; padding: 4px 12px; color: #a6e3a1; border-top: 1px solid #313244; }
     .notice:empty { display: none; }
-    .help { padding: 4px 12px; font-size: 0.8em; opacity: 0.45; border-top: 1px solid #313244; }
+    /* In a short panel the help line gives up its room before the list
+       does: the cursor's row is never squeezed out of sight. */
+    .help { flex: 0 1 auto; min-height: 0; overflow: hidden; padding: 4px 12px; font-size: 0.8em; opacity: 0.45; border-top: 1px solid #313244; }
     .pill {
       position: fixed; right: 12px; bottom: 12px; max-width: 45vw; box-sizing: border-box;
       padding: 3px 10px; border-radius: 6px; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -1016,8 +1019,13 @@
     });
     observer.observe(document.documentElement, { childList: true, subtree: true });
 
+    // The notice line takes room from the list, so the cursor's row can end
+    // up under it: scroll the list again once it's showing.
     function notice(text) {
       noticeEl.textContent = text;
+      const before = listEl.scrollTop;
+      scrollRowIntoView();
+      if (listEl.scrollTop !== before || !rendered.has(ui.cursor)) renderWindow();
     }
 
     // Re-read the cursor's element after acting on it — new label, new
