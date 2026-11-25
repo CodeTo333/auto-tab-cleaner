@@ -215,6 +215,38 @@ window.VimscopePicker = (function () {
     return FAVICON_URL_PREFIX + "?pageUrl=" + encodeURIComponent(url) + "&size=16";
   }
 
+  // A tab's icon in tabs mode: the site's own (tab.favIconUrl), which is
+  // sharper than the browser's saved 16px copy (faviconUrlFor()). Some
+  // sites (YouTube, claude.ai) serve theirs with Cross-Origin-Resource-
+  // Policy: same-origin, so it only loads when the picker's on one of their
+  // own pages; elsewhere it fails, and the tabs picker's error listener
+  // (watchTabFavicons()) swaps in the saved copy and remembers the URL here,
+  // so later renders go straight to the copy. No favIconUrl (chrome://
+  // pages): the saved copy.
+  const blockedFavicons = new Set();
+  function tabFaviconSrc(tab) {
+    const own = tab.favIconUrl || "";
+    return own && !blockedFavicons.has(own) ? own : faviconUrlFor(tab.url);
+  }
+
+  // Listens on the tabs list (capture: error doesn't bubble) for a
+  // favicon that didn't load, and points it at the browser's saved copy.
+  function watchTabFavicons(listEl) {
+    listEl.addEventListener(
+      "error",
+      (event) => {
+        const img = event.target;
+        if (!(img instanceof HTMLImageElement) || !img.classList.contains("favicon") || !img.dataset.pageUrl) return;
+        const fallback = faviconUrlFor(img.dataset.pageUrl);
+        const failed = img.getAttribute("src");
+        if (failed === fallback) return;
+        blockedFavicons.add(failed);
+        img.src = fallback;
+      },
+      true
+    );
+  }
+
   // 1x1 transparent GIF — the placeholder src for a favicon <img> whose
   // real load has been deferred (see the bookmarks-mode favicon loader
   // below). Using this instead of leaving src unset avoids the browser's
@@ -5262,6 +5294,7 @@ window.VimscopePicker = (function () {
     const searchInputEl = container.querySelector(".search-input");
     const suggestionsPanelEl = container.querySelector(".suggestions-panel");
     const listEl = container.querySelector(".list");
+    watchTabFavicons(listEl);
 
     // B's folder-name prompt (see startBookmarkTabs()) — a second bar
     // reusing .search-bar/.search-prefix/.search-input's existing styling,
@@ -5429,14 +5462,9 @@ window.VimscopePicker = (function () {
                 </div>
               `;
               }
-              // tab.favIconUrl comes back empty for privileged pages (chrome://,
-              // chrome-extension://) even though the browser's own tab strip
-              // clearly has an icon for them from somewhere — that "somewhere"
-              // is Chrome's internal favicon database, keyed by page URL
-              // rather than by tab, which the _favicon endpoint (already used
-              // unconditionally by bookmarks mode) exposes for any URL scheme,
-              // not just http(s). Falls back to it instead of a blank
-              // placeholder whenever favIconUrl is missing.
+              // The site's own icon, or the browser's saved copy when it has
+              // none or it's blocked from this page — see tabFaviconSrc().
+              // data-page-url: what the fallback is looked up by.
               // NOT loading="lazy" — tried that here too, but it behaved
               // unreliably in this content-script-overlay/Shadow DOM
               // context (favicons intermittently never loading at all,
@@ -5445,9 +5473,7 @@ window.VimscopePicker = (function () {
               // was never the actual bottleneck anyway — see bookmarks
               // mode's viewport-bounded favicon loader for where that
               // complexity is actually warranted (747-item folders).
-              const favicon = `<img class="favicon" src="${escapeHtml(
-                tab.favIconUrl || faviconUrlFor(tab.url)
-              )}" />`;
+              const favicon = `<img class="favicon" src="${escapeHtml(tabFaviconSrc(tab))}" data-page-url="${escapeHtml(tab.url)}" />`;
               // Reflects whichever kind is CURRENTLY active — the kind being typed
               // (searchMode) if a search bar is open, otherwise the committed one.
               // Using committedKind alone here was the bug: it doesn't update until
