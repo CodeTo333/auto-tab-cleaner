@@ -33,8 +33,11 @@ function countTreeBookmarks(node) {
 // is a privileged extension page (not a content script), so unlike
 // picker.js it doesn't need a web_accessible_resources grant —
 // chrome-extension://<id>/_favicon/... is same-origin here.
+// Size: the options page's "Saved icon size" (vimscopeFaviconSize), 32 by
+// default — read once below before the list renders.
+let faviconSize = 32;
 function faviconUrlFor(url) {
-  return chrome.runtime.getURL("/_favicon/") + "?pageUrl=" + encodeURIComponent(url) + "&size=16";
+  return chrome.runtime.getURL("/_favicon/") + "?pageUrl=" + encodeURIComponent(url) + "&size=" + faviconSize;
 }
 
 // Builds a favicon + clickable title/URL block for a single deleted
@@ -279,7 +282,8 @@ deleteDialog.addEventListener("click", (event) => {
 });
 
 function loadRecentlyDeleted() {
-  chrome.storage.local.get(RECENTLY_DELETED_KEY).then((result) => {
+  chrome.storage.local.get([RECENTLY_DELETED_KEY, "vimscopeFaviconSize"]).then((result) => {
+    if (String(result.vimscopeFaviconSize) === "16") faviconSize = 16;
     renderRecentlyDeleted(result[RECENTLY_DELETED_KEY] || []);
   });
 }

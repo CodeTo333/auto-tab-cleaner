@@ -67,7 +67,7 @@
     "vimscopeBookmarksConfirmUnsaved", "vimscopeFoldersOnlyPreviewBookmarks",
     "vimscopeBulkOpenConfirmThreshold", "vimscopeBulkDeleteConfirmThreshold", "vimscopeBulkCloseConfirmThreshold",
     "vimscopeWidthPercent", "vimscopeHeightPercent", "vimscopeFontSizeLegacy", "vimscopeFontSizeConstant", "vimscopeFontMinSize",
-    "vimscopeFontMaxSize", "vimscopeSelectionColor", "vimscopeRelativeNumbers", "vimscopeRelativeNumberColor", "vimscopeScrolloff",
+    "vimscopeFontMaxSize", "vimscopeSelectionColor", "vimscopeRelativeNumbers", "vimscopeFaviconSize", "vimscopeRelativeNumberColor", "vimscopeScrolloff",
     "vimscopeJumpHintPosition", "vimscopeJumpHintPercent", "vimscopeNtpOverrideEnabled",
     "vimscopeGlobalKeyTabs", "vimscopeGlobalKeySearch", "vimscopeGlobalKeyBookmarks", "vimscopeGlobalKeyBookmarkPage",
     "vimscopePageNavEnabled", "vimscopePageNavScrollStep", "vimscopePageNavSmoothScroll", "vimscopePageNavHintChars",

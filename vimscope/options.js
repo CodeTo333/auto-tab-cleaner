@@ -571,6 +571,15 @@ pageNavElementSearchInput.addEventListener("change", () => {
   chrome.storage.local.set({ [pageNavKeymap.ELEMENT_SEARCH_SECONDS_KEY]: v });
 });
 
+// The picker's saved favicon size (picker.js's faviconUrlFor()).
+const faviconSizeSelect = document.getElementById("favicon-size");
+chrome.storage.local.get("vimscopeFaviconSize").then((result) => {
+  faviconSizeSelect.value = String(result.vimscopeFaviconSize) === "16" ? "16" : "32";
+});
+faviconSizeSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ vimscopeFaviconSize: faviconSizeSelect.value });
+});
+
 // Downloads from the page: save dialog or not (background.js).
 const downloadAskSelect = document.getElementById("download-ask");
 chrome.storage.local.get("vimscopeDownloadAsk").then((result) => {

@@ -211,12 +211,42 @@ window.VimscopePicker = (function () {
   // repeated work for a value that never changes for the lifetime of the
   // page.
   const FAVICON_URL_PREFIX = chrome.runtime.getURL("/_favicon/");
+  // Which of the browser's saved sizes to ask for (options page: "Saved
+  // icon size"): 32 by default, sharp at the icons' drawn size (16px at
+  // the default font, more on a high-DPI screen or a bigger font); 16 is
+  // the old, lighter one. Fixed at two sizes rather than the drawn one,
+  // so a site's huge icon is never asked for. Read when this script loads,
+  // well before a picker opens, and followed after.
+  const FAVICON_SIZE_KEY = "vimscopeFaviconSize";
+  let faviconSize = 32;
+  try {
+    const useSize = (v) => (faviconSize = String(v) === "16" ? 16 : 32);
+    chrome.storage.local.get(FAVICON_SIZE_KEY).then((r) => useSize(r[FAVICON_SIZE_KEY]));
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes[FAVICON_SIZE_KEY]) useSize(changes[FAVICON_SIZE_KEY].newValue);
+    });
+  } catch {}
+  // Tabs mode, for a tab that isn't loaded (cached or asleep) — each its
+  // own setting, all off by default: a "cached" / "asleep" tag before the
+  // title, a dimmer title, a greyed-out icon. (The bottom strip always
+  // says which it is.)
+  const UNLOADED_LOOK = { vimscopeUnloadedTag: false, vimscopeDimUnloadedTitles: false, vimscopeDimUnloadedIcons: false };
+  const unloadedLook = { ...UNLOADED_LOOK };
+  try {
+    chrome.storage.local.get(Object.keys(UNLOADED_LOOK)).then((r) => {
+      for (const k of Object.keys(UNLOADED_LOOK)) unloadedLook[k] = r[k] === true;
+    });
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local") return;
+      for (const k of Object.keys(UNLOADED_LOOK)) if (changes[k]) unloadedLook[k] = changes[k].newValue === true;
+    });
+  } catch {}
   function faviconUrlFor(url) {
-    return FAVICON_URL_PREFIX + "?pageUrl=" + encodeURIComponent(url) + "&size=16";
+    return FAVICON_URL_PREFIX + "?pageUrl=" + encodeURIComponent(url) + "&size=" + faviconSize;
   }
 
   // A tab's icon in tabs mode: the site's own (tab.favIconUrl), which is
-  // sharper than the browser's saved 16px copy (faviconUrlFor()). Some
+  // often sharper than the browser's saved copy (faviconUrlFor()). Some
   // sites (YouTube, claude.ai) serve theirs with Cross-Origin-Resource-
   // Policy: same-origin, so it only loads when the picker's on one of their
   // own pages; elsewhere it fails, and the tabs picker's error listener

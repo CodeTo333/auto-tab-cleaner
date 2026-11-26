@@ -48,6 +48,17 @@
   // --- Picker (both modes) -------------------------------------------------
   add("picker", "Picker look", [
     { id: "relativeNumbers", type: "bool", key: "vimscopeRelativeNumbers", def: false, label: "Relative row numbers" },
+    {
+      id: "faviconSize",
+      type: "choice",
+      key: "vimscopeFaviconSize",
+      def: "32",
+      label: "Saved icon size (bookmarks mode, and tabs whose own icon won't load)",
+      options: [
+        { value: "32", label: "32px — sharper" },
+        { value: "16", label: "16px — lighter, the old size" }
+      ]
+    },
     { id: "relativeNumberColor", type: "color", key: "vimscopeRelativeNumberColor", def: "#f38ba8", label: "Relative row number colour" },
     { id: "selectionColor", type: "color", key: "vimscopeSelectionColor", def: "#cba6f7", label: "Bulk selection (Space) colour" },
     { id: "widthPercent", type: "number", key: "vimscopeWidthPercent", def: 50, min: 10, max: 100, unit: "%", label: "Picker width (% of the window)" },
