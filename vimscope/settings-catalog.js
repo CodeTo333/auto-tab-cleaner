@@ -414,7 +414,19 @@
   add("stamps", "Video timestamps", [
     { id: "stampDefaultColor", type: "color", key: "vimscopeStampDefaultColor", def: "#ffd93d", label: "New timestamps' colour" },
     { id: "stampSectionEndNote", type: "bool", key: "vimscopeStampSectionEndNote", def: true, label: "Show a note when a section ends while the video plays" },
-    { id: "stampSectionEndPause", type: "bool", key: "vimscopeStampSectionEndPause", def: false, label: "Pause the video when a section ends" }
+    { id: "stampSectionEndPause", type: "bool", key: "vimscopeStampSectionEndPause", def: false, label: "Pause the video when a section ends" },
+    {
+      id: "timelineMoves",
+      type: "choice",
+      key: "vimscopeTimelineMoves",
+      def: "lanes",
+      label: "On the timeline / page map, h and l go",
+      options: [
+        { value: "lanes", label: "Left / right along the lane you're on (j/k change lane)" },
+        { value: "starts", label: "To the next / previous start, any lane (starts marked s)" },
+        { value: "startEnd", label: "l to the next start, h to the previous end (marked s and e)" }
+      ]
+    }
   ]);
 
   // --- Reading and writing ---------------------------------------------------

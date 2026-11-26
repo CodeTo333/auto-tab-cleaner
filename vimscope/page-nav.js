@@ -980,6 +980,8 @@
       openMediaMenu: (el) => openMediaMenu(el),
       bookmarkElement,
       markElement,
+      sectionElement: (el) => sectionElement(el),
+      sectionBinding: () => bindingOf("addPageSection"),
       copyText: (text) => copyText(text, "Copied"),
       send,
       download: (urls) => startDownloads(urls),
@@ -1706,6 +1708,14 @@
       exitVisual();
       if (text) copyText(text, `Copied ${text.length} character${text.length === 1 ? "" : "s"}`);
       return;
+    } else if (k === "S" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      // A page section from the selection: its first words to its last.
+      const PS = globalThis.VimscopePageSections;
+      const got = PS && PS.selectionAnchors(selection);
+      exitVisual();
+      if (!got) return showHud("Select some text first, then S makes it a page section");
+      pendingPageSection = null;
+      return promptPageSection(got.a, got.b);
     } else if (k === "v" || k === "V") {
       const line = k === "V";
       if (visual.line === line) return exitVisual();
@@ -1791,7 +1801,9 @@
     listMarks: () => openMarksList(),
     addTimestamp: () => addTimestamp(),
     addSection: () => addSection(),
-    videoTimestamps: () => openStampsMenu()
+    videoTimestamps: () => openStampsMenu(),
+    addPageSection: () => addPageSection(),
+    pageSections: () => openPageSectionsMenu()
   };
 
   // ---------------------------------------------------------------------
@@ -2573,6 +2585,533 @@
     });
   }
 
+  // ---------------------------------------------------------------------
+  // Page sections (page-sections.js) — a stretch of the page, from one
+  // place to another, with a label and a colour; g S lists them or lays
+  // them out on a map of the page, and moving through them scrolls there
+  // and shows the section. Made three ways, each a start then an end:
+  //   g s            the top of the view, then (scrolled on) the bottom of it
+  //   S in the e menu  one element, then another (links, buttons, media,
+  //                  inputs — any row of any of its filters)
+  //   S in visual mode the selected text, first words to last, in one go
+  // A start from one way can be ended by another (an element to a height).
+  // They're bookmarks (background.js); one opened (#vimscope-sec=…)
+  // scrolls there and shows it.
+
+  let pageSectionsMenu = null;
+  // Sections follow the elements they're attached to, which only works
+  // while those stay put.
+  const SECTIONS_WARNING = "Best on docs, blogs and other static pages: on feeds and apps, where things reorder and change, sections can lose their place";
+  let pendingPageSection = null; // { a, key, bottom? } — the start, waiting for its end
+
+  function pageRoot() {
+    return document.scrollingElement || document.documentElement;
+  }
+
+  function withPct(a) {
+    const h = pageRoot().scrollHeight;
+    return { ...a, y: Math.max(0, Math.round(a.y)), pct: h > 0 ? Math.min(1, Math.max(0, a.y / h)) : 0 };
+  }
+
+  // g s: the element on the top line of the view (its top) to start, the
+  // one on the bottom line (its bottom) to end — sections are always
+  // attached to elements (per Kotu), so zoom, reflow and the page
+  // changing don't move them off what they cover. null: nothing there.
+  function viewAnchor(edge) {
+    const { top, bottom } = visibleView();
+    let el = nearestLineElement(edge === "end" ? bottom - 2 : top + 1, edge === "end" ? -1 : 1);
+    // Mostly hidden (under a bar, or off the edge) with a sliver showing:
+    // the next thing in instead, which is what you see there.
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const shown = Math.min(r.bottom, bottom) - Math.max(r.top, top);
+      if (shown < r.height / 2) {
+        const y = edge === "end" ? r.top - 2 : r.bottom + 2;
+        const next = y > top && y < bottom ? lineElement(y) : null;
+        if (next && next !== el && !next.contains(el)) el = next;
+      }
+    }
+    return el ? elementAnchor(el, edge) : null;
+  }
+
+  // The part of the view you can actually see: below the bars fixed or
+  // stuck to its top (YouTube's masthead, and the chips bar under it) and
+  // above any along its bottom — what's under them is "in view" but hidden.
+  // Bars taller than half the view don't count (a full-screen overlay
+  // isn't a bar). Vimscope's own HUD doesn't either.
+  function visibleView() {
+    const barOf = (x, y) => {
+      for (const hit of document.elementsFromPoint(x, y)) {
+        if (hit === document.body || hit === document.documentElement) return null;
+        for (let n = hit; n && n !== document.documentElement; n = n.parentNode || n.host) {
+          if (n.nodeType !== 1) continue;
+          if (n.id && n.id.startsWith("vimscope")) break;
+          const pos = getComputedStyle(n).position;
+          if (pos === "fixed" || pos === "sticky") return n.getBoundingClientRect();
+        }
+        return null;
+      }
+      return null;
+    };
+    const xs = [innerWidth / 2, innerWidth / 3, innerWidth * 0.66];
+    let top = 0;
+    for (let i = 0; i < 5; i++) {
+      let next = top;
+      for (const x of xs) {
+        const r = barOf(x, top + 1);
+        if (r && r.bottom > next && r.bottom < innerHeight / 2) next = Math.ceil(r.bottom);
+      }
+      if (next === top) break;
+      top = next;
+    }
+    let bottom = innerHeight;
+    for (let i = 0; i < 5; i++) {
+      let next = bottom;
+      for (const x of xs) {
+        const r = barOf(x, bottom - 2);
+        if (r && r.top < next && r.top > innerHeight / 2) next = Math.floor(r.top);
+      }
+      if (next === bottom) break;
+      bottom = next;
+    }
+    return { top, bottom };
+  }
+
+  // lineElement(), or when nothing's on that line (a gap between
+  // paragraphs, a big image, empty space), the closest thing to it: lines
+  // a little further in the view first (dir 1: down first, -1: up first),
+  // then anything on the page with its own text, nearest the line.
+  function nearestLineElement(vy, dir) {
+    const here = lineElement(vy);
+    if (here) return here;
+    const view = visibleView();
+    for (let d = 12; d < innerHeight; d += 12) {
+      for (const y of [vy + d * dir, vy - d * dir]) {
+        if (y < view.top || y > view.bottom - 1) continue;
+        const el = lineElement(y);
+        if (el) return el;
+      }
+    }
+    const line = vy + scrollY;
+    let best = null;
+    let bestDist = Infinity;
+    let seen = 0;
+    for (const el of document.body ? document.body.querySelectorAll("*") : []) {
+      if (++seen > 20000) break;
+      if (![...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim())) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height < 4 || r.height > innerHeight * 2 || !r.width) continue;
+      const top = r.top + scrollY;
+      const bottom = r.bottom + scrollY;
+      const dist = line < top ? top - line : line > bottom ? line - bottom : 0;
+      if (dist < bestDist && !onScreenNotPage(el)) {
+        best = el;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
+  // The element at a line of the view (px from its top): the smallest one
+  // there with some text and no taller than two screens, tried at a few
+  // points across the line.
+  // Fixed and sticky things (YouTube's top bar, a cookie banner, vimscope's
+  // own HUD) are skipped — they sit on the screen, not the page, so a
+  // section on one would start wherever you happened to be scrolled.
+  function lineElement(vy) {
+    const skip = (el) => !el || el === document.body || el === document.documentElement;
+    for (const x of [innerWidth / 2, innerWidth / 3, innerWidth * 0.66, 40]) {
+      for (const top of document.elementsFromPoint(x, vy)) {
+        if (skip(top) || onScreenNotPage(top)) continue;
+        let el = top;
+        for (let up = 0; el && !skip(el) && up < 6; up++, el = el.parentElement) {
+          const r = el.getBoundingClientRect();
+          if (r.height > innerHeight * 2) break;
+          if (r.height >= 4 && elText(el)) return el;
+        }
+        break;
+      }
+    }
+    return null;
+  }
+
+  // In something fixed or sticky (itself or an ancestor, through shadow
+  // roots), or vimscope's own.
+  function onScreenNotPage(el) {
+    for (let n = el; n && n !== document.documentElement; ) {
+      if (n.nodeType === 1) {
+        if (n.id && n.id.startsWith("vimscope")) return true;
+        const pos = getComputedStyle(n).position;
+        if (pos === "fixed" || pos === "sticky") return true;
+      }
+      n = n.parentNode || n.host;
+    }
+    return false;
+  }
+
+  function elementAnchor(el, edge) {
+    const r = el.getBoundingClientRect();
+    return withPct({ y: (edge === "end" ? r.bottom : r.top) + scrollY, el: elementLocator(el) });
+  }
+
+  function describeAnchor(a) {
+    const text = a.el ? a.el.text || a.el.label || a.el.tag : a.q ? a.q.text : "";
+    return text ? `"${String(text).slice(0, 40)}"` : `${Math.round((a.pct || 0) * 100)}% down`;
+  }
+
+  // One step of making a section. start(): the anchor if this begins one;
+  // end(): if it finishes one (gets the start, returns [a, b]). → "start" |
+  // "done" | "none". The label prompt waits a tick (after the e menu
+  // closes).
+  function sectionStep(start, end) {
+    const PS = globalThis.VimscopePageSections;
+    if (!PS) return "none";
+    const key = PS.pageKey(location.href);
+    if (!pendingPageSection || pendingPageSection.key !== key) {
+      const a = start();
+      pendingPageSection = { ...a, key };
+      showHud(
+        `Section starts at ${describeAnchor(a.a)} — ${bindingOf("addPageSection")} at the bottom of the view where it ends, or S on an element in the e menu · Esc cancels · ${SECTIONS_WARNING}`,
+        true
+      );
+      return "start";
+    }
+    const pending = pendingPageSection;
+    pendingPageSection = null;
+    hideHud();
+    const [a, b] = end(pending);
+    if (b.y - a.y < 4) {
+      showHud("That section has no length — start it again");
+      return "none";
+    }
+    setTimeout(() => promptPageSection(a, b), 0);
+    return "done";
+  }
+
+  // An anchor to end with, from pending's start and this end; swapped
+  // when the end is above the start (then the start's bottom is the end).
+  function ordered(pending, endAnchor, endTop) {
+    if (endAnchor.y >= pending.a.y) return [pending.a, endAnchor];
+    const a = endTop;
+    const b = pending.bottom ? withPct({ ...pending.a, y: pending.bottom }) : pending.a;
+    return [a, b];
+  }
+
+  function addPageSection() {
+    const PS = globalThis.VimscopePageSections;
+    const starting = !pendingPageSection || !PS || pendingPageSection.key !== PS.pageKey(location.href);
+    const here = viewAnchor(starting ? "start" : "end");
+    if (!here) return showHud("This page has no text to attach a section to — try S on something in the e menu");
+    const topEl = nearestLineElement(visibleView().top + 1, 1);
+    sectionStep(
+      () => ({ a: here, bottom: topEl ? topEl.getBoundingClientRect().bottom + scrollY : here.y }),
+      (pending) => ordered(pending, here, viewAnchor("start") || here)
+    );
+  }
+
+  // The e menu's S on an element.
+  function sectionElement(el) {
+    if (!el || !el.isConnected) {
+      showHud("That element is gone");
+      return "none";
+    }
+    const bottom = el.getBoundingClientRect().bottom + scrollY;
+    return sectionStep(
+      () => ({ a: elementAnchor(el, "start"), bottom }),
+      (pending) => ordered(pending, elementAnchor(el, "end"), elementAnchor(el, "start"))
+    );
+  }
+
+  function promptPageSection(a, b) {
+    const PS = globalThis.VimscopePageSections;
+    const place = PS.placeText({ a: withPct(a), b: withPct(b) });
+    startPrompt(`Page section ${place} — label (Enter for none):`, "", (label) => savePageSection(withPct(a), withPct(b), label), false, true);
+  }
+
+  // A colour none of this page's sections has yet, at random from the
+  // 16 in the colour grid's first layer (all used: one of the least used).
+  function unusedColor(sections) {
+    const VS = globalThis.VimscopeVideoStamps;
+    const uses = new Map(VS.PALETTE.map((c) => [c.toLowerCase(), 0]));
+    for (const sec of sections || []) {
+      const c = (sec.color || "").toLowerCase();
+      if (uses.has(c)) uses.set(c, uses.get(c) + 1);
+    }
+    const least = Math.min(...uses.values());
+    const pool = [...uses].filter(([, n]) => n === least).map(([c]) => c);
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  // Saved with a colour it can keep (a linked label's, else one not used on
+  // this page yet), then the sections menu opens on it with the colour
+  // grid up: pick one, or Esc to keep that one.
+  async function savePageSection(a, b, label) {
+    const VS = globalThis.VimscopeVideoStamps;
+    const PS = globalThis.VimscopePageSections;
+    const stored = await chrome.storage.local.get([VS.LABEL_COLORS_KEY]).catch(() => ({}));
+    const linked = VS.linkedColor(stored[VS.LABEL_COLORS_KEY], label);
+    const have = await send({ type: "vimscope:psec_get", url: location.href });
+    const color = linked || unusedColor(have && have.ok ? have.sections : []);
+    const r = await send({ type: "vimscope:psec_add", url: location.href, pageTitle: document.title || location.hostname, a, b, label, color });
+    if (!r || !r.ok) return showHud(`Couldn't save the page section${r && r.error ? " — " + r.error : ""}`);
+    const place = PS.placeText({ a, b });
+    const saved = (c, how) => {
+      showHud(`Saved section ${place}${label ? " " + label : ""}${how === "fallback" && !linked ? " (a colour not used here yet)" : ""} — in ${r.folder || PS.FOLDER_NAME}`);
+      const [st] = resolveSections([{ ...r.section, color: c }]);
+      PS.showBand({ start: st.start, end: st.end, color: c, label, place });
+      PS.hideBand(false, 1800);
+    };
+    const opened = r.section && (await openPageSectionsMenu({ id: r.section.id, fallback: color, escHelp: linked ? "keeps its label's colour" : "takes a colour you haven't used here", onDone: saved }));
+    if (!opened) saved(color, "fallback");
+  }
+
+  // Where an anchor is now (px from the top): its element, its text, else
+  // its place (scaled if the page has grown past it).
+  // miss: counts the ones not found (their element / text not on the page
+  // — often not loaded yet).
+  function resolveAnchor(a, edge, cache, miss = {}) {
+    const PS = globalThis.VimscopePageSections;
+    if (a.el) {
+      const el = findByLocator(a.el);
+      // Not one that's fixed on the screen (an old section on a site's top
+      // bar): that would follow the scroll — its place on the page instead.
+      if (el && !onScreenNotPage(el)) {
+        const r = el.getBoundingClientRect();
+        // A line in it (g s): as far down it as it was.
+        if (Number.isFinite(a.f)) return r.top + scrollY + a.f * r.height;
+        return (edge === "end" ? r.bottom : r.top) + scrollY;
+      }
+    }
+    if (a.q && PS) {
+      const y = PS.findText(a.q, edge, a.y, cache);
+      if (y != null) return y;
+    }
+    if (a.el || a.q) miss.n = (miss.n || 0) + 1;
+    // Not found: where it was. The page's height when it was made is y /
+    // pct. Now shorter means it hasn't all loaded in yet (comments, infinite
+    // scroll), and the px from the top still hold. Now as tall or taller
+    // means it was zoomed or reflowed, so the fraction holds better.
+    const h = pageRoot().scrollHeight;
+    const madeAt = a.pct > 0 ? a.y / a.pct : 0;
+    if (madeAt && h < madeAt * 0.98) return a.y;
+    return (a.pct || 0) * h;
+  }
+
+  // Bookmarks' sections → the menu's: start / end in page px now.
+  function resolveSections(list) {
+    const PS = globalThis.VimscopePageSections;
+    const cache = {};
+    return list
+      .map((sec) => {
+        const miss = {};
+        const start = resolveAnchor(sec.a, "start", cache, miss);
+        const end = sec.b ? resolveAnchor(sec.b, "end", cache, miss) : null;
+        return { ...sec, missing: !!miss.n, start: end != null ? Math.min(start, end) : start, end: end != null ? Math.max(start, end) : null };
+      })
+      .sort(PS.byPlace);
+  }
+
+  // The menu's page target (video-stamps.js's videoTarget() has the shape).
+  function pageTarget() {
+    const PS = globalThis.VimscopePageSections;
+    const extent = () => Math.max(1, pageRoot().scrollHeight);
+    // The page's height when each section was made (y / pct), set by
+    // openPageSectionsMenu().
+    const madeHeights = [];
+    const pctOf = (y) => Math.round(Math.min(1, Math.max(0, y / extent())) * 100);
+    // A section's percentages are the ones it was made with (as in its
+    // bookmark's title), not worked out from the page's height now, which
+    // grows as more of the page loads.
+    const posText = (st) => (st.a ? PS.placeText(st) : st.end != null ? `${pctOf(st.start)}–${pctOf(st.end)}%` : `${pctOf(st.start)}%`);
+    // Going to one that isn't on the page yet: scroll to where it was
+    // (which loads more of the page) and look again until it turns up.
+    // It stops as soon as you scroll or move away yourself (the page isn't
+    // where it last put it), or once the page stops growing — nothing more
+    // is loading, so it isn't coming.
+    let seeking = null;
+    const seek = (st) => {
+      clearTimeout(seeking && seeking.timer);
+      seeking = null;
+      if (!st.missing) return;
+      const me = (seeking = { st, tries: 0, timer: 0, at: scrollY, height: pageRoot().scrollHeight, still: 0 });
+      const put = () => {
+        window.scrollTo({ top: Math.max(0, st.start - innerHeight * 0.15), behavior: "instant" });
+        me.at = scrollY;
+      };
+      const again = () => {
+        if (seeking !== me) return;
+        if (Math.abs(scrollY - me.at) > 2) return (seeking = null);
+        const [now] = resolveSections([st]);
+        Object.assign(st, { start: now.start, end: now.end, missing: now.missing });
+        const h = pageRoot().scrollHeight;
+        me.still = h === me.height ? me.still + 1 : 0;
+        me.height = h;
+        if (st.missing && ++me.tries < 25 && me.still < 4) {
+          put();
+          me.timer = setTimeout(again, 400);
+          return;
+        }
+        seeking = null;
+        if (st.missing) return;
+        put();
+        PS.showBand({ start: st.start, end: st.end, color: st.color, label: st.label, place: posText(st) });
+        if (went) PS.hideBand(false, 2500);
+      };
+      me.timer = setTimeout(again, 400);
+    };
+    const original = { x: scrollX, y: scrollY };
+    let went = false;
+    const listeners = new Set();
+    let raf = 0;
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        listeners.forEach((cb) => cb());
+      });
+    };
+    return {
+      noun: {
+        title: "Page sections",
+        one: "section",
+        many: "sections",
+        of: document.title || location.hostname || "this page",
+        line: "map",
+        lineTag: "PAGE MAP",
+        move: "go there",
+        empty: (pk_) =>
+          `No sections on this page yet — ${pk_.addPageSection} at the top of one, again at its bottom; or S on two elements in the e menu, or on selected text in visual mode. ${SECTIONS_WARNING}.`
+      },
+      now: () => scrollY + innerHeight * 0.2,
+      // The map's length: 1 (lineSpan's fractions).
+      extent: () => 1,
+      madeHeights,
+      posText,
+      lenText: (st) => (st.missing ? "(not loaded yet)" : st.end != null ? `(${((st.end - st.start) / Math.max(1, innerHeight)).toFixed(1)} screens)` : ""),
+      // The map is laid out by the percentages sections were saved with
+      // (0–1), not where they are now, so ones not loaded in yet still sit
+      // where their percentages say. Where you are: the middle of the view
+      // as a share of the page — of its height when the sections were made,
+      // while it's shorter than that (not all loaded in).
+      // The list goes down the page: by where each starts (its saved
+      // percentage, the same whether or not it's loaded in yet), then where
+      // it ends.
+      order: (x, y) => {
+        const sp = (st) => (st.a ? [Math.min(st.a.pct, st.b ? st.b.pct : st.a.pct), st.b ? Math.max(st.a.pct, st.b.pct) : -1] : [st.start / extent(), st.end != null ? st.end / extent() : -1]);
+        const [xs, xe] = sp(x);
+        const [ys, ye] = sp(y);
+        return xs - ys || xe - ye || String(x.id).localeCompare(String(y.id));
+      },
+      lineSpan: (st) => (st.a ? { start: Math.min(st.a.pct, st.b ? st.b.pct : st.a.pct), end: st.b ? Math.max(st.a.pct, st.b.pct) : null } : { start: st.start / extent(), end: st.end != null ? st.end / extent() : null }),
+      tick: (f) => `${Math.round(f * 100)}%`,
+      ticks: () => Array.from({ length: 11 }, (_, i) => i / 10),
+      playhead: () => {
+        const h = pageRoot().scrollHeight;
+        const madeAt = Math.max(0, ...madeHeights);
+        return Math.min(1, (scrollY + innerHeight / 2) / Math.max(1, h < madeAt * 0.98 ? madeAt : h));
+      },
+      // Moving onto one scrolls its start near the top and shows it.
+      preview(st, s) {
+        if (!st) return;
+        s.moved = true;
+        window.scrollTo({ top: Math.max(0, st.start - innerHeight * 0.15), behavior: "instant" });
+        PS.showBand({ start: st.start, end: st.end, color: st.color, label: st.label, place: posText(st) });
+        seek(st);
+      },
+      // Enter / Space: go there and close; the band fades after a moment.
+      activate(st, s) {
+        if (!st) return false;
+        this.preview(st, s);
+        went = true;
+        PS.hideBand(false, 2500);
+        return true;
+      },
+      playing: () => false,
+      playTag: () => "",
+      activateHelp: () => "Enter/Space go there",
+      backHint: (s) => (s.moved ? "back" : "close"),
+      listen(cb) {
+        listeners.add(cb);
+        window.addEventListener("scroll", onScroll, { passive: true });
+      },
+      unlisten(cb) {
+        listeners.delete(cb);
+        window.removeEventListener("scroll", onScroll);
+      },
+      // q / Esc: back to where you were, the band gone.
+      restore(s) {
+        if (went) return;
+        clearTimeout(seeking && seeking.timer);
+        seeking = null;
+        PS.hideBand(true);
+        if (s.moved) window.scrollTo({ top: original.y, left: original.x, behavior: "instant" });
+      }
+    };
+  }
+
+  // pickColorFor: a section just made — see video-stamps.js's open().
+  // → whether it opened.
+  async function openPageSectionsMenu(pickColorFor = null) {
+    const VS = globalThis.VimscopeVideoStamps;
+    const PS = globalThis.VimscopePageSections;
+    if (!VS || !VS.open || !PS || pageSectionsMenu || stampsMenu) return false;
+    panelPending = [];
+    hideHud();
+    const r = await send({ type: "vimscope:psec_get", url: location.href });
+    if (!r || !r.ok) {
+      showHud(`Couldn't read the page sections${r && r.error ? " — " + r.error : ""}`);
+      return false;
+    }
+    if (pageSectionsMenu || stampsMenu) return false;
+    const target = pageTarget();
+    for (const sec of r.sections) for (const a of [sec.a, sec.b]) if (a && a.pct > 0) target.madeHeights.push(a.y / a.pct);
+    pageSectionsMenu = VS.open({
+      target,
+      pickColorFor,
+      stamps: resolveSections(r.sections),
+      update: (st, patch) => send({ type: "vimscope:psec_update", id: st.id, ...patch }),
+      remove: async (gone) => {
+        const res = await send({ type: "vimscope:psec_remove", ids: gone.map((st) => st.id) });
+        return res && res.items;
+      },
+      restore: async (items) => {
+        const res = await send({ type: "vimscope:psec_restore", items });
+        return resolveSections((res && res.sections) || []);
+      },
+      pageKeys: { addPageSection: bindingOf("addPageSection") },
+      openKeys: () => openKeymapPanel("stamps"),
+      onClose: () => {
+        pageSectionsMenu = null;
+      }
+    });
+    return true;
+  }
+
+  // A page-section bookmark opened (#vimscope-sec=…): there, and shown.
+  // The page may still be loading, so it looks again for a few seconds
+  // until its element or text turns up (or the page is long enough).
+  function goToHashSection() {
+    const PS = globalThis.VimscopePageSections;
+    const sec = PS && PS.parseSection(location.href);
+    if (!sec) return;
+    let tries = 0;
+    const attempt = () => {
+      const cache = {};
+      const want = [sec.a, sec.b].filter(Boolean);
+      const found = want.every((a) => (a.el ? findByLocator(a.el) : a.q ? PS.findText(a.q, "start", a.y, cache) != null : pageRoot().scrollHeight >= a.y));
+      if (!found && ++tries < 20) return setTimeout(attempt, 400);
+      const [st] = resolveSections([{ ...sec, id: "hash", label: "" }]);
+      window.scrollTo({ top: Math.max(0, st.start - innerHeight * 0.15), behavior: "instant" });
+      PS.showBand({ start: st.start, end: st.end, color: sec.color, label: "", place: PS.placeText(sec) });
+      PS.hideBand(false, 4000);
+    };
+    attempt();
+  }
+  if (window === window.top) {
+    setTimeout(goToHashSection, 0);
+    window.addEventListener("hashchange", goToHashSection);
+  }
+
   // A section ending while the video plays: a note (options: on by
   // default), and a pause there (off by default). The video's sections are
   // read when it starts playing, and again after the menu or a save.
@@ -2735,6 +3274,13 @@
       stopElementSearch(true);
       return true;
     }
+    // Esc while a page section waits for its end (g s / S) drops it.
+    if (pendingPageSection && event.key === "Escape" && !findBarOpen && !elementBrowser) {
+      consume(event);
+      pendingPageSection = null;
+      showHud("Page section cancelled");
+      return true;
+    }
     // Esc while a section waits for its end (g r) drops it.
     if (pendingSection && event.key === "Escape" && !findBarOpen) {
       consume(event);
@@ -2770,6 +3316,11 @@
     if (stampsMenu) {
       consume(event);
       if (!MODIFIER_KEYS.has(event.key)) stampsMenu.handleKey(event);
+      return true;
+    }
+    if (pageSectionsMenu) {
+      consume(event);
+      if (!MODIFIER_KEYS.has(event.key)) pageSectionsMenu.handleKey(event);
       return true;
     }
     if (textCursor) {
@@ -2890,7 +3441,7 @@
   // then also keeps the matching keyup/keypress from the page. Insert mode
   // isn't included: passing keys through to the page is its whole point.
   function ownsKeyboard() {
-    return !!(markPending || marksList || stampsMenu || panel || elementBrowser || siteMode || mediaMenu || textCursor || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState || downloadList);
+    return !!(markPending || marksList || stampsMenu || pageSectionsMenu || panel || elementBrowser || siteMode || mediaMenu || textCursor || globalThis.VimscopeVomnibar?.isOpen() || findBarOpen || visual || hintState || downloadList);
   }
 
   globalThis.VimscopePageNav = { handleModalKey, handleEditableEscape, hasPending, handleKey, ownsKeyboard };

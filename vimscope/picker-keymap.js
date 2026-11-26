@@ -164,10 +164,10 @@
     ],
     // The page's video timestamps menu (video-stamps.js, g T on a page).
     stamps: [
-      { group: "Moving", name: "moveDown", label: "Next timestamp (list: down) — the video jumps to its frame", key: "j" },
-      { group: "Moving", name: "moveUp", label: "Previous timestamp (list: up)", key: "k" },
-      { group: "Moving", name: "left", label: "Previous timestamp (timeline) · left in the colour pickers", key: "h" },
-      { group: "Moving", name: "right", label: "Next timestamp (timeline) · play / pause (list) · right in the colour pickers", key: "l" },
+      { group: "Moving", name: "moveDown", label: "Next timestamp (list) · down a lane, to the closest one (timeline) — the video jumps to its frame", key: "j" },
+      { group: "Moving", name: "moveUp", label: "Previous timestamp (list) · up a lane, to the closest one (timeline)", key: "k" },
+      { group: "Moving", name: "left", label: "Left along the lane you're on (timeline) · left in the colour pickers", key: "h" },
+      { group: "Moving", name: "right", label: "Right along the lane you're on (timeline) · play / pause (list) · right in the colour pickers", key: "l" },
       { group: "Moving", name: "goPrefix", label: "Go-to prefix (gg = first, {n}gg = number n)", key: "g" },
       { group: "Moving", name: "jumpBottom", label: "Last timestamp ({n}G = number n)", key: "G" },
       { group: "Moving", name: "first", label: "First timestamp (0 works too)", key: "^" },
@@ -176,6 +176,7 @@
       { group: "Moving", name: "pageUp", label: "Up half a list", key: "Ctrl+U" },
       { group: "Playing", name: "play", label: "Play / pause (same as Enter) — the menu stays open; picks the colour in a picker", key: "Space" },
       { group: "Playing", name: "toggleView", label: "Switch between the list and the timeline", key: "Tab" },
+      { group: "Moving", name: "timelineMoves", label: "Timeline: switch how h/l move — along the lane, by starts (s), or right by starts and left by ends (e)", key: "s" },
       { group: "Editing", name: "relabel", label: "Label the timestamp (or change its label)", key: "r" },
       { group: "Editing", name: "linkLabel", label: "Link the label to the timestamp's colour — every timestamp labelled the same gets it (again: unlink)", key: "m" },
       { group: "Editing", name: "delete", label: "Delete prefix (dd, d{n}j, dk, dh, dl, dgg, dG)", key: "d" },

@@ -21,12 +21,13 @@
   //   list      rows, j/k like tabs and bookmarks mode
   //   timeline  a line across the screen with each timestamp on it — a dot,
   //             or two dots and the line between them for a section, in its
-  //             colour; h/l go from one to the next
+  //             colour; h/l go left / right along the lane you're on,
+  //             j/k down / up a lane, to the one closest to where you are
   //
   // Default keys (all rebindable: picker-keymap.js's "stamps" set,
   // keybindings.html or ? here):
   //
-  //   j/k (list) · h/l (timeline; j/k work there too) · {n} counts
+  //   j/k (list) · h/l along a lane, j/k lane down/up (timeline) · {n} counts
   //   gg/G · {n}gg/{n}G · ^/0 first · $ last · Ctrl+d/u half a list
   //   moving goes straight to that frame (paused, unless you've set it
   //   playing from here — then it plays on from there)
@@ -42,6 +43,11 @@
   //   you played it from here
   //
   // Every hint shown names the key bound right now (K()), not the default.
+  //
+  // The menu also runs page sections (page-sections.js, page-nav's g S):
+  // open() takes a target — the video by default (videoTarget()), or
+  // page-nav.js's page target — so the list, the timeline (a map of the
+  // page there), labels, colours, filter, delete and undo are shared.
   //
   // Loaded as a content script (manifest + background.js's executeScript
   // backstop — hence the guard) and by background.js.
@@ -90,6 +96,13 @@
   const SECTION_END_PAUSE_KEY = "vimscopeStampSectionEndPause";
   // The view the menu opens in: the last one used.
   const VIEW_KEY = "vimscopeStampsView";
+  // How h/l move on the timeline (s in the menu cycles; options page too):
+  //   lanes     along the lane you're on (j/k change lane)
+  //   starts    to the next / previous start, whatever lane it's on
+  //   startEnd  l to the next start, h to the previous end
+  const MOVES_KEY = "vimscopeTimelineMoves";
+  const MOVES = ["lanes", "starts", "startEnd"];
+  const MOVES_TEXT = { lanes: "along the lane you're on", starts: "by where each starts (s)", startEnd: "right by starts (s), left by ends (e)" };
   // The p grid: which layer each of its 16 spots was left on.
   const GRID_LAYERS_KEY = "vimscopeStampGridLayers";
 
@@ -212,6 +225,13 @@
 
   const byTime = (a, b) => a.start - b.start || (a.end ?? a.start) - (b.end ?? b.start) || String(a.id).localeCompare(String(b.id));
 
+  // Dark or light text, whichever reads on a colour.
+  function readableOn(hex) {
+    const n = parseInt(String(hex || "#ffffff").slice(1), 16);
+    const lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+    return lum > 0.55 ? "#1e1e2e" : "#ffffff";
+  }
+
   // Timeline rows: each stamp gets the lowest lane where it doesn't touch
   // another (minGap: seconds a dot takes up). → Map(stamp → lane)
   function assignLanes(stamps, minGap) {
@@ -258,7 +278,7 @@
     return { h: (h * 60 + 360) % 360, s: max ? d / max : 0, v: max };
   }
 
-  const helpers = { HASH_KEY, FOLDER_NAME, PALETTE, NAMED_PALETTE, LAYERS, layerOf, GRID_LAYERS_KEY, DEFAULT_COLOR, DEFAULT_COLOR_KEY, VIEW_KEY, LABEL_COLORS_KEY, SECTION_END_NOTE_KEY, SECTION_END_PAUSE_KEY, linkedColor, hsvToHex, hexToHsv, fmtTime, videoKey, videoPageUrl, parseStamp, stampUrl, stampTitle, timeText, labelFromTitle, toHex, assignLanes, byTime };
+  const helpers = { HASH_KEY, FOLDER_NAME, PALETTE, NAMED_PALETTE, LAYERS, layerOf, GRID_LAYERS_KEY, DEFAULT_COLOR, DEFAULT_COLOR_KEY, VIEW_KEY, MOVES_KEY, MOVES, LABEL_COLORS_KEY, SECTION_END_NOTE_KEY, SECTION_END_PAUSE_KEY, linkedColor, hsvToHex, hexToHsv, fmtTime, videoKey, videoPageUrl, parseStamp, stampUrl, stampTitle, timeText, labelFromTitle, toHex, assignLanes, byTime };
 
   // background.js loads this file too — it has no page.
   if (typeof document === "undefined") {
@@ -304,6 +324,8 @@
     .axis { position: absolute; left: 0; right: 0; height: 2px; background: #585b70; border-radius: 1px; }
     .seg { position: absolute; height: 4px; border-radius: 2px; transform: translateY(-1px); }
     .pt { position: absolute; width: 10px; height: 10px; border-radius: 50%; transform: translate(-50%, -50%); margin-top: 1px; }
+    .pt { font: bold 8px/10px ui-monospace, "SF Mono", Menlo, Consolas, monospace; text-align: center; color: #1e1e2e; }
+    .pt.cur { font-size: 11px; line-height: 16px; }
     .pt.cur { width: 16px; height: 16px; box-shadow: 0 0 0 2px #1e1e2e, 0 0 0 4px #ffffff; z-index: 2; }
     .seg.cur { height: 6px; transform: translateY(-2px); box-shadow: 0 0 0 1px #ffffff; z-index: 1; }
     .pt.dim, .seg.dim { opacity: 0.25; }
@@ -350,7 +372,7 @@
   }
 
   const RELATIVE_NUMBER_COLOR_KEY = "vimscopeRelativeNumberColor";
-  const settings = { relColor: "#f38ba8", view: "list", translate: null, keymap: null, links: {}, gridLayers: new Array(16).fill(0) };
+  const settings = { relColor: "#f38ba8", view: "list", translate: null, keymap: null, links: {}, moves: "lanes", gridLayers: new Array(16).fill(0) };
   const cleanLayers = (v) => (Array.isArray(v) && v.length === 16 && v.every((x) => Number.isInteger(x) && x >= 0 && x < LAYERS.length) ? v.slice() : null);
   async function loadKeys() {
     if (!pk()) return;
@@ -359,7 +381,8 @@
     settings.translate = pk().createTranslator("stamps", keymap, order);
   }
   try {
-    chrome.storage.local.get([RELATIVE_NUMBER_COLOR_KEY, VIEW_KEY, LABEL_COLORS_KEY, GRID_LAYERS_KEY]).then((r) => {
+    chrome.storage.local.get([RELATIVE_NUMBER_COLOR_KEY, VIEW_KEY, MOVES_KEY, LABEL_COLORS_KEY, GRID_LAYERS_KEY]).then((r) => {
+      if (MOVES.includes(r[MOVES_KEY])) settings.moves = r[MOVES_KEY];
       settings.gridLayers = cleanLayers(r[GRID_LAYERS_KEY]) || settings.gridLayers;
       if (r[RELATIVE_NUMBER_COLOR_KEY]) settings.relColor = r[RELATIVE_NUMBER_COLOR_KEY];
       if (r[VIEW_KEY] === "timeline" || r[VIEW_KEY] === "list") settings.view = r[VIEW_KEY];
@@ -369,6 +392,7 @@
     chrome.storage.onChanged?.addListener((changes, area) => {
       if (area !== "local") return;
       if (changes[RELATIVE_NUMBER_COLOR_KEY]) settings.relColor = changes[RELATIVE_NUMBER_COLOR_KEY].newValue || "#f38ba8";
+      if (changes[MOVES_KEY]) settings.moves = MOVES.includes(changes[MOVES_KEY].newValue) ? changes[MOVES_KEY].newValue : "lanes";
       if (changes[LABEL_COLORS_KEY]) settings.links = changes[LABEL_COLORS_KEY].newValue || {};
       if (pk() && changes[pk().KEYMAP_KEY]) loadKeys().catch(() => {});
     });
@@ -421,7 +445,117 @@
     return toastHost;
   }
 
+  // What the menu works on. The video (below) is the default; page-nav.js
+  // passes a page target for page sections (sections of a page you vim
+  // through), with the same shape:
+  //   noun { title, one, many, of, line, lineTag, move, empty(pageKeys) }
+  //   now()            where it is now (seconds / page px)
+  //   extent(all)      the timeline's length
+  //   posText(st), lenText(st), tick(pos), ticks(extent)
+  //   order?(a, b)     the list's order (default: byTime)
+  //   lineSpan?(st)    where it sits on the timeline (default: start / end)
+  //   playhead()       a position to mark on the timeline, or null
+  //   preview(st, s)   moving onto one (s: the menu's state; sets s.moved)
+  //   activate(st, s)  Enter / Space → true when that's the menu done
+  //   playing(), playTag()  a "▶ PLAYING" tag in the head
+  //   activateHelp(s), backHint(s)  footer hints
+  //   listen(cb) / unlisten(cb), restore(s) on q / Esc
+  function videoTarget(video, opts) {
+    const duration = (all) => {
+      const d = video && video.duration;
+      if (Number.isFinite(d) && d > 0) return d;
+      const last = Math.max(0, ...all.map((st) => st.end ?? st.start));
+      return Math.max(60, last * 1.05);
+    };
+    const playingNow = () => !!(video && !video.paused && !video.ended);
+    const original = video ? { time: video.currentTime, paused: video.paused } : null;
+    return {
+      noun: {
+        title: "Timestamps",
+        one: "timestamp",
+        many: "timestamps",
+        of: opts.title || "this video",
+        line: "timeline",
+        lineTag: "TIMELINE",
+        move: "go to the frame",
+        empty: (pk_) => `No timestamps for this video yet — ${pk_.addTimestamp} saves one, ${pk_.addSection} a section (start, then end)`
+      },
+      now: () => (video ? video.currentTime : 0),
+      extent: duration,
+      posText: (st) => timeText(st),
+      lenText: (st) => (st.end != null ? `(${fmtTime(st.end - st.start)})` : ""),
+      tick: (t) => fmtTime(t),
+      ticks(dur) {
+        const steps = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+        const step = steps.find((x) => dur / x <= 10) || 7200;
+        const out = [];
+        for (let t = 0; t < dur - step * 0.4; t += step) out.push(t);
+        out.push(dur);
+        return out;
+      },
+      playhead: () => (video ? video.currentTime : null),
+      // Moving onto a timestamp shows its first frame — paused, unless it
+      // was set playing from here, then it plays on from there.
+      preview(st, s) {
+        if (!st || !video) return;
+        s.moved = true;
+        try {
+          if (!s.playing) video.pause();
+          video.currentTime = st.start;
+        } catch {}
+      },
+      // Enter / Space: play or pause, and the menu stays open.
+      activate(st, s) {
+        if (!video) return false;
+        try {
+          if (playingNow()) {
+            video.pause();
+            s.playing = false;
+          } else {
+            // Not yet at a timestamp (nothing moved): start from this one.
+            if (st && !s.moved) {
+              video.currentTime = st.start;
+              s.moved = true;
+            }
+            s.playing = true;
+            s.playedHere = true;
+            const p = video.play();
+            if (p && p.catch) p.catch(() => {});
+          }
+        } catch {}
+        return false;
+      },
+      playing: playingNow,
+      playTag: () => `▶ PLAYING · Enter/${K("play")} pauses`,
+      activateHelp: () => `Enter/${K("play")} ${playingNow() ? "pause" : "play"}`,
+      backHint: (s) => (s.moved && !s.playedHere ? "back" : "close"),
+      listen(cb) {
+        video?.addEventListener("seeked", cb);
+        video?.addEventListener("play", cb);
+        video?.addEventListener("pause", cb);
+      },
+      unlisten(cb) {
+        video?.removeEventListener("seeked", cb);
+        video?.removeEventListener("play", cb);
+        video?.removeEventListener("pause", cb);
+      },
+      // q / Esc: the video goes back to where it was (and plays on if it
+      // was) — unless it was played from here, then it's left where it is.
+      restore(s) {
+        if (!video || !original || !s.moved || s.playedHere) return;
+        try {
+          video.currentTime = original.time;
+          if (!original.paused) {
+            const p = video.play();
+            if (p && p.catch) p.catch(() => {});
+          }
+        } catch {}
+      }
+    };
+  }
+
   // opts: {
+  //   target?: what it works on (see videoTarget(); default the video),
   //   video: the <video>/<audio>, title: the video's name,
   //   stamps: [{ id, start, end, color, label }],
   //   view?: "list" | "timeline" (default: the last used),
@@ -429,10 +563,14 @@
   //   remove([stamps]) → Promise<restore info>,
   //   restore(info) → Promise<[stamps]> (new ids),
   //   pageKeys?: { addTimestamp, addSection } (the page's live keys, for the empty hint),
-  //   openKeys(), onClose()
+  //   openKeys(), onClose(),
+  //   pickColorFor?: { id, fallback, onDone(color, how) } — a stamp just made:
+  //     opens on it with the colour grid up; Enter/a click picks, Esc/q
+  //     takes fallback ("how": "picked" | "fallback"); then it closes
   // }
   function open(opts) {
-    const video = opts.video;
+    const T = opts.target || videoTarget(opts.video, opts);
+    const N = T.noun;
     const host = document.createElement("div");
     host.id = "vimscope-stamps-host";
     host.style.cssText = "all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;";
@@ -455,7 +593,7 @@
 
     const s = {
       closed: false,
-      all: opts.stamps.slice().sort(byTime),
+      all: opts.stamps.slice().sort(T.order || byTime),
       view: opts.view === "timeline" || opts.view === "list" ? opts.view : settings.view,
       cursor: 0,
       top: 0,
@@ -467,10 +605,7 @@
       opCount: "",
       deleted: [], // groups of { stamps, info }, most recent last
       note: "",
-      // Where the video was when the menu opened; q/Esc puts it back
-      // unless it was set playing from here.
-      original: video ? { time: video.currentTime, paused: video.paused } : null,
-      moved: false,
+      moved: false, // moved onto one (the target's preview ran)
       playing: false, // playing from the menu: moving keeps it playing
       playedHere: false // ever played from the menu: q/Esc leave it be
     };
@@ -487,15 +622,10 @@
       if (Number.isFinite(maxH) && panel.offsetHeight) return Math.max(3, Math.floor((maxH - chrome_ - 8) / ROW_PX));
       return 8;
     };
-    const duration = () => {
-      const d = video && video.duration;
-      if (Number.isFinite(d) && d > 0) return d;
-      const last = Math.max(0, ...s.all.map((st) => st.end ?? st.start));
-      return Math.max(60, last * 1.05);
-    };
+    const duration = () => T.extent(s.all);
     // The colour shown for a stamp: the picker's choice while it's open.
     const colorOf = (st) => (s.picker && s.picker.stamp === st ? s.picker.color : st.color) || DEFAULT_COLOR;
-    const isPlaying = () => !!video && !video.paused && !video.ended;
+    const isPlaying = () => T.playing();
 
     // --- painting --------------------------------------------------------
     function paint() {
@@ -508,20 +638,20 @@
       head.textContent = "";
       const title = document.createElement("span");
       title.className = "title";
-      title.textContent = "Timestamps";
+      title.textContent = N.title;
       const sub = document.createElement("span");
       sub.className = "sub";
       const shown = list.length === s.all.length ? `${s.all.length}` : `${list.length} of ${s.all.length}`;
-      sub.textContent = ` — ${opts.title || "this video"} · ${shown}`;
+      sub.textContent = ` — ${N.of} · ${shown}`;
       head.append(title, sub);
       const tag = document.createElement("span");
       tag.className = "tag";
-      tag.textContent = s.view === "timeline" ? `TIMELINE · ${K("toggleView")} for list` : `LIST · ${K("toggleView")} for timeline`;
+      tag.textContent = s.view === "timeline" ? `${N.lineTag} · ${K("toggleView")} for list` : `LIST · ${K("toggleView")} for ${N.line}`;
       head.append(tag);
       if (isPlaying()) {
         const play = document.createElement("span");
         play.className = "tag play";
-        play.textContent = `▶ PLAYING · Enter/${K("play")} pauses`;
+        play.textContent = T.playTag();
         head.append(play);
       }
 
@@ -554,10 +684,10 @@
         dot.style.background = colorOf(st);
         const tm = document.createElement("span");
         tm.className = "tm";
-        tm.textContent = timeText(st);
+        tm.textContent = T.posText(st);
         const len = document.createElement("span");
         len.className = "len";
-        len.textContent = st.end != null ? `(${fmtTime(st.end - st.start)})` : "";
+        len.textContent = T.lenText(st);
         const lb = document.createElement("span");
         lb.className = "lb" + (st.label ? "" : " none");
         lb.textContent = st.label || "no label";
@@ -576,10 +706,83 @@
       const empty = document.createElement("div");
       empty.className = "empty";
       const pk_ = opts.pageKeys || { addTimestamp: "g t", addSection: "g r" };
-      empty.textContent = s.all.length
-        ? "No timestamps match"
-        : `No timestamps for this video yet — ${pk_.addTimestamp} saves one, ${pk_.addSection} a section (start, then end)`;
+      empty.textContent = s.all.length ? `No ${N.many} match` : N.empty(pk_);
       return empty;
+    }
+
+    // The timeline's layout: where each sits on the line (its start / end,
+    // or the target's lineSpan() — page sections: the percentages they were
+    // saved with) and its lane (0 the bottom one; overlapping ones stack up).
+    function timelineLayout() {
+      const dur = duration();
+      // A dot takes up ~10px; that's how close two can be before they go
+      // on separate lanes.
+      const widthPx = Math.max(200, innerWidth - 70);
+      const spanOf = new Map(s.all.map((st) => [st, T.lineSpan ? { id: st.id, ...T.lineSpan(st) } : st]));
+      const spanLanes = assignLanes([...spanOf.values()], (14 / widthPx) * dur);
+      const lanes = new Map(s.all.map((st) => [st, spanLanes.get(spanOf.get(st))]));
+      return { spanOf, lanes };
+    }
+
+    // Timeline moves: h/l along the lane you're on (to the next one left /
+    // right on it), j/k down / up to the nearest lane that has any, onto
+    // the one there closest to where you are. n times. → index or null.
+    function timelineMove(dir, n) {
+      const list = visible();
+      const cur = current();
+      if (!cur) return null;
+      const { spanOf, lanes } = timelineLayout();
+      const mid = (st) => {
+        const sp = spanOf.get(st);
+        return sp.end != null ? (sp.start + sp.end) / 2 : sp.start;
+      };
+      let at = cur;
+      for (let i = 0; i < n; i++) {
+        const lane = lanes.get(at);
+        let next = null;
+        if ((dir === "left" || dir === "right") && settings.moves !== "lanes") {
+          // By nodes, any lane: starts both ways, or (startEnd) ends going
+          // left. Ties go by list order.
+          const byEnd = dir === "left" && settings.moves === "startEnd";
+          const node = (st) => {
+            const sp = spanOf.get(st);
+            return byEnd && sp.end != null ? sp.end : sp.start;
+          };
+          const here = node(at);
+          const idx = list.indexOf(at);
+          const side = list.filter((st) => {
+            if (st === at) return false;
+            const v = node(st);
+            return dir === "right" ? v > here || (v === here && list.indexOf(st) > idx) : v < here || (v === here && list.indexOf(st) < idx);
+          });
+          side.sort((x, y) => Math.abs(node(x) - here) - Math.abs(node(y) - here) || (dir === "right" ? list.indexOf(x) - list.indexOf(y) : list.indexOf(y) - list.indexOf(x)));
+          next = side[0] || null;
+        } else if (dir === "left" || dir === "right") {
+          const here = spanOf.get(at).start;
+          const same = list.filter((st) => st !== at && lanes.get(st) === lane);
+          const side = same.filter((st) => (dir === "right" ? spanOf.get(st).start > here || (spanOf.get(st).start === here && list.indexOf(st) > list.indexOf(at)) : spanOf.get(st).start < here || (spanOf.get(st).start === here && list.indexOf(st) < list.indexOf(at))));
+          side.sort((x, y) => Math.abs(spanOf.get(x).start - here) - Math.abs(spanOf.get(y).start - here));
+          next = side[0] || null;
+        } else {
+          const step = dir === "up" ? 1 : -1;
+          const m = mid(at);
+          const lanesThere = [...new Set(list.map((st) => lanes.get(st)))].filter((l) => (step > 0 ? l > lane : l < lane));
+          if (lanesThere.length) {
+            const to = step > 0 ? Math.min(...lanesThere) : Math.max(...lanesThere);
+            // Closest: overlapping where you are first, then nearest middle.
+            const dist = (st) => {
+              const sp = spanOf.get(st);
+              const a = sp.start;
+              const b = sp.end != null ? sp.end : sp.start;
+              return m >= a && m <= b ? 0 : Math.min(Math.abs(m - a), Math.abs(m - b));
+            };
+            next = list.filter((st) => lanes.get(st) === to).sort((x, y) => dist(x) - dist(y) || Math.abs(mid(x) - m) - Math.abs(mid(y) - m))[0];
+          }
+        }
+        if (!next) break;
+        at = next;
+      }
+      return at === cur ? null : list.indexOf(at);
     }
 
     function paintTimeline(list) {
@@ -589,10 +792,7 @@
       const pct = (t) => `${Math.max(0, Math.min(100, (t / dur) * 100))}%`;
       const track = document.createElement("div");
       track.className = "track";
-      // A dot takes up ~10px; in seconds that's how close two can be
-      // before they go on separate lanes.
-      const widthPx = Math.max(200, innerWidth - 70);
-      const lanes = assignLanes(s.all, (14 / widthPx) * dur);
+      const { spanOf, lanes } = timelineLayout();
       const laneCount = Math.max(1, ...[...lanes.values()].map((l) => l + 1));
       const bubbleH = 26;
       const tracksH = laneCount * LANE_PX;
@@ -605,17 +805,12 @@
       track.append(axis);
 
       // Ticks under the line: 0, the end, and round steps between.
-      const steps = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
-      const step = steps.find((x) => dur / x <= 10) || 7200;
-      const ticks = [];
-      for (let t = 0; t < dur - step * 0.4; t += step) ticks.push(t);
-      ticks.push(dur);
-      for (const t of ticks) {
+      for (const t of T.ticks(dur)) {
         const tick = document.createElement("div");
         tick.className = "tick";
         tick.style.left = pct(t);
         tick.style.top = `${laneY(0) + 9}px`;
-        tick.textContent = fmtTime(t);
+        tick.textContent = T.tick(t);
         track.append(tick);
       }
 
@@ -626,18 +821,24 @@
         const color = colorOf(st);
         const dim = !shown.has(st) ? " dim" : "";
         const isCur = st === cur ? " cur" : "";
-        if (st.end != null) {
+        const sp = spanOf.get(st);
+        if (sp.end != null) {
           const seg = document.createElement("div");
           seg.className = "seg" + dim + isCur;
-          seg.style.left = pct(st.start);
-          seg.style.width = `calc(${pct(st.end)} - ${pct(st.start)})`;
+          seg.style.left = pct(sp.start);
+          seg.style.width = `calc(${pct(sp.end)} - ${pct(sp.start)})`;
           seg.style.top = `${y - 1}px`;
           seg.style.background = color;
           track.append(seg);
         }
-        for (const t of st.end != null ? [st.start, st.end] : [st.start]) {
+        for (const t of sp.end != null ? [sp.start, sp.end] : [sp.start]) {
           const pt = document.createElement("div");
           pt.className = "pt" + dim + isCur;
+          // What h/l go by, marked: s on starts, e on ends.
+          const isEnd = sp.end != null && t === sp.end && t !== sp.start;
+          if (!isEnd && settings.moves !== "lanes") pt.textContent = "s";
+          if (isEnd && settings.moves === "startEnd") pt.textContent = "e";
+          if (pt.textContent) pt.style.color = readableOn(color);
           pt.style.left = pct(t);
           pt.style.top = `${y}px`;
           pt.style.background = color;
@@ -645,10 +846,11 @@
         }
       }
 
-      if (video) {
+      const head_ = T.playhead();
+      if (head_ != null) {
         const ph = document.createElement("div");
         ph.className = "playhead";
-        ph.style.left = pct(video.currentTime);
+        ph.style.left = pct(head_);
         ph.style.top = `${bubbleH}px`;
         ph.style.height = `${tracksH}px`;
         track.append(ph);
@@ -659,9 +861,10 @@
         bubble.className = "bubble";
         const bt = document.createElement("span");
         bt.className = "bt";
-        bt.textContent = timeText(cur);
+        bt.textContent = T.posText(cur);
         bubble.append(bt, cur.label ? ` ${cur.label}` : "");
-        const mid = cur.end != null ? (cur.start + cur.end) / 2 : cur.start;
+        const cs = spanOf.get(cur);
+        const mid = cs.end != null ? (cs.start + cs.end) / 2 : cs.start;
         const frac = Math.max(0.08, Math.min(0.92, mid / dur));
         bubble.style.left = `${frac * 100}%`;
         bubble.style.top = "0px";
@@ -692,11 +895,12 @@
       }
       const help = document.createElement("span");
       help.className = "help";
-      const moves = s.view === "timeline" ? `${K("left")}/${K("right")}` : `${K("moveDown")}/${K("moveUp")}`;
       help.textContent = [
-        `${moves} go to the frame`,
-        `Enter/${K("play")} ${isPlaying() ? "pause" : "play"}`,
-        `${K("toggleView")} ${s.view === "timeline" ? "list" : "timeline"}`,
+        s.view === "timeline"
+          ? `${settings.moves === "lanes" ? `${K("left")}/${K("right")} along` : settings.moves === "starts" ? `${K("left")}/${K("right")} by starts` : `${K("right")} next start · ${K("left")} previous end`} · ${K("moveDown")}/${K("moveUp")} lane down/up · ${K("timelineMoves")} switch`
+          : `${K("moveDown")}/${K("moveUp")} ${N.move}`,
+        T.activateHelp(s),
+        `${K("toggleView")} ${s.view === "timeline" ? "list" : N.line}`,
         `${K("relabel")} label`,
         `${K("nextColor")}/${K("prevColor")} colour`,
         `${K("colorGrid")} colours`,
@@ -707,7 +911,7 @@
         `${K("delete")}${K("delete")} delete`,
         s.deleted.length ? `${K("undo")} undo` : "",
         `${K("keymapPanel")} keys`,
-        `${K("quit")} ${s.moved && !s.playedHere ? "back" : "close"}`
+        `${K("quit")} ${T.backHint(s)}`
       ]
         .filter(Boolean)
         .join(" · ");
@@ -835,7 +1039,7 @@
       if (p.kind === "grid") {
         const L = p.layers[p.index];
         const same = p.layers.every((x) => x === L);
-        title.textContent = `Pick a colour · ${same ? "all on " : ""}layer ${L + 1}/${LAYERS.length} ${LAYERS[L][0]}`;
+        title.textContent = `Pick a colour${p.fresh ? ` for the new ${N.one}` : ""} · ${same ? "all on " : ""}layer ${L + 1}/${LAYERS.length} ${LAYERS[L][0]}`;
       } else title.textContent = "Colour wheel";
       pop.append(title);
       if (p.kind === "grid") {
@@ -904,7 +1108,7 @@
       help.className = "phelp";
       help.textContent =
         p.kind === "grid"
-          ? `${K("left")}${K("moveDown")}${K("moveUp")}${K("right")} move · ${K("nextColor")}/${K("prevColor")} this spot's next/previous layer · ${K("allLayerNext")}/${K("allLayerPrev")} every spot to the next/previous layer ({n}${K("allLayerNext")}: all to layer n) · Enter/${K("play")} or a click picks · Esc/${K("quit")} cancels`
+          ? `${K("left")}${K("moveDown")}${K("moveUp")}${K("right")} move · ${K("nextColor")}/${K("prevColor")} this spot's next/previous layer · ${K("allLayerNext")}/${K("allLayerPrev")} every spot to the next/previous layer ({n}${K("allLayerNext")}: all to layer n) · Enter/${K("play")} or a click picks · Esc/${K("quit")} ${p.fresh ? opts.pickColorFor.escHelp || "keeps it" : "cancels"}`
           : `click, or ${K("left")}${K("moveDown")}${K("moveUp")}${K("right")} a pixel ({n} for more) · ${K("brighter")}/${K("darker")} brightness · Enter/${K("play")} or a double-click picks · Esc/${K("quit")} cancels`;
       pop.append(info, help);
     }
@@ -913,8 +1117,18 @@
       const p = s.picker;
       if (!p) return;
       s.picker = null;
+      if (p.fresh) return finishFresh(p, p.color, "picked");
       if (p.color === p.was) return flashNote("Colour unchanged");
       change(p.stamp, { color: p.color }, `Colour ${colorName(p.color)}`);
+    }
+
+    // The picker opened for a stamp just made (opts.pickColorFor): its
+    // colour saved, the menu closed, the caller told.
+    function finishFresh(p, color, how) {
+      const c = (color || p.was).toLowerCase();
+      if (c !== (p.stamp.color || "").toLowerCase()) change(p.stamp, { color: c }, `Colour ${colorName(c)}`);
+      close();
+      opts.pickColorFor.onDone?.(c, how);
     }
 
     function handlePickerKey(event, count) {
@@ -924,6 +1138,7 @@
       const n = count ? parseInt(count, 10) : 1;
       if (k === "Escape" || (plain && k === "q")) {
         s.picker = null;
+        if (p.fresh) return finishFresh(p, opts.pickColorFor.fallback, "fallback");
         return paint();
       }
       if (k === "Enter" || (plain && k === " ")) {
@@ -969,17 +1184,11 @@
       paint();
     }
 
-    // --- the video ---------------------------------------------------------
-    // Moving onto a timestamp shows its first frame — paused, unless it was
-    // set playing from here, then it plays on from there.
+    // --- the target (the video, or the page) -------------------------------
     function previewCurrent() {
       const st = current();
-      if (!st || !video || s.closed) return;
-      s.moved = true;
-      try {
-        if (!s.playing) video.pause();
-        video.currentTime = st.start;
-      } catch {}
+      if (!st || s.closed) return;
+      T.preview(st, s);
     }
 
     function moveTo(index) {
@@ -990,35 +1199,17 @@
       if (current() !== before || !s.moved) previewCurrent();
     }
 
-    // Enter / Space: play or pause, and the menu stays open.
+    // Enter / Space: the target's (video: play / pause and stay open;
+    // page: go there and close).
     function togglePlay() {
-      if (!video) return paint();
-      try {
-        if (isPlaying()) {
-          video.pause();
-          s.playing = false;
-        } else {
-          const st = current();
-          // Not yet at a timestamp (nothing moved): start from this one.
-          if (st && !s.moved) {
-            video.currentTime = st.start;
-            s.moved = true;
-          }
-          s.playing = true;
-          s.playedHere = true;
-          const p = video.play();
-          if (p && p.catch) p.catch(() => {});
-        }
-      } catch {}
+      if (T.activate(current(), s)) return finish();
       paint();
     }
 
     const onMedia = () => {
       if (!s.input) paint();
     };
-    video?.addEventListener("seeked", onMedia);
-    video?.addEventListener("play", onMedia);
-    video?.addEventListener("pause", onMedia);
+    T.listen(onMedia);
     const playTimer = setInterval(() => {
       if (isPlaying() && s.view === "timeline") onMedia();
     }, 1000);
@@ -1043,7 +1234,7 @@
 
     async function change(stamp, patch, note) {
       Object.assign(stamp, patch);
-      s.all.sort(byTime);
+      s.all.sort(T.order || byTime);
       keepCursor(stamp);
       flashNote(note);
       try {
@@ -1108,7 +1299,7 @@
       const group = { stamps: gone, info: null };
       s.deleted.push(group);
       s.cursor = lo;
-      s.note = gone.length === 1 ? `Deleted 1 timestamp — ${K("undo")} brings it back` : `Deleted ${gone.length} timestamps — ${K("undo")} brings them back`;
+      s.note = gone.length === 1 ? `Deleted 1 ${N.one} — ${K("undo")} brings it back` : `Deleted ${gone.length} ${N.many} — ${K("undo")} brings them back`;
       group.ready = Promise.resolve(opts.remove(gone)).then(
         (info) => (group.info = info),
         () => null
@@ -1128,9 +1319,9 @@
       } catch {}
       if (s.closed) return;
       s.all.push(...back);
-      s.all.sort(byTime);
+      s.all.sort(T.order || byTime);
       keepCursor(back[0]);
-      s.note = back.length === 1 ? "The timestamp is back" : `${back.length} timestamps are back`;
+      s.note = back.length === 1 ? `The ${N.one} is back` : `${back.length} ${N.many} are back`;
       paint();
       previewCurrent();
     }
@@ -1246,10 +1437,24 @@
       }
       const count = s.count;
       s.count = "";
+      if (s.view === "timeline" && !event.altKey && !event.metaKey && !ctrl) {
+        const dir = { h: "left", ArrowLeft: "left", l: "right", ArrowRight: "right", j: "down", ArrowDown: "down", k: "up", ArrowUp: "up" }[k];
+        if (dir) {
+          const to = timelineMove(dir, count ? parseInt(count, 10) : 1);
+          return to != null ? moveTo(to) : paint();
+        }
+      }
       const target = motionTarget(k, ctrl, count, false);
       if (target != null) return moveTo(target);
 
       if (k === "Enter" || (plain && k === " ") || (s.view === "list" && ((plain && k === "l") || k === "ArrowRight"))) return togglePlay();
+      if (plain && k === "s" && s.view === "timeline") {
+        settings.moves = MOVES[(MOVES.indexOf(settings.moves) + 1) % MOVES.length];
+        try {
+          chrome.storage.local.set({ [MOVES_KEY]: settings.moves }).catch(() => {});
+        } catch {}
+        return flashNote(`h/l: ${MOVES_TEXT[settings.moves]}`, 2500);
+      }
       if (k === "Tab" && !ctrl) {
         s.view = s.view === "list" ? "timeline" : "list";
         settings.view = s.view;
@@ -1283,32 +1488,21 @@
       s.closed = true;
       clearInterval(playTimer);
       clearTimeout(noteTimer);
-      video?.removeEventListener("seeked", onMedia);
-      video?.removeEventListener("play", onMedia);
-      video?.removeEventListener("pause", onMedia);
+      T.unlisten(onMedia);
       window.removeEventListener("resize", paint);
       host.remove();
       opts.onClose?.();
       return true;
     }
 
-    // q / Esc: the video goes back to where it was (and plays on if it
-    // was) — unless it was played from here, then it's left where it is.
+    // q / Esc: back to how it was (the target decides — see restore()).
     function close() {
       if (!finish()) return;
-      if (video && s.original && s.moved && !s.playedHere) {
-        try {
-          video.currentTime = s.original.time;
-          if (!s.original.paused) {
-            const p = video.play();
-            if (p && p.catch) p.catch(() => {});
-          }
-        } catch {}
-      }
+      T.restore(s);
     }
 
-    // Start on the last timestamp at or before where the video is.
-    const now = video ? video.currentTime : 0;
+    // Start on the last one at or before where the video / page is.
+    const now = T.now();
     const list = visible();
     let startAt = 0;
     list.forEach((st, i) => {
@@ -1317,6 +1511,16 @@
     s.cursor = startAt;
     paint();
     window.addEventListener("resize", paint);
+    if (opts.pickColorFor) {
+      const i = visible().findIndex((st) => String(st.id) === String(opts.pickColorFor.id));
+      if (i >= 0) {
+        s.cursor = i;
+        T.preview(visible()[i], s);
+        openPicker("grid");
+        s.picker.fresh = true;
+        paint();
+      }
+    }
 
     const handle = {
       handleKey,
@@ -1327,7 +1531,7 @@
         return s.view;
       },
       get rows() {
-        return visible().map((st) => `${timeText(st)} ${st.label || ""}`.trim());
+        return visible().map((st) => `${T.posText(st)} ${st.label || ""}`.trim());
       },
       get cursor() {
         return s.cursor;
@@ -1352,5 +1556,5 @@
     return handle;
   }
 
-  globalThis.VimscopeVideoStamps = { ...helpers, open, toast };
+  globalThis.VimscopeVideoStamps = { ...helpers, open, toast, videoTarget };
 })();

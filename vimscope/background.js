@@ -4,6 +4,8 @@ importScripts("custom-commands.js");
 importScripts("media-menu.js");
 // video-stamps.js — the video timestamp bookmarks' URL and title format.
 importScripts("video-stamps.js");
+// Page sections: the bookmark format (see that file).
+importScripts("page-sections.js");
 // github-sync.js — the GitHub backup of settings and bookmarks (its
 // schedules run here); the two keymap files are what it writes bindings from.
 importScripts("picker-keymap.js");
@@ -436,6 +438,152 @@ async function stampsMessage(message) {
           stamps.push(stampOf(node));
         }
         return { ok: true, stamps: stamps.filter(Boolean) };
+      }
+    }
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+  return { ok: false };
+}
+
+// ---------------------------------------------------------------------------
+// Page sections (page-sections.js, page-nav's g s / g S, the e menu's and
+// visual mode's S): bookmarks whose URL carries #vimscope-sec=…, kept like
+// timestamps — the bookmarks are the only copy; new ones go next to the
+// page's others, or else into Other bookmarks › Vimscope page sections ›
+// <page title>, which starts with a link to the page.
+
+function psecOf(node) {
+  const PS = globalThis.VimscopePageSections;
+  const p = PS.parseSection(node.url);
+  if (!p) return null;
+  return { id: node.id, parentId: node.parentId, index: node.index, url: node.url, title: node.title, a: p.a, b: p.b, color: p.color, label: PS.labelFromTitle(node.title) };
+}
+
+async function psecNodesFor(url) {
+  const PS = globalThis.VimscopePageSections;
+  const key = PS.pageKey(url);
+  const [root] = await chrome.bookmarks.getTree();
+  const out = [];
+  const walk = (n) => {
+    if (n.url) {
+      if (n.url.includes("#" + PS.HASH_KEY + "=") && PS.pageKey(n.url) === key) out.push(n);
+    } else (n.children || []).forEach(walk);
+  };
+  walk(root);
+  return out;
+}
+
+async function psecFolder(url, pageTitle) {
+  const PS = globalThis.VimscopePageSections;
+  const existing = await psecNodesFor(url);
+  if (existing.length) {
+    const counts = new Map();
+    for (const n of existing) counts.set(n.parentId, (counts.get(n.parentId) || 0) + 1);
+    const best = [...counts].sort((x, y) => y[1] - x[1])[0][0];
+    const [parent] = await chrome.bookmarks.get(best);
+    return { id: parent.id, name: parent.title };
+  }
+  const [root] = await chrome.bookmarks.getTree();
+  const roots = root.children || [];
+  const other = roots.find((r) => r.id === "2") || roots[1] || roots[0];
+  let top = (other.children || []).find((c) => !c.url && c.title === PS.FOLDER_NAME);
+  if (!top) top = await chrome.bookmarks.create({ parentId: other.id, title: PS.FOLDER_NAME });
+  const name = String(pageTitle || "Page").slice(0, 200);
+  const kids = await chrome.bookmarks.getChildren(top.id);
+  let folder = kids.find((c) => !c.url && c.title === name);
+  if (!folder) folder = await chrome.bookmarks.create({ parentId: top.id, title: name });
+  return { id: folder.id, name: folder.title };
+}
+
+// The link to the page at the top of its Vimscope page sections folder
+// (made if missing, moved back up if it isn't first) — only in
+// vimscope's own page folders.
+async function ensurePageLink(folderId, url) {
+  const PS = globalThis.VimscopePageSections;
+  try {
+    const [folder] = await chrome.bookmarks.get(String(folderId));
+    if (!folder || folder.url || !folder.parentId) return;
+    const [parent] = await chrome.bookmarks.get(folder.parentId);
+    if (!parent || parent.title !== PS.FOLDER_NAME) return;
+    const key = PS.pageKey(url);
+    const kids = await chrome.bookmarks.getChildren(folder.id);
+    const link = kids.find((n) => n.url && !PS.parseSection(n.url) && PS.pageKey(n.url) === key);
+    if (!link) await chrome.bookmarks.create({ parentId: folder.id, index: 0, title: folder.title, url: key });
+    else if (link.index !== 0) await chrome.bookmarks.move(link.id, { parentId: folder.id, index: 0 });
+  } catch {}
+}
+
+async function psecMessage(message) {
+  const PS = globalThis.VimscopePageSections;
+  const VS = globalThis.VimscopeVideoStamps;
+  try {
+    switch (message.type) {
+      case "vimscope:psec_get": {
+        const nodes = await psecNodesFor(message.url);
+        for (const parentId of new Set(nodes.map((n) => n.parentId))) await ensurePageLink(parentId, message.url);
+        const sections = (await psecNodesFor(message.url)).map(psecOf).filter(Boolean);
+        return { ok: true, sections };
+      }
+      case "vimscope:psec_add": {
+        const sec = { a: message.a, b: message.b || null, label: String(message.label || "").trim(), color: VS.toHex(message.color) || VS.DEFAULT_COLOR };
+        const url = PS.sectionUrl(message.url, sec);
+        const parsed = PS.parseSection(url);
+        if (!parsed) return { ok: false, error: "no place on the page" };
+        const folder = await psecFolder(message.url, message.pageTitle);
+        await ensurePageLink(folder.id, message.url);
+        // Kept in page order inside the folder: before the first one lower down.
+        const kids = await chrome.bookmarks.getChildren(folder.id);
+        const later = kids.find((n) => {
+          const p = n.url && PS.parseSection(n.url);
+          return p && p.a.pct > parsed.a.pct;
+        });
+        const node = await chrome.bookmarks.create({
+          parentId: folder.id,
+          ...(later ? { index: later.index } : {}),
+          title: PS.sectionTitle({ ...parsed, label: sec.label }),
+          url
+        });
+        return { ok: true, section: psecOf(node), folder: `${PS.FOLDER_NAME} › ${folder.name}` };
+      }
+      case "vimscope:psec_update": {
+        const [node] = await chrome.bookmarks.get(String(message.id));
+        const cur = psecOf(node);
+        if (!cur) return { ok: false, error: "not a page section any more" };
+        const next = {
+          a: cur.a,
+          b: cur.b,
+          label: "label" in message ? String(message.label || "").trim() : cur.label,
+          color: "color" in message ? VS.toHex(message.color) || cur.color : cur.color
+        };
+        await chrome.bookmarks.update(node.id, { title: PS.sectionTitle(next), url: PS.sectionUrl(node.url, next) });
+        return { ok: true };
+      }
+      case "vimscope:psec_remove": {
+        const items = [];
+        for (const id of message.ids || []) {
+          try {
+            const [node] = await chrome.bookmarks.get(String(id));
+            items.push({ parentId: node.parentId, index: node.index, title: node.title, url: node.url });
+            await chrome.bookmarks.remove(node.id);
+          } catch {}
+        }
+        return { ok: true, items };
+      }
+      case "vimscope:psec_restore": {
+        const sections = [];
+        for (const item of (message.items || []).slice().sort((a, b) => a.index - b.index)) {
+          let node;
+          try {
+            node = await chrome.bookmarks.create({ parentId: item.parentId, index: item.index, title: item.title, url: item.url });
+          } catch {
+            const folder = await psecFolder(item.url, "Page");
+            await ensurePageLink(folder.id, item.url);
+            node = await chrome.bookmarks.create({ parentId: folder.id, title: item.title, url: item.url });
+          }
+          sections.push(psecOf(node));
+        }
+        return { ok: true, sections: sections.filter(Boolean) };
       }
     }
   } catch (e) {
@@ -1432,6 +1580,13 @@ async function handleMessage(message, sender) {
     case "vimscope:stamps_remove":
     case "vimscope:stamps_restore":
       return stampsMessage(message);
+
+    case "vimscope:psec_get":
+    case "vimscope:psec_add":
+    case "vimscope:psec_update":
+    case "vimscope:psec_remove":
+    case "vimscope:psec_restore":
+      return psecMessage(message);
 
     case "vimscope:pause_other_media":
       return pauseOtherMedia(sender.tab?.id ?? null);
@@ -2579,7 +2734,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "settings-catalog.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "download-list.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "settings-catalog.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "download-list.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "page-sections.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
   try {
     await chrome.tabs.sendMessage(tabId, message);

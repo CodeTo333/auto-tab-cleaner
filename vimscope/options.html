@@ -993,6 +993,15 @@
     <span>Pause the video when a section ends</span>
   </label>
   <p class="hint">Only plain playback counts: jumping past a section's end doesn't.</p>
+  <label class="row">
+    <span>On the timeline (and the page sections map), <code>h</code> and <code>l</code> go:</span>
+    <select id="timeline-moves">
+      <option value="lanes">Left / right along the lane you're on (default)</option>
+      <option value="starts">To the next / previous start, any lane</option>
+      <option value="startEnd">l to the next start, h to the previous end</option>
+    </select>
+  </label>
+  <p class="hint"><code>j</code>/<code>k</code> go down / up a lane in all three. <code>s</code> in the menu switches between them; starts are marked <b>s</b> and ends <b>e</b> when <code>h</code>/<code>l</code> go by them.</p>
 
   <h3 style="margin: 14px 0 6px">Labels linked to colours</h3>
   <p class="hint">

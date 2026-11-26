@@ -688,7 +688,7 @@
     const source = opts.source || null;
     helpEl.textContent = source
       ? source.help || "/ search · q close"
-      : "Enter open · Space select link / click · Enter/d download selected · B bookmark · * select files · ⇧Enter/O new tab · y copy · / search · " +
+      : "Enter open · Space select link / click · Enter/d download selected · B bookmark · S section (start, end) · * select files · ⇧Enter/O new tab · y copy · / search · " +
         (opts.locked ? "" : "Tab filter · ") +
         "s media settings · z then l/m/b/i/t hide or show links/media/buttons/inputs/text · n/N next/prev · r rescan · . hide · HJKL dock · _ | full · = reset · a fit · p previews · q close";
     // The kinds, on or off (paintKinds()).
@@ -1532,6 +1532,16 @@
         const label = item.text || item.url || item.kind;
         close();
         return hand(item.el, label);
+      }
+      // S: a page section — this element its start, then S on another its
+      // end (page-nav.js's sectionElement(); the menu stays open between).
+      if (plain && k === "S") {
+        const item = current();
+        if (!item || !opts.sectionElement) return;
+        const step = opts.sectionElement(item.el);
+        if (step === "start") return notice("Section starts here — move to where it ends and S again (Esc on the page cancels)");
+        if (step === "done") return close();
+        return;
       }
       if (plain && k === "f") return focusCurrent();
       if (plain && k === "r") {

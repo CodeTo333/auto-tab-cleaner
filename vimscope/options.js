@@ -711,6 +711,11 @@ chrome.storage.local.get(["vimscopeStampSectionEndNote", "vimscopeStampSectionEn
 });
 stampEndNote.addEventListener("change", () => chrome.storage.local.set({ vimscopeStampSectionEndNote: stampEndNote.checked }));
 stampEndPause.addEventListener("change", () => chrome.storage.local.set({ vimscopeStampSectionEndPause: stampEndPause.checked }));
+const timelineMovesSelect = document.getElementById("timeline-moves");
+chrome.storage.local.get("vimscopeTimelineMoves").then((r) => {
+  timelineMovesSelect.value = ["lanes", "starts", "startEnd"].includes(r.vimscopeTimelineMoves) ? r.vimscopeTimelineMoves : "lanes";
+});
+timelineMovesSelect.addEventListener("change", () => chrome.storage.local.set({ vimscopeTimelineMoves: timelineMovesSelect.value }));
 // Labels linked to colours: { label (lower-case): "#rrggbb" }.
 const STAMP_LINKS_KEY = "vimscopeStampLabelColors";
 const stampLinksEl = document.getElementById("stamp-label-colors");
