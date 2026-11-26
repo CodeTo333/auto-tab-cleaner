@@ -5,7 +5,7 @@
   "description": "Vim-motion tab & bookmark picker, Telescope-style.",
   "background": { "service_worker": "background.js" },
   "host_permissions": ["<all_urls>"],
-  "permissions": ["tabs", "bookmarks", "storage", "favicon", "sessions", "history", "clipboardWrite", "clipboardRead", "offscreen", "scripting", "activeTab", "alarms", "downloads"],
+  "permissions": ["tabs", "bookmarks", "storage", "favicon", "sessions", "history", "clipboardWrite", "clipboardRead", "offscreen", "scripting", "activeTab", "alarms", "downloads", "system.cpu", "system.memory"],
   "commands": {
     "open-tab-scope": {
       "suggested_key": { "default": "Ctrl+Shift+K" },

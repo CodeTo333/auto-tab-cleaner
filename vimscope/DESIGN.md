@@ -1044,3 +1044,26 @@ User presses hotkey
   - Dots show `s` on starts (and on single moments) when not in `lanes` mode, and `e` on ends in `startEnd`. The letter is dark or light depending on the dot's colour (`readableOn`).
   - The list order is now a target hook, `T.order`. Page sections sort by saved start pct, then end pct, then id. Before, they sorted by live px, so an unloaded section resolved at its old px could land out of order. Video timestamps still use `byTime`.
   - Tests: timeline_lanes_test is now 12. It covers the s key cycling and saving, the marks in each mode, the by-starts and starts/ends sequences, and list order with a section not loaded in.
+
+- **Slow loading of Cached tabs (2026-11-26, at request).** "Slowly load the cached pages in the background when the PC isn't strained, about one every 10 seconds."
+  - Settings: `vimscopeSlowLoad` (off by default), `…Every` (10 s), `…MaxCpu` (50%) and `…MinFreeMem` (20%).
+  - CPU strain: `chrome.system.cpu.getInfo()` gives cumulative per-core `idle` and `total`. The tick diffs them against the previous tick, so the reading is the average over the whole interval, not a single moment. The first tick has nothing to compare with, so it only measures and checks again in 2 s. DevTools' per-process CPU (`chrome.processes`) is dev-channel only, so whole-system load is what's available.
+  - A tick waits when the CPU is over the limit, when free memory is under the floor, or when any non-placeholder tab is `loading`, including the one it loaded last. That last check paces it on a slow machine.
+  - Order: placeholders in the last-focused window first, by distance from that window's active tab, then the other windows.
+  - Muting: a tab it loads is muted unless you'd already muted it, and its id goes in session storage `vimscopeSlowLoadMuted`. Activating it unmutes it once.
+  - Lifetime: the timer is a `setTimeout` chain. The API calls on each tick keep the MV3 worker alive while there's work. With no placeholders left it stops. It restarts on `tabs.onCreated` of a lazy URL, on a settings change, at worker start, and from a once-a-minute alarm (`vimscope-slow-load`) that's only set while it's on.
+  - `vimscope:slow_load_status` feeds the options page's live line.
+  - Test: bg_slowload_test (17).
+
+- **Slow loading, gentler, and videos paused (2026-11-26, at request).** "It opened 3 YouTube tabs and the load average went to 9." The average-since-last-tick check let a heavy page's spike hide in a mostly quiet 10 s. YouTube also finishes `loading` quickly, then keeps its scripts busy.
+  - **Sampling:** the CPU is now sampled every 2 s, and the samples from the last 10 s are kept. A page loads only when all of them are under `maxCpu`, `every` seconds have passed since the last load, memory is OK, and nothing is loading. Loading a page clears the samples, so its own work has to settle for a full 10 s.
+  - **Defaults:** now 30 s and 25% (were 10 s and 50%).
+  - **Pausing:** `slowLoadPauseGuard` is injected with `scripting.executeScript` (all frames, `injectImmediately`) on each `loading`/`complete` of a tab in session `vimscopeSlowLoadPause`. While the tab is hidden it pauses media already playing and anything that fires `play`/`playing` (capture phase, since media events don't bubble). It stops guarding on the first `visibilitychange` to visible. Activating or closing the tab drops it from the list.
+  - The machine has 8 cores, so a load average of 9 is more than fully busy. Load average counts waiting processes too, not just CPU %.
+  - Test: bg_slowload_test (24) uses a fake clock, covering the quiet window, a spike blocking it, the 30 s gap, guard injection, and the guard in a fake page.
+
+- **Loader's pause guard, fixed (2026-11-26, at request).** "YouTube still autoplays, just muted." The guard stopped at the first `visibilitychange` to visible. Chrome defers autoplay in a never-shown tab until it's shown, so playback started right as the guard turned off, and only the mute held. Changes:
+  - The guard now lasts until the first trusted `pointerdown`/`keydown`/`touchstart` in the page.
+  - Besides the capture-phase `play`/`playing` listener, a 500 ms sweep pauses playing media. Every 6th sweep it walks shadow roots too, since `play` isn't composed. The sweep runs for 10 minutes at most.
+  - The tab stays in `vimscopeSlowLoadPause` until injected at `complete`, so switching to it mid-load still gets the guard into the real page. Activation no longer clears it.
+  - Tests: bg_slowload_test (28). guard_real_test (4) runs real autoplaying `<video>`s in headless Chrome: a control plays without the guard, and with it they're paused, paused again after `play()`, and paused inside a shadow root.

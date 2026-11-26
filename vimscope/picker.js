@@ -4318,7 +4318,9 @@ window.VimscopePicker = (function () {
           return;
         }
         setStatusOverride(
-          response.ok
+          response.ok && response.note
+            ? `:${cmd} — ${response.note}`
+            : response.ok
             ? `:${cmd} done (${response.ran} step${response.ran === 1 ? "" : "s"})`
             : `:${cmd} failed — ${response.error || "unknown error"}`
         );
@@ -6683,7 +6685,9 @@ window.VimscopePicker = (function () {
           folderNameInputEl.focus();
           return;
         }
-        showNote(response.ok
+        showNote(response.ok && response.note
+          ? `Vimscope — :${line} — ${response.note}`
+          : response.ok
           ? `Vimscope — :${line} done (${response.ran} step${response.ran === 1 ? "" : "s"})`
           : `Vimscope — :${line} failed — ${response.error || "unknown error"}`);
       });

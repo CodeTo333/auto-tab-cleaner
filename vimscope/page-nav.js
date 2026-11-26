@@ -1458,6 +1458,7 @@
       return;
     }
     if (!response.ok) showHud(response.error ? "Command failed — " + response.error : "Command failed");
+    else if (response.note) showHud(response.note);
   }
 
   function closeFindBar(keep) {

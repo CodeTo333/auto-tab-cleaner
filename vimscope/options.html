@@ -833,6 +833,34 @@
     the fallback to the same strategy as the default above to turn this off.
   </p>
 
+  <label>
+    <input type="checkbox" id="slow-load" />
+    <span>Slowly load Cached tabs in the background while the computer isn't busy</span>
+  </label>
+  <label class="row">
+    <span>One every</span>
+    <input type="number" id="slow-load-every" min="3" max="600" step="1" />
+    <span>seconds at most, once the CPU has stayed under</span>
+    <input type="number" id="slow-load-cpu" min="5" max="100" step="5" />
+    <span>% busy for 10 seconds, and at least</span>
+    <input type="number" id="slow-load-mem" min="0" max="90" step="5" />
+    <span>% of memory is free</span>
+  </label>
+  <p class="hint">
+    Off by default. Cached placeholders get loaded for real one at a time, so clicking into one
+    later is instant. vimscope checks the CPU every 2 seconds. It loads the next one only once
+    the CPU has stayed under the line for 10 seconds straight, the gap since the last one has
+    passed, enough memory is free, and no page is still loading. A page it just loaded starts
+    the 10 seconds over, so heavy pages like YouTube have to calm down first. It goes nearest
+    your tab first, in the window you're in, then the other windows. Video and audio in a page it
+    loads stay paused, YouTube's autoplay included, until you click or press a key in that page.
+    Defaults: at most one every 30 seconds, under 25% CPU, at least 20% memory free. To make it
+    gentler, raise the seconds or lower the %. <code>:autoload</code> pauses and resumes it for
+    this browser session (<code>:autoload pause</code>, <code>resume</code>,
+    <code>status</code>).
+    <span id="slow-load-status"></span>
+  </p>
+
   <hr />
 
   <label>

@@ -209,7 +209,11 @@
     { id: "openMode", type: "choice", key: "vimscopeOpenMode", def: "normal", options: OPEN_MODES, label: "Opening a folder's bookmarks: open them as" },
     { id: "openModeFallback", type: "choice", key: "vimscopeOpenModeFallback", def: "cached", options: OPEN_MODES, label: "…but for big folders, as" },
     { id: "openModeFallbackThreshold", type: "number", key: "vimscopeOpenModeFallbackThreshold", def: 7, min: 1, max: 100000, label: "…for folders with this many bookmarks or more" },
-    { id: "nameFolderWindows", type: "bool", key: "vimscopeNameFolderWindows", def: true, label: "Name a window opened from a folder (W) after the folder" }
+    { id: "nameFolderWindows", type: "bool", key: "vimscopeNameFolderWindows", def: true, label: "Name a window opened from a folder (W) after the folder" },
+    { id: "slowLoad", type: "bool", key: "vimscopeSlowLoad", def: false, label: "Slowly load Cached tabs in the background while the computer isn't busy" },
+    { id: "slowLoadEvery", type: "number", key: "vimscopeSlowLoadEvery", def: 30, min: 3, max: 600, unit: "s", label: "…one every" },
+    { id: "slowLoadMaxCpu", type: "number", key: "vimscopeSlowLoadMaxCpu", def: 25, min: 5, max: 100, unit: "%", label: "…only once the CPU has stayed under this (% busy) for 10 s" },
+    { id: "slowLoadMinFreeMem", type: "number", key: "vimscopeSlowLoadMinFreeMem", def: 20, min: 0, max: 90, unit: "%", label: "…and at least this much memory is free" }
   ]);
 
   // --- Page navigation -----------------------------------------------------

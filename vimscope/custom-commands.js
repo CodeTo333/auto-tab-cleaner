@@ -60,6 +60,7 @@
     { group: "Tabs", name: "play-pause", args: "", help: "Play or pause the video/audio in this tab" },
     { group: "Tabs", name: "pause-media", args: "", help: "Pause the video/audio in this tab" },
     { group: "Tabs", name: "pause-other-media", args: "", help: "Pause what's playing in every other tab, or resume them if nothing is" },
+    { group: "Reload & load", name: "autoload", args: "[pause|resume|toggle|status]", help: "Pause or resume the slow loader for Cached tabs (options page) for this browser session; no argument toggles it" },
     { group: "Tabs", name: "unload-others", args: "", help: "Unload (discard) every other tab in this window to free memory" },
     { group: "Bookmarks", name: "bookmark-window", args: "", help: "Bookmark every tab in this window (like tabs mode's b)" },
     { group: "Bookmarks", name: "bookmark-all-windows", args: "", help: "Bookmark every tab in every window (like Ctrl+B)" },
@@ -137,6 +138,11 @@
           else return { error: `${name}: "${w}" isn't a tab number (3, -1 for the last, or a range like 2-5)` };
         }
         return { args: [out] };
+      }
+      case "[pause|resume|toggle|status]": {
+        const what = (words[0] || "toggle").toLowerCase();
+        if (words.length > 1 || !["pause", "resume", "toggle", "status"].includes(what)) return { error: `${name} takes pause, resume, toggle or status (nothing: toggle)` };
+        return { args: [what] };
       }
       case "[everywhere]":
         if (words.length > 1 || (words.length && words[0] !== "everywhere")) return { error: `${name} takes nothing, or "everywhere" for every window` };

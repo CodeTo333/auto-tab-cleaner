@@ -711,6 +711,39 @@ chrome.storage.local.get(["vimscopeStampSectionEndNote", "vimscopeStampSectionEn
 });
 stampEndNote.addEventListener("change", () => chrome.storage.local.set({ vimscopeStampSectionEndNote: stampEndNote.checked }));
 stampEndPause.addEventListener("change", () => chrome.storage.local.set({ vimscopeStampSectionEndPause: stampEndPause.checked }));
+// Slow loading of Cached tabs (background.js).
+const slowLoadBox = document.getElementById("slow-load");
+const slowLoadFields = [
+  [document.getElementById("slow-load-every"), "vimscopeSlowLoadEvery", 30, 3, 600],
+  [document.getElementById("slow-load-cpu"), "vimscopeSlowLoadMaxCpu", 25, 5, 100],
+  [document.getElementById("slow-load-mem"), "vimscopeSlowLoadMinFreeMem", 20, 0, 90]
+];
+chrome.storage.local.get(["vimscopeSlowLoad", ...slowLoadFields.map((f) => f[1])]).then((r) => {
+  slowLoadBox.checked = r.vimscopeSlowLoad === true;
+  for (const [el, key, def] of slowLoadFields) el.value = Number.isFinite(Number(r[key])) && r[key] != null ? r[key] : def;
+});
+slowLoadBox.addEventListener("change", () => chrome.storage.local.set({ vimscopeSlowLoad: slowLoadBox.checked }));
+for (const [el, key, def, lo, hi] of slowLoadFields) {
+  el.addEventListener("change", () => {
+    const v = Math.round(Number(el.value));
+    const n = Number.isFinite(v) && el.value !== "" ? Math.min(hi, Math.max(lo, v)) : def;
+    el.value = n;
+    chrome.storage.local.set({ [key]: n });
+  });
+}
+// What it's doing now, while this page is open.
+const slowLoadStatus = document.getElementById("slow-load-status");
+async function paintSlowLoadStatus() {
+  try {
+    const r = await chrome.runtime.sendMessage({ type: "vimscope:slow_load_status" });
+    if (!r || !r.ok || !slowLoadBox.checked) return (slowLoadStatus.textContent = "");
+    const last = r.last ? ` Last check: ${r.last.did}${r.last.cpu != null ? ` (CPU ${Math.round(r.last.cpu * 100)}%` + (r.last.free != null ? `, ${Math.round(r.last.free * 100)}% memory free)` : ")") : ""}.` : "";
+    slowLoadStatus.textContent = ` Now: ${r.left} Cached tab${r.left === 1 ? "" : "s"} left.${last}`;
+  } catch {}
+}
+paintSlowLoadStatus();
+setInterval(paintSlowLoadStatus, 3000);
+
 const timelineMovesSelect = document.getElementById("timeline-moves");
 chrome.storage.local.get("vimscopeTimelineMoves").then((r) => {
   timelineMovesSelect.value = ["lanes", "starts", "startEnd"].includes(r.vimscopeTimelineMoves) ? r.vimscopeTimelineMoves : "lanes";

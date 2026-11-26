@@ -183,6 +183,313 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   if (target) chrome.tabs.update(activeInfo.tabId, { url: target });
 });
 
+// ---------------------------------------------------------------------------
+// Slow loading (options page, off by default): while the computer isn't
+// busy, cached placeholders are loaded for real in the background, one at
+// a time, every few seconds, so clicking into one later is instant.
+//
+// The CPU is sampled every 2 s (chrome.system.cpu: each core's busy and
+// idle time; the share that wasn't idle). A placeholder is loaded when:
+//   - it's been vimscopeSlowLoadEvery seconds (30) since the last one;
+//   - every sample in the last 10 s was under vimscopeSlowLoadMaxCpu (25%)
+//     — a page it just loaded starts that window over, so its own work
+//     (YouTube's scripts) has to die down first;
+//   - free memory, from chrome.system.memory — under the floor
+//     (vimscopeSlowLoadMinFreeMem, 20% of it free), it waits;
+//   - a page still loading in any tab (one it loaded, or anything else),
+//     it waits;
+//   - otherwise it loads one placeholder: in the window you're in first,
+//     the nearest to your tab, then the other windows.
+// In a page it loads, anything that starts playing — video or audio — is
+// paused until you play it yourself (see slowLoadPauseGuard). Not muted:
+// paused is enough, and muting would hide sound you later choose to play.
+// The slow-loader command (autoload pause / resume / toggle / status)
+// pauses it for this browser session (vimscopeSlowLoadPaused, session
+// storage) without turning the option off.
+// With no placeholders left it stops, and starts again when one is made.
+const SLOW_LOAD_KEY = "vimscopeSlowLoad";
+const SLOW_LOAD_EVERY_KEY = "vimscopeSlowLoadEvery";
+const SLOW_LOAD_CPU_KEY = "vimscopeSlowLoadMaxCpu";
+const SLOW_LOAD_MEM_KEY = "vimscopeSlowLoadMinFreeMem";
+const SLOW_LOAD_PAUSED_KEY = "vimscopeSlowLoadPaused"; // session: paused by the autoload command
+const SLOW_LOAD_ALARM = "vimscope-slow-load";
+const slowLoad = { timer: 0, prevCpu: null, last: null, samples: [], lastLoad: 0 };
+
+async function slowLoadSettings() {
+  const r = await chrome.storage.local.get([SLOW_LOAD_KEY, SLOW_LOAD_EVERY_KEY, SLOW_LOAD_CPU_KEY, SLOW_LOAD_MEM_KEY]);
+  const num = (v, def, lo, hi) => (Number.isFinite(Number(v)) && v !== "" && v != null ? Math.min(hi, Math.max(lo, Number(v))) : def);
+  return {
+    on: r[SLOW_LOAD_KEY] === true,
+    every: num(r[SLOW_LOAD_EVERY_KEY], 30, 3, 600),
+    maxCpu: num(r[SLOW_LOAD_CPU_KEY], 25, 5, 100),
+    minFreeMem: num(r[SLOW_LOAD_MEM_KEY], 20, 0, 90)
+  };
+}
+
+// The share (0–1) of CPU time that wasn't idle since the last call, or
+// null the first time (nothing to compare with yet) or without the API.
+async function cpuBusySinceLast() {
+  if (!chrome.system || !chrome.system.cpu) return null;
+  const info = await chrome.system.cpu.getInfo();
+  const sum = { idle: 0, total: 0 };
+  for (const p of info.processors || []) {
+    sum.idle += p.usage.idle;
+    sum.total += p.usage.total;
+  }
+  const prev = slowLoad.prevCpu;
+  slowLoad.prevCpu = sum;
+  if (!prev || sum.total <= prev.total) return null;
+  return Math.min(1, Math.max(0, 1 - (sum.idle - prev.idle) / (sum.total - prev.total)));
+}
+
+async function freeMemoryShare() {
+  if (!chrome.system || !chrome.system.memory) return null;
+  const m = await chrome.system.memory.getInfo();
+  return m.capacity > 0 ? m.availableCapacity / m.capacity : null;
+}
+
+function slowLoadSchedule(ms) {
+  if (slowLoad.timer) return;
+  slowLoad.timer = setTimeout(() => {
+    slowLoad.timer = 0;
+    slowLoadTick().catch(() => {});
+  }, ms);
+}
+
+// Starts it (after a moment) if it's on and isn't already going.
+async function slowLoadKick() {
+  const cfg = await slowLoadSettings();
+  if (!cfg.on) {
+    chrome.alarms.clear(SLOW_LOAD_ALARM).catch(() => {});
+    return;
+  }
+  // A once-a-minute backstop: the service worker can be stopped between
+  // ticks; the alarm wakes it and starts it again.
+  chrome.alarms.get(SLOW_LOAD_ALARM).then((a) => a || chrome.alarms.create(SLOW_LOAD_ALARM, { periodInMinutes: 1 }), () => {});
+  slowLoadSchedule(2000);
+}
+
+// The CPU is sampled every 2 s; a page is loaded only when it's been at
+// least `every` seconds since the last one AND every sample in the last
+// QUIET_MS was under the limit — "quiet for a while", not "the average
+// since last time was low", which a heavy page's spike could hide in.
+const SLOW_LOAD_SAMPLE_MS = 2000;
+const SLOW_LOAD_QUIET_MS = 10000;
+
+async function slowLoadPaused() {
+  const r = await chrome.storage.session.get(SLOW_LOAD_PAUSED_KEY).catch(() => ({}));
+  return r[SLOW_LOAD_PAUSED_KEY] === true;
+}
+
+// The autoload command: "pause" | "resume" | "toggle" | "status" → a line.
+async function slowLoadCommand(what) {
+  const cfg = await slowLoadSettings();
+  let paused = await slowLoadPaused();
+  if (what === "toggle") what = paused ? "resume" : "pause";
+  if (what === "pause" || what === "resume") {
+    paused = what === "pause";
+    await chrome.storage.session.set({ [SLOW_LOAD_PAUSED_KEY]: paused });
+    if (!paused) slowLoadKick().catch(() => {});
+  }
+  const left = (await chrome.tabs.query({})).filter((t) => t.url && t.url.startsWith(LAZY_TAB_URL_PREFIX)).length;
+  const state = !cfg.on ? "off (turn it on in the options page)" : paused ? "paused" : "on";
+  return `Autoloader ${state} · ${left} cached tab${left === 1 ? "" : "s"} left`;
+}
+
+async function slowLoadTick() {
+  const cfg = await slowLoadSettings();
+  if (!cfg.on) return;
+  if (await slowLoadPaused()) {
+    slowLoad.last = { at: Date.now(), did: "paused (autoload resume)" };
+    slowLoad.samples = [];
+    return; // stops; resume kicks it again
+  }
+  const tabs = await chrome.tabs.query({});
+  const lazy = tabs.filter((t) => t.url && t.url.startsWith(LAZY_TAB_URL_PREFIX) && !t.active);
+  if (!lazy.length) {
+    slowLoad.prevCpu = null;
+    slowLoad.samples = [];
+    slowLoad.last = { at: Date.now(), did: "nothing to load" };
+    return; // stops; a new placeholder (or the alarm) starts it again
+  }
+  const now = Date.now();
+  const busy = await cpuBusySinceLast().catch(() => null);
+  if (busy != null) slowLoad.samples = [...(slowLoad.samples || []), { at: now, busy }].filter((x) => now - x.at <= SLOW_LOAD_QUIET_MS);
+  const recent = slowLoad.samples || [];
+  const peak = recent.length ? Math.max(...recent.map((x) => x.busy)) : null;
+  const haveCpu = !!(chrome.system && chrome.system.cpu);
+  const free = await freeMemoryShare().catch(() => null);
+  const loading = tabs.some((t) => t.status === "loading" && !(t.url || "").startsWith(LAZY_TAB_URL_PREFIX));
+  const wait = slowLoad.lastLoad ? cfg.every * 1000 - (now - slowLoad.lastLoad) : 0;
+  let did;
+  if (haveCpu && recent.length < SLOW_LOAD_QUIET_MS / SLOW_LOAD_SAMPLE_MS - 1) did = "measuring";
+  else if (peak != null && peak * 100 > cfg.maxCpu) did = `waiting: CPU up to ${Math.round(peak * 100)}% in the last ${SLOW_LOAD_QUIET_MS / 1000} s`;
+  else if (free != null && free * 100 < cfg.minFreeMem) did = `waiting: ${Math.round(free * 100)}% memory free`;
+  else if (loading) did = "waiting: a page is still loading";
+  else if (wait > 0) did = `next in ${Math.ceil(wait / 1000)} s`;
+  else {
+    const [focused] = await chrome.windows.getLastFocused().then((w) => [w], () => [null]);
+    const activeIn = new Map(tabs.filter((t) => t.active).map((t) => [t.windowId, t.index]));
+    const score = (t) => (focused && t.windowId === focused.id ? 0 : 1e6) + Math.abs(t.index - (activeIn.get(t.windowId) ?? 0));
+    const next = lazy.slice().sort((x, y) => score(x) - score(y))[0];
+    const target = unwrapLazyUrl(next.url);
+    if (target && target !== next.url) {
+      await slowLoadMarkPausing(next.id);
+      if (!next.mutedInfo || !next.mutedInfo.muted) {
+        const m = await chrome.storage.session.get(SLOW_LOAD_TEMP_MUTE_KEY).catch(() => ({}));
+        await chrome.storage.session.set({ [SLOW_LOAD_TEMP_MUTE_KEY]: [...(m[SLOW_LOAD_TEMP_MUTE_KEY] || []).filter((id) => id !== next.id), next.id] });
+        await chrome.tabs.update(next.id, { muted: true }).catch(() => {});
+      }
+      await chrome.tabs.update(next.id, { url: target }).catch(() => {});
+      slowLoad.lastLoad = now;
+      // Its own load counts against the next one: the quiet window starts over.
+      slowLoad.samples = [];
+      did = `loaded ${target}`;
+    } else did = "skipped one";
+  }
+  slowLoad.last = { at: now, did, cpu: peak, free };
+  slowLoadSchedule(SLOW_LOAD_SAMPLE_MS);
+}
+
+// Videos in a page it loads stay paused until you play one yourself. A
+// guard injected as the page loads pauses anything that starts playing on
+// its own — YouTube's autoplay — until your first click, tap or key press
+// in that page. Not just while the tab is hidden: Chrome holds back
+// autoplay in a tab that's never been shown and starts it the moment you
+// switch to it, so a guard that stopped there let it play.
+const SLOW_LOAD_PAUSE_KEY = "vimscopeSlowLoadPause"; // session: tab ids to guard
+async function slowLoadMarkPausing(tabId) {
+  const r = await chrome.storage.session.get(SLOW_LOAD_PAUSE_KEY);
+  const ids = (r[SLOW_LOAD_PAUSE_KEY] || []).filter((id) => id !== tabId);
+  await chrome.storage.session.set({ [SLOW_LOAD_PAUSE_KEY]: [...ids, tabId] });
+}
+function slowLoadPauseGuard() {
+  if (window.__vimscopeSlowLoadGuard) return;
+  window.__vimscopeSlowLoadGuard = true;
+  const pause = (el) => {
+    try {
+      if (el && typeof el.pause === "function" && !el.paused) el.pause();
+    } catch {}
+  };
+  const onPlay = (e) => pause(e.target);
+  // Media events don't bubble, but they go through the capture phase —
+  // in this document; ones inside shadow roots are caught by the sweep.
+  document.addEventListener("play", onPlay, true);
+  document.addEventListener("playing", onPlay, true);
+  // Every half second: anything playing (and, every few sweeps, inside
+  // shadow roots too). For up to 10 minutes; the play listener stays.
+  const deep = (root, out) => {
+    for (const el of root.querySelectorAll("*")) {
+      if (el.tagName === "VIDEO" || el.tagName === "AUDIO") out.push(el);
+      if (el.shadowRoot) deep(el.shadowRoot, out);
+    }
+    return out;
+  };
+  let sweeps = 0;
+  const sweep = () => {
+    const list = sweeps++ % 6 === 0 ? deep(document, []) : document.querySelectorAll("video, audio");
+    list.forEach(pause);
+  };
+  sweep();
+  const timer = setInterval(sweep, 500);
+  const stopTimer = setTimeout(() => clearInterval(timer), 10 * 60 * 1000);
+  // Your first click, tap or key in the page: from then on, play is yours.
+  const off = (e) => {
+    if (!e.isTrusted) return;
+    clearInterval(timer);
+    clearTimeout(stopTimer);
+    document.removeEventListener("play", onPlay, true);
+    document.removeEventListener("playing", onPlay, true);
+    for (const t of ["pointerdown", "keydown", "touchstart"]) window.removeEventListener(t, off, true);
+  };
+  for (const t of ["pointerdown", "keydown", "touchstart"]) window.addEventListener(t, off, true);
+}
+// Stopping it before it starts: in the page's own world, play() itself
+// refuses (as Chrome's autoplay block does: a NotAllowedError, which
+// players like YouTube's handle by showing their play button) until your
+// first click, tap or key press there. Pausing on the play event alone
+// let a fraction of a second play — audible.
+function slowLoadBlockAutoplay() {
+  if (window.__vimscopeAutoplayBlock) return;
+  window.__vimscopeAutoplayBlock = true;
+  const proto = HTMLMediaElement.prototype;
+  const play = proto.play;
+  let yours = false;
+  const kinds = ["pointerdown", "keydown", "touchstart"];
+  const onYou = (e) => {
+    if (!e.isTrusted) return;
+    yours = true;
+    for (const t of kinds) window.removeEventListener(t, onYou, true);
+  };
+  for (const t of kinds) window.addEventListener(t, onYou, true);
+  proto.play = function () {
+    if (yours) return play.apply(this, arguments);
+    try {
+      this.pause();
+    } catch {}
+    return Promise.reject(new DOMException("vimscope: autoplay is held until you click or press a key in this page", "NotAllowedError"));
+  };
+}
+
+// Both guards into a frame (or all of them): the page-world play() block
+// and the pause-whatever-starts guard (for media with the autoplay
+// attribute, which plays without calling play()).
+async function slowLoadGuardFrames(target) {
+  await chrome.scripting.executeScript({ target, func: slowLoadBlockAutoplay, world: "MAIN", injectImmediately: true }).catch(() => {});
+  await chrome.scripting.executeScript({ target, func: slowLoadPauseGuard, injectImmediately: true }).catch(() => {});
+}
+
+// And as a backstop, muted while it loads: from the moment it's loaded
+// until 3 s after it's done, or until you go to it, whichever is first
+// (only if it wasn't muted already, so your own mute is never undone).
+const SLOW_LOAD_TEMP_MUTE_KEY = "vimscopeSlowLoadTempMute"; // session: tab ids
+async function slowLoadUnmute(tabId) {
+  const r = await chrome.storage.session.get(SLOW_LOAD_TEMP_MUTE_KEY).catch(() => ({}));
+  const ids = r[SLOW_LOAD_TEMP_MUTE_KEY] || [];
+  if (!ids.includes(tabId)) return;
+  await chrome.storage.session.set({ [SLOW_LOAD_TEMP_MUTE_KEY]: ids.filter((id) => id !== tabId) });
+  await chrome.tabs.update(tabId, { muted: false }).catch(() => {});
+}
+
+chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+  if (info.status !== "loading" && info.status !== "complete") return;
+  const r = await chrome.storage.session.get(SLOW_LOAD_PAUSE_KEY).catch(() => ({}));
+  const ids = r[SLOW_LOAD_PAUSE_KEY] || [];
+  if (!ids.includes(tabId)) return;
+  // The page's content script asks for them at document_start too
+  // (vimscope:slow_load_hello) — earliest; these are for frames and in
+  // case it didn't. At "loading" the new page may not be there yet (that
+  // injection can land in the placeholder and fail); at "complete" it is
+  // — then the tab is done with: the guards live in its page from there on.
+  await slowLoadGuardFrames({ tabId, allFrames: true });
+  if (info.status === "complete") {
+    const now = await chrome.storage.session.get(SLOW_LOAD_PAUSE_KEY).catch(() => ({}));
+    await chrome.storage.session.set({ [SLOW_LOAD_PAUSE_KEY]: (now[SLOW_LOAD_PAUSE_KEY] || []).filter((id) => id !== tabId) });
+    setTimeout(() => slowLoadUnmute(tabId).catch(() => {}), 3000);
+  }
+});
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  slowLoadUnmute(tabId).catch(() => {});
+});
+
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const tm = await chrome.storage.session.get(SLOW_LOAD_TEMP_MUTE_KEY).catch(() => ({}));
+  if ((tm[SLOW_LOAD_TEMP_MUTE_KEY] || []).includes(tabId)) await chrome.storage.session.set({ [SLOW_LOAD_TEMP_MUTE_KEY]: tm[SLOW_LOAD_TEMP_MUTE_KEY].filter((id) => id !== tabId) });
+  const g = await chrome.storage.session.get(SLOW_LOAD_PAUSE_KEY).catch(() => ({}));
+  if ((g[SLOW_LOAD_PAUSE_KEY] || []).includes(tabId)) await chrome.storage.session.set({ [SLOW_LOAD_PAUSE_KEY]: g[SLOW_LOAD_PAUSE_KEY].filter((id) => id !== tabId) });
+});
+// A placeholder made: starts it if it had stopped.
+chrome.tabs.onCreated.addListener((tab) => {
+  if ((tab.pendingUrl || tab.url || "").startsWith(LAZY_TAB_URL_PREFIX)) slowLoadKick().catch(() => {});
+});
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === SLOW_LOAD_ALARM) slowLoadKick().catch(() => {});
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && (changes[SLOW_LOAD_KEY] || changes[SLOW_LOAD_EVERY_KEY])) slowLoadKick().catch(() => {});
+});
+slowLoadKick().catch(() => {});
+
 // Shared by §8's "memory-saving" and "full-load-discard" strategies: waits
 // for a tab to reach a given chrome.tabs.onUpdated status before discarding
 // it, with a timeout fallback for tabs that never reach it. Deliberately
@@ -1581,6 +1888,22 @@ async function handleMessage(message, sender) {
     case "vimscope:stamps_restore":
       return stampsMessage(message);
 
+    case "vimscope:slow_load_hello": {
+      // A page starting to load (document_start) in a tab the slow loader
+      // just loaded: its guards, right now, before the page's own scripts.
+      const tabId = sender.tab && sender.tab.id;
+      if (tabId == null) return { ok: false };
+      const r = await chrome.storage.session.get(SLOW_LOAD_PAUSE_KEY).catch(() => ({}));
+      if (!(r[SLOW_LOAD_PAUSE_KEY] || []).includes(tabId)) return { ok: true, guarded: false };
+      await slowLoadGuardFrames({ tabId, frameIds: [sender.frameId || 0] });
+      return { ok: true, guarded: true };
+    }
+    case "vimscope:slow_load_status": {
+      // For the options page: what it last did, and how many are left.
+      const tabs = await chrome.tabs.query({});
+      const left = tabs.filter((t) => t.url && t.url.startsWith(LAZY_TAB_URL_PREFIX)).length;
+      return { ok: true, last: slowLoad.last, left, running: !!slowLoad.timer };
+    }
     case "vimscope:psec_get":
     case "vimscope:psec_add":
     case "vimscope:psec_update":
@@ -2178,6 +2501,8 @@ async function runCustomCommand(message, sender) {
     ctx = { windowId: tab?.windowId, tabId: tab?.id };
   }
   if (Array.isArray(message.selectedTabIds)) ctx.selectedTabIds = message.selectedTabIds.filter((id) => Number.isInteger(id));
+  // Lines steps have to say (autoload's state), shown where it was run.
+  ctx.notes = [];
   const byName = new Map(commands.map((c) => [c.name, c]));
   // reload-all / hard-reload-all / load-all can load a great many pages at
   // once: nothing runs until the caller has shown a warning and the user
@@ -2210,7 +2535,7 @@ async function runCustomCommand(message, sender) {
   } catch (err) {
     return { ok: false, error: err.message, ran };
   }
-  return { ok: true, ran };
+  return { ok: true, ran, note: ctx.notes.join(" · ") };
 }
 
 // The -all reload/load steps a line would run (through custom commands
@@ -2481,6 +2806,13 @@ async function runStep(step, ctx) {
     case "unmute":
       await chrome.tabs.update(cur.id, { muted: step.name === "mute" });
       return;
+    case "autoload": {
+      const what = String(a || "toggle").toLowerCase();
+      if (!["pause", "resume", "toggle", "status"].includes(what)) throw new Error("takes pause, resume, toggle or status");
+      const line = await slowLoadCommand(what);
+      if (ctx && ctx.notes) ctx.notes.push(line);
+      return line;
+    }
     case "mute-all":
     case "unmute-all":
       for (const t of await windowTabs()) await chrome.tabs.update(t.id, { muted: step.name === "mute-all" });

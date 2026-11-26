@@ -1,4 +1,16 @@
 (function () {
+  // The slow loader (background.js) pauses media in tabs it loads; asking
+  // as the page starts (document_start, before its own scripts) gets the
+  // guards in earliest. Only with that option on, so other pages don't
+  // wake the background for nothing.
+  if (window === window.top && /^https?:/.test(location.protocol)) {
+    try {
+      chrome.storage.local.get("vimscopeSlowLoad").then((r) => {
+        if (r && r.vimscopeSlowLoad === true) chrome.runtime.sendMessage({ type: "vimscope:slow_load_hello" }).catch(() => {});
+      }, () => {});
+    } catch {}
+  }
+
   // Experimental (branch: vimscope-content-script-experiment): persistent,
   // always-on listener for bare, unmodified keys, Vimium-style. This is what
   // requires the manifest's content_scripts entry (matches <all_urls>) —
