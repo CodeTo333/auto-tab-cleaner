@@ -1224,6 +1224,8 @@ window.VimscopePicker = (function () {
   // deleted rows. → (event) => true when it's such a repeat, to drop: a
   // repeat whose key + modifiers differ from the press that started it.
   // Also drops repeats of the operator keys (holding d isn't dd dd dd).
+  const MODIFIER_ONLY = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "OS", "Hyper", "Super"]);
+
   function makeRepeatGuard(keymaps) {
     let held = null;
     const token = (event) => (keymaps ? keymaps.tokenFromEvent(event) : `${event.ctrlKey}${event.altKey}${event.metaKey}${event.key}`);
@@ -4607,6 +4609,10 @@ window.VimscopePicker = (function () {
         keymapPanel.handleKey(event);
         return;
       }
+      // Shift, Ctrl, Alt or Meta on its own is half of a key (Shift, then
+      // G): never a key, so it mustn't cancel a waiting d / y / g / Z
+      // (dG, yG, d5G…) the way any other key does.
+      if (MODIFIER_ONLY.has(event.key)) return;
       if (donate && donate.handleKey(event)) return;
       if (repeatGuard(event, [K("cut"), K("yank")])) {
         event.preventDefault();
@@ -7636,6 +7642,10 @@ window.VimscopePicker = (function () {
         keymapPanel.handleKey(event);
         return;
       }
+      // Shift, Ctrl, Alt or Meta on its own is half of a key (Shift, then
+      // G): never a key, so it mustn't cancel a waiting d / y / g / Z
+      // (dG, yG, d5G…) the way any other key does.
+      if (MODIFIER_ONLY.has(event.key)) return;
       if (donate && donate.handleKey(event)) return;
       if (repeatGuard(event, [K("cut"), K("yank")])) {
         event.preventDefault();

@@ -1076,6 +1076,16 @@ User presses hotkey
   - Unloaded tabs: `serializeTab` adds `load` ("cached" for a lazy.html URL, "asleep" for discarded or `status: "unloaded"`, else "") and `target` (a cached tab's real URL). Rows get `.unloaded`, which dims the title and greys the favicon, plus a `.load-tag` (dashed for cached). The title and URL fall back to `target`, and the bottom strip names the state.
   - Tests: esc_always_test (8), with a fake site that swallows Escape and one that grabs focus back on blur. tabs_load_test (7).
 
+- **Autoload command, no muting, optional grey icons, Escape closes suggestions first, dG (2026-11-26, at request).**
+  - `:autoload [pause|resume|toggle|status]` (custom-commands.js step, its own arg kind). It sets session `vimscopeSlowLoadPaused`. A paused tick records "paused" and stops; resuming kicks it. The step's line goes in `ctx.notes`, `run_custom_command` returns it as `note`, and all three `:` lines (page, tabs mode, bookmarks mode) show it.
+  - The loader no longer mutes, since the pause guard already covers `<audio>` as well as `<video>`. `vimscopeSlowLoadMuted` and its unmute-on-activate listener are gone.
+  - `vimscopeDimUnloadedIcons` (off by default) adds `.dim-icon` to unloaded rows. The grey-favicon CSS now needs it; the tag and dim title stay either way.
+  - Escape with "always leaves" on: `openPopups(box)` snapshots what could be open, meaning the box's `aria-expanded`, `aria-controls`/`aria-owns` targets, ARIA listbox/menu/tooltip/dialog, `[aria-expanded=true]`, `[data-state=open]`, and suggest/autocomplete/typeahead/popover/mention/open-dropdown class names. Only shown elements count, not ones the box sits inside (except a dialog).
+    - Nothing open: the Escape is consumed and `leaveBox()` runs, with the blur hidden from the page and the 300 ms refocus undo.
+    - Something open: the site gets the Escape. 60 ms later (a timer, since frames don't run headless or hidden), if anything closed (`popupClosed`: gone or hidden, `aria-expanded` or `data-state` flipped, or an open/show class dropped), you stay. Otherwise `leaveBox()`.
+  - `dG` / `yG` were broken in both modes by real keyboards. Shift arrives as its own keydown first, the translator turns it into an unknown key, and an unknown key cancels the pending operator. Tests dispatched `G` alone, so they never saw it. Both `handleKey`s now return early on `MODIFIER_ONLY` keys (Shift, Control, Alt, Meta, AltGraph, CapsLock…).
+  - Tests: dG_test (5) and dG_bm_test (4), both sending a Shift keydown first and a held-Shift repeat. esc_always_test (12) adds an aria listbox, a menu that Escape doesn't close, and a class-named mention list. tabs_load_test (8) plus tabs_load_dim_test (1). bg_slowload_test (35).
+
 - **Unloaded-tab markers are settings (2026-11-26, at request).** `vimscopeUnloadedTag` (the cached/asleep tag), `vimscopeDimUnloadedTitles` (`.dim-title`) and `vimscopeDimUnloadedIcons` (`.dim-icon`) are all off by default and followed live in picker.js's `unloadedLook`. Rows still get `.unloaded`, and the bottom strip still names the state. Options, the `?` catalog and sync are updated. Tests: tabs_load_test (6), tabs_load_dim_test (2), tabs_load_dimtitle_test (1).
 
 - **Argument completion; autoplay stopped before it starts (2026-11-26, at request).**
