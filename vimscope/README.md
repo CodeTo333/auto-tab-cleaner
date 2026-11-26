@@ -115,6 +115,11 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 
 **Fixed a real bug during testing**: "Memory-saving" bulk-opened bookmarks were permanently stuck on `about:blank`, even after clicking into them. Discarding a tab immediately at creation time — before its navigation to the real URL had even committed — left Chrome with nothing real to preserve, so there was nothing to restore later either. Fixed by waiting for the tab to reach `chrome.tabs.onUpdated` status `"loading"` (navigation committed, page has actually started loading) before discarding, instead of discarding with zero wait — still cancels the load early, just not before it's begun.
 
+**Added — unloaded tabs in tabs mode.** A cached tab shows its real page's URL, not the placeholder's. The bottom strip says "cached, not loaded yet" or "asleep, reloads when you go to it" for the tab you're on. Three optional markers, each its own setting in Options next to the icon size, all off by default:
+- a tag before the title: **cached** (dashed) for a Cached placeholder that loads when you go to it, **asleep** (solid) for a tab unloaded by the browser or Memory-saving
+- a dimmer title
+- a greyed-out icon
+
 **Added — slow loading of Cached tabs** (options page, off by default): while the computer isn't busy, Cached placeholders get loaded for real in the background, one at a time, so clicking into one later is instant. vimscope checks the CPU every 2 seconds (`chrome.system.cpu`). It loads the next placeholder only when all of these hold:
 - the CPU has stayed under 25% busy for 10 seconds straight
 - at least 30 seconds have passed since the last one

@@ -2398,7 +2398,12 @@ function serializeTab(tab) {
     // last fetched it (picker open, or a refresh() after a mutation), same
     // as every other field here.
     audible: !!tab.audible,
-    muted: !!tab.mutedInfo?.muted
+    muted: !!tab.mutedInfo?.muted,
+    // Not loaded: "cached" — a lazy.html placeholder (its real page is in
+    // target, below); "asleep" — discarded by the browser or vimscope's
+    // memory-saving modes; "" — loaded.
+    load: (tab.url || "").startsWith(LAZY_TAB_URL_PREFIX) ? "cached" : tab.discarded || tab.status === "unloaded" ? "asleep" : "",
+    target: (tab.url || "").startsWith(LAZY_TAB_URL_PREFIX) ? unwrapLazyUrl(tab.url) : ""
   };
 }
 

@@ -5644,6 +5644,10 @@ window.VimscopePicker = (function () {
               if (tab.active) classes.push("current-tab");
               if (selectedIds.has(tab.id)) classes.push("selected");
               if (isMatch) classes.push("match");
+              // Not loaded: a cached placeholder, or asleep — dimmed, with a tag.
+              if (tab.load) classes.push("unloaded");
+              if (tab.load && unloadedLook.vimscopeDimUnloadedIcons) classes.push("dim-icon");
+              if (tab.load && unloadedLook.vimscopeDimUnloadedTitles) classes.push("dim-title");
 
               // Left blank here, filled in by updateRelativeNumbers() (viewport-
               // bounded) right after render — see bookmarks mode's renderRow for
@@ -5659,7 +5663,7 @@ window.VimscopePicker = (function () {
                 : "";
 
               const ranges = isMatch && matchRanges ? matchRanges.get(tab.id) : null;
-              const titleText = tab.title || tab.url;
+              const titleText = tab.title || tab.target || tab.url;
               const titleHtml = ranges
                 ? highlightRanges(titleText, tab.title ? ranges.title : ranges.url)
                 : escapeHtml(titleText);
@@ -5668,7 +5672,10 @@ window.VimscopePicker = (function () {
                 ? snippetHtml(hit)
                 : ranges
                 ? highlightRanges(tab.url, ranges.url)
-                : escapeHtml(tab.url);
+                : escapeHtml(tab.target || tab.url);
+              const loadHtml = tab.load && unloadedLook.vimscopeUnloadedTag
+                ? `<span class="load-tag ${tab.load}" title="${tab.load === "cached" ? "Cached: not loaded yet — loads when you go to it" : "Asleep: unloaded by the browser — reloads when you go to it"}">${tab.load}</span>`
+                : "";
 
               // Chrome's own tab-strip speaker icon — a plain inline SVG
               // (Material Design's "volume_up" glyph) rather than a
@@ -5689,6 +5696,7 @@ window.VimscopePicker = (function () {
                 <span class="current-indicator">${tab.active ? "●" : ""}</span>
                 ${favicon}
                 ${audioHtml}
+                ${loadHtml}
                 <span class="title">${titleHtml}</span>
                 <span class="url${hit ? " page-snippet" : ""}">${urlHtml}</span>
                 ${markerHtml}
@@ -5854,8 +5862,10 @@ window.VimscopePicker = (function () {
         title = (row.windowNumber != null ? `Window ${row.windowNumber}` : "Window") + ` — ${row.tabCount} tab${row.tabCount === 1 ? "" : "s"}`;
         sub = row.windowName || "";
       } else if (row) {
-        title = row.title || "(untitled)";
-        sub = row.url || "";
+        title = row.title || row.target || "(untitled)";
+        sub = row.target || row.url || "";
+        if (row.load === "cached") sub = `cached, not loaded yet · ${sub}`;
+        else if (row.load === "asleep") sub = `asleep, reloads when you go to it · ${sub}`;
       }
       setHTML(
         tabsDetailEl,

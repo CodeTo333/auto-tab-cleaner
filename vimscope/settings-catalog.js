@@ -70,6 +70,9 @@
         { value: "16", label: "16px — lighter, the old size" }
       ]
     },
+    { id: "unloadedTag", type: "bool", key: "vimscopeUnloadedTag", def: false, label: "Tabs mode: a cached / asleep tag on tabs that aren't loaded" },
+    { id: "dimUnloadedTitles", type: "bool", key: "vimscopeDimUnloadedTitles", def: false, label: "Tabs mode: dim the titles of tabs that aren't loaded" },
+    { id: "dimUnloadedIcons", type: "bool", key: "vimscopeDimUnloadedIcons", def: false, label: "Tabs mode: grey out the icons of tabs that aren't loaded" },
     { id: "relativeNumberColor", type: "color", key: "vimscopeRelativeNumberColor", def: "#f38ba8", label: "Relative row number colour" },
     { id: "selectionColor", type: "color", key: "vimscopeSelectionColor", def: "#cba6f7", label: "Bulk selection (Space) colour" },
     { id: "widthPercent", type: "number", key: "vimscopeWidthPercent", def: 50, min: 10, max: 100, unit: "%", label: "Picker width (% of the window)" },

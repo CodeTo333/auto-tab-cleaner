@@ -448,6 +448,25 @@
     blurry but lighter, if the picker feels slow with lots of bookmarks.
   </p>
 
+  <p>Tabs mode, for tabs that aren't loaded (cached or asleep):</p>
+  <label>
+    <input type="checkbox" id="unloaded-tag" />
+    <span>Show a <b>cached</b> / <b>asleep</b> tag before the title</span>
+  </label>
+  <label>
+    <input type="checkbox" id="dim-unloaded-titles" />
+    <span>Dim the title</span>
+  </label>
+  <label>
+    <input type="checkbox" id="dim-unloaded-icons" />
+    <span>Grey out the icon</span>
+  </label>
+  <p class="hint">
+    All off by default. Either way, the strip at the bottom says "cached, not loaded yet" or
+    "asleep, reloads when you go to it" for the tab you're on, and a cached tab shows its real
+    address rather than the placeholder's.
+  </p>
+
   <label>
     <input type="checkbox" id="relative-numbers" />
     <span>Relative row numbers</span>

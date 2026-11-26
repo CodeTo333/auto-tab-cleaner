@@ -1067,3 +1067,5 @@ User presses hotkey
   - Besides the capture-phase `play`/`playing` listener, a 500 ms sweep pauses playing media. Every 6th sweep it walks shadow roots too, since `play` isn't composed. The sweep runs for 10 minutes at most.
   - The tab stays in `vimscopeSlowLoadPause` until injected at `complete`, so switching to it mid-load still gets the guard into the real page. Activation no longer clears it.
   - Tests: bg_slowload_test (28). guard_real_test (4) runs real autoplaying `<video>`s in headless Chrome: a control plays without the guard, and with it they're paused, paused again after `play()`, and paused inside a shadow root.
+- **Unloaded-tab markers are settings (2026-11-26, at request).** `vimscopeUnloadedTag` (the cached/asleep tag), `vimscopeDimUnloadedTitles` (`.dim-title`) and `vimscopeDimUnloadedIcons` (`.dim-icon`) are all off by default and followed live in picker.js's `unloadedLook`. Rows still get `.unloaded`, and the bottom strip still names the state. Options, the `?` catalog and sync are updated. Tests: tabs_load_test (6), tabs_load_dim_test (2), tabs_load_dimtitle_test (1).
+

@@ -622,6 +622,15 @@ for (const box of elementKindBoxes) {
 }
 
 // The picker's saved favicon size (picker.js's faviconUrlFor()).
+for (const [id, key] of [
+  ["unloaded-tag", "vimscopeUnloadedTag"],
+  ["dim-unloaded-titles", "vimscopeDimUnloadedTitles"],
+  ["dim-unloaded-icons", "vimscopeDimUnloadedIcons"]
+]) {
+  const box = document.getElementById(id);
+  chrome.storage.local.get(key).then((r) => (box.checked = r[key] === true));
+  box.addEventListener("change", () => chrome.storage.local.set({ [key]: box.checked }));
+}
 const faviconSizeSelect = document.getElementById("favicon-size");
 chrome.storage.local.get("vimscopeFaviconSize").then((result) => {
   faviconSizeSelect.value = String(result.vimscopeFaviconSize) === "16" ? "16" : "32";
