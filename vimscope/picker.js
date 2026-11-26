@@ -5626,12 +5626,18 @@ window.VimscopePicker = (function () {
               // before, from an earlier session in the picker).
               const regexActive = (searchMode ? searchKind : committedKind) === "regex";
               const isMatch = regexActive && matchIds && matchIds.has(tab.id);
-              const isCut = buffer?.kind === "cut" && buffer.items.some((i) => i.tabId === tab.id);
+              // Dimmed only while it'd close on leaving: once pasted it's
+              // kept (still in the buffer, so p can move it again).
+              const isCut = buffer?.kind === "cut" && !buffer.pasted && buffer.items.some((i) => i.tabId === tab.id);
+              // A pasted cut: kept, but still in the buffer (p/P moves it
+              // again) — a dashed teal outline and "in buffer", not the cut dimming.
+              const inBuffer = buffer?.kind === "cut" && buffer.pasted && buffer.items.some((i) => i.tabId === tab.id);
 
               const classes = ["row"];
               if (index === cursor) classes.push("active");
               if (pendingCloseTabId === tab.id) classes.push("pending");
               if (isCut) classes.push("cut");
+              if (inBuffer) classes.push("in-buffer");
               if (flashingTabIds.has(tab.id)) classes.push("flash");
               if (tab.active) classes.push("current-tab");
               if (selectedIds.has(tab.id)) classes.push("selected");
@@ -5645,6 +5651,7 @@ window.VimscopePicker = (function () {
               const markers = [];
               if (pendingCloseTabId === tab.id) markers.push(`pending close — pick a replacement, or ${K("pasteAfter")}/${K("pasteBefore")} to move`);
               if (isCut) markers.push("cut");
+              if (inBuffer) markers.push(`in buffer — ${K("pasteAfter")}/${K("pasteBefore")} moves it again`);
               const markerHtml = markers.length
                 ? `<span class="marker">${escapeHtml(markers.join(" · "))}</span>`
                 : "";
@@ -6904,6 +6911,7 @@ window.VimscopePicker = (function () {
       // never actually ambiguous — the flagged fix from step 3's own
       // implementation notes.
       const activeTarget = targets.find((t) => t.active && t.windowId === launchWindowId);
+      recordCut();
       buffer = {
         kind: "cut",
         items: targets.map((t) => ({ tabId: t.id, url: t.url, title: t.title })),
@@ -6934,6 +6942,11 @@ window.VimscopePicker = (function () {
       const activeTarget = targets.find((t) => t.active && t.windowId === launchWindowId);
       const otherTargets = targets.filter((t) => t !== activeTarget);
 
+      // The launch tab goes pending (a cut, for undo); the rest close for
+      // real (the background's undo). Recorded in that order, so u
+      // reopens the closed ones first.
+      if (activeTarget) recordCut();
+      if (otherTargets.length) recordBackground();
       clearSelection();
 
       if (activeTarget) {
@@ -7132,23 +7145,121 @@ window.VimscopePicker = (function () {
       if (buffer.kind === "yank") {
         const index = target ? (placement === "before" ? target.index : target.index + 1) : undefined;
         createSequence(buffer.items, index, targetWindowId).then((createdIds) => {
+          recordBackground(); // new tabs: the background's to undo
           refresh({ preferTabId: createdIds[0] ?? null });
         });
         return;
       }
 
       if (buffer.kind === "cut") {
-        if (target && buffer.items.some((i) => i.tabId === target.id)) return; // can't paste onto its own row
         const tabIds = buffer.items.map((i) => i.tabId);
+        const inBuffer = new Set(tabIds);
+        // On a row that's in the buffer itself (the cursor stays on it
+        // after dd), p and P both keep them where they are (per Kotu) —
+        // pasted, so kept, not closed when you leave. (This used to do
+        // nothing, so dd p still closed them.) On any other row, p / P
+        // go after / before it as always.
+        if (target && inBuffer.has(target.id)) {
+          markPasted(tabIds, false);
+          return;
+        }
         moveSequence(tabIds, target?.id ?? null, placement, targetWindowId).then(() => {
-          if (pendingCloseTabId && tabIds.includes(pendingCloseTabId)) pendingCloseTabId = null; // resolved as "moved", not "closed"
-          if (buffer) buffer.pasted = true;
+          markPasted(tabIds, true);
           refresh({ preferTabId: tabIds[0] });
         });
       }
     }
 
+    // A cut resolved by p/P: kept, not closed on leaving. One undo entry
+    // (moved: the background's move is undone along with it).
+    function markPasted(tabIds, moved) {
+      localUndo.push({ kind: "paste", before: cutState(), moved });
+      localRedo = [];
+      if (pendingCloseTabId && tabIds.includes(pendingCloseTabId)) pendingCloseTabId = null; // resolved as "moved", not "closed"
+      if (buffer) buffer.pasted = true;
+      if (!moved) {
+        renderList();
+        const n = tabIds.length;
+        showDeleteFeedback(container, listEl, `Kept ${n} tab${n === 1 ? "" : "s"} where ${n === 1 ? "it is" : "they are"} · ${n === 1 ? "it stays" : "they stay"} open when you leave`, "tabs", { flash: false });
+      }
+    }
+
+    // u for cuts. A cut tab isn't closed until you leave (unless it's
+    // pasted), so the background's undo has nothing to undo for it: this
+    // picker keeps its own list. localUndo holds { kind: "cut", before }
+    // (buffer, pending launch tab and selection from just before the cut)
+    // and { kind: "background" } for what the background recorded (tabs
+    // closed for real, a cut pasted as a move), in order. u pops one: a cut
+    // goes back to how things were — out of the buffer, so leaving keeps
+    // those tabs, and selected again; a background one is the
+    // background's undo. Empty (older actions): the background's undo.
+    // Ctrl+R mirrors it through localRedo.
+    let localUndo = [];
+    let localRedo = [];
+    function cutState() {
+      return {
+        buffer: buffer ? { ...buffer, items: [...buffer.items] } : null,
+        pendingCloseTabId,
+        selected: new Set(selectedIds)
+      };
+    }
+    function restoreCutState(state) {
+      buffer = state.buffer ? { ...state.buffer, items: [...state.buffer.items] } : null;
+      pendingCloseTabId = state.pendingCloseTabId;
+      clearSelection();
+      for (const id of state.selected) selectedIds.add(id);
+    }
+    // A cut over an earlier, unpasted one: u steps back through an empty
+    // buffer first, then the earlier cut, then before that.
+    function recordCut() {
+      const before = cutState();
+      localUndo.push({ kind: "cut", before });
+      if (before.buffer?.kind === "cut" && before.buffer.items.length && !before.buffer.pasted) {
+        localUndo.push({ kind: "cut", before: { buffer: null, pendingCloseTabId: null, selected: new Set(before.selected) } });
+      }
+      localRedo = [];
+    }
+    function recordBackground() {
+      localUndo.push({ kind: "background" });
+      localRedo = [];
+    }
+    // What a cut tab's fate is: in the buffer and not yet pasted.
+    const pendingCutIds = () => new Set(buffer?.kind === "cut" && !buffer.pasted ? buffer.items.map((i) => i.tabId) : []);
+    // Restores a state and says what changed: "Uncut 3 tabs · they stay
+    // open when you leave", "Cut 2 tabs again · …", or both.
+    function swapCutState(state) {
+      const was = pendingCutIds();
+      restoreCutState(state);
+      const now = pendingCutIds();
+      const off = [...was].filter((id) => !now.has(id)).length;
+      const on = [...now].filter((id) => !was.has(id)).length;
+      renderList();
+      const tabs = (n) => `${n} tab${n === 1 ? "" : "s"}`;
+      const parts = [];
+      if (off) parts.push(`Uncut ${tabs(off)} · ${off === 1 ? "it stays" : "they stay"} open when you leave`);
+      if (on) parts.push(`Cut ${tabs(on)} again · closed when you leave unless pasted`);
+      if (!parts.length && !now.size) parts.push("Nothing cut");
+      if (parts.length) showDeleteFeedback(container, listEl, parts.join(" · "), "tabs", { flash: false });
+    }
+
     function undo() {
+      const entry = localUndo.pop();
+      if (entry && entry.kind === "cut") {
+        localRedo.push({ kind: "cut", after: cutState() });
+        swapCutState(entry.before);
+        return;
+      }
+      if (entry && entry.kind === "paste") {
+        localRedo.push({ kind: "paste", after: cutState(), moved: entry.moved });
+        swapCutState(entry.before);
+        if (entry.moved) backgroundUndo();
+        return;
+      }
+      if (entry) localRedo.push({ kind: "background" });
+      backgroundUndo();
+    }
+
+    function backgroundUndo() {
       chrome.runtime.sendMessage({ type: "vimscope:undo" }, () => {
         refresh();
         // A just-recreated tab's title/favicon aren't populated until its page
@@ -7161,6 +7272,23 @@ window.VimscopePicker = (function () {
     }
 
     function redo() {
+      const entry = localRedo.pop();
+      if (entry && entry.kind === "cut") {
+        localUndo.push({ kind: "cut", before: cutState() });
+        swapCutState(entry.after);
+        return;
+      }
+      if (entry && entry.kind === "paste") {
+        localUndo.push({ kind: "paste", before: cutState(), moved: entry.moved });
+        swapCutState(entry.after);
+        if (entry.moved) backgroundRedo();
+        return;
+      }
+      if (entry) localUndo.push({ kind: "background" });
+      backgroundRedo();
+    }
+
+    function backgroundRedo() {
       chrome.runtime.sendMessage({ type: "vimscope:redo" }, () => {
         refresh();
         setTimeout(() => {

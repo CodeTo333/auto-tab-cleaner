@@ -292,6 +292,15 @@
       opacity: 0.5;
       font-style: italic;
     }
+    /* A pasted cut tab: kept open, still in the buffer. */
+    /* Dashed: not the selection's left bar, not pending's solid red. */
+    .row.in-buffer {
+      outline: 1px dashed #94e2d5;
+      outline-offset: -1px;
+    }
+    .row.in-buffer .marker {
+      color: #94e2d5;
+    }
     .row.flash {
       background-color: #f9e2af;
       color: #1e1e2e;
