@@ -356,7 +356,16 @@
   add("page", "Element list (e)", [
     { id: "elementsRememberDock", type: "bool", key: "vimscopeElementsRememberDock", def: false, label: "Reopen it where I last left it" },
     { id: "elementsAutoFit", type: "bool", key: "vimscopeElementsAutoFit", def: false, label: "Auto-fit around the highlighted element so it's never covered" },
-    { id: "elementsPreviews", type: "bool", key: "vimscopeElementsPreviews", def: true, label: "Show a preview beside each row" }
+    { id: "elementsPreviews", type: "bool", key: "vimscopeElementsPreviews", def: true, label: "Show a preview beside each row" },
+    ...[["link", "links"], ["media", "media"], ["button", "buttons"], ["input", "inputs"], ["text", "text"]].map(([kind, what]) => ({
+      id: `elementsKind_${kind}`,
+      type: "bool",
+      key: "vimscopeElementsKinds",
+      def: true,
+      label: `List ${what} (z ${kind[0]} inside the list)`,
+      read: (store) => (store.vimscopeElementsKinds || {})[kind] !== false,
+      write: (value, store) => ({ vimscopeElementsKinds: { ...(store.vimscopeElementsKinds || {}), [kind]: !!value } })
+    }))
   ]);
 
   // --- Marks list ------------------------------------------------------------

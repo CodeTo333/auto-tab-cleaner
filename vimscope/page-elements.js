@@ -72,9 +72,18 @@
   if (globalThis.VimscopePageElements) return;
 
   const MAX_ITEMS = 3000;
+  // Text blocks have their own cap, so a wordy page can't crowd out the
+  // links and buttons further down.
+  const MAX_TEXT_ITEMS = 1500;
   const HALF_PAGE = 10;
   const RESCAN_THROTTLE_MS = 1000;
-  const FILTERS = ["all", "link", "media", "button", "input"];
+  const FILTERS = ["all", "link", "media", "button", "input", "text"];
+  // Which kinds the menu lists at all (options page "Element list", or z
+  // then a kind's letter inside it): { link, media, button, input, text },
+  // each on unless false. A kind that's off is left out of All and the
+  // Tab cycle — except when the menu was opened on just that kind.
+  const KINDS_KEY = "vimscopeElementsKinds";
+  const KIND_LETTERS = { l: "link", m: "media", b: "button", i: "input", t: "text" };
   const MARGIN = 12;
   const MIN_WIDTH = 220;
   const MIN_HEIGHT = 100;
@@ -109,7 +118,8 @@
     return out;
   }
 
-  const settings = { defaultDock: { ...BUILT_IN_DOCK }, remember: false, autoFit: false, previews: true, lastDock: null };
+  const settings = { defaultDock: { ...BUILT_IN_DOCK }, remember: false, autoFit: false, previews: true, lastDock: null, kinds: {} };
+  const kindOn = (kind) => settings.kinds[kind] !== false;
   function applySettings(r) {
     if (!r) return;
     if (DEFAULT_DOCK_KEY in r) settings.defaultDock = cleanDock(r[DEFAULT_DOCK_KEY]);
@@ -117,9 +127,10 @@
     if (AUTO_FIT_KEY in r) settings.autoFit = !!r[AUTO_FIT_KEY];
     if (PREVIEWS_KEY in r) settings.previews = r[PREVIEWS_KEY] !== false;
     if (DOCK_KEY in r) settings.lastDock = r[DOCK_KEY] ? cleanDock(r[DOCK_KEY]) : null;
+    if (KINDS_KEY in r) settings.kinds = r[KINDS_KEY] && typeof r[KINDS_KEY] === "object" ? { ...r[KINDS_KEY] } : {};
   }
   try {
-    chrome.storage.local.get([DOCK_KEY, DEFAULT_DOCK_KEY, REMEMBER_DOCK_KEY, AUTO_FIT_KEY, PREVIEWS_KEY]).then(applySettings, () => {});
+    chrome.storage.local.get([DOCK_KEY, DEFAULT_DOCK_KEY, REMEMBER_DOCK_KEY, AUTO_FIT_KEY, PREVIEWS_KEY, KINDS_KEY]).then(applySettings, () => {});
     chrome.storage.onChanged?.addListener((changes, area) => {
       if (area !== "local") return;
       applySettings(Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v.newValue])));
@@ -135,8 +146,41 @@
     }
   }
 
-  const FILTER_LABELS = { all: "All", link: "Links", button: "Buttons", media: "Media", input: "Inputs" };
-  const KIND_LABELS = { link: "link", button: "button", media: "video", input: "input", item: "" };
+  const FILTER_LABELS = { all: "All", link: "Links", button: "Buttons", media: "Media", input: "Inputs", text: "Text" };
+  const KIND_LABELS = { link: "link", button: "button", media: "video", input: "input", text: "text", item: "" };
+
+  // Blocks of text: paragraphs, headings, list items, quotes, code, table
+  // cells and the like with some text in them; or any other element with
+  // a good run of text of its own (sites that put text in plain divs and
+  // spans). Not links, buttons or form fields — those are their own kinds.
+  const TEXT_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "BLOCKQUOTE", "PRE", "DT", "DD", "FIGCAPTION", "TD", "TH", "CAPTION", "LEGEND"]);
+  const NOT_TEXT = new Set(["A", "BUTTON", "LABEL", "SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "SELECT", "OPTION", "INPUT", "svg", "SVG", "TEMPLATE", "HEAD", "TITLE"]);
+  function ownText(el) {
+    let t = "";
+    for (const n of el.childNodes) if (n.nodeType === 3) t += n.nodeValue;
+    return collapse(t);
+  }
+  // The text in el that isn't inside a link, button or form field in it
+  // — a paragraph that's only a link and a button isn't a block of text.
+  const CONTROL = "a[href], button, [role='button'], input, select, textarea, label";
+  function looseText(el, enough) {
+    let t = "";
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const p = n.parentElement;
+      if (p && p !== el && p.closest(CONTROL) && el.contains(p.closest(CONTROL))) continue;
+      t += n.nodeValue;
+      if (t.length > enough * 4) break;
+    }
+    return collapse(t);
+  }
+  function isTextBlock(el) {
+    if (NOT_TEXT.has(el.tagName)) return false;
+    // Headings count however short; other blocks need a sentence's worth.
+    if (/^H[1-6]$/.test(el.tagName)) return looseText(el, 1).length >= 1;
+    if (TEXT_TAGS.has(el.tagName)) return looseText(el, 12).length >= 12;
+    return ownText(el).length >= 40;
+  }
   // Virtual list: rows are a fixed height and only the ones in (or near)
   // the list's scroll window exist, so thousands of items cost the same
   // as thirty.
@@ -221,6 +265,7 @@
     .kind.button { color: #f9e2af; }
     .kind.media { color: #f38ba8; }
     .kind.input { color: #a6e3a1; }
+    .kind.textblock { color: #cba6f7; }
     .kind.item { display: none; }
     .on-state { color: #a6e3a1; font-size: 0.85em; }
     .text { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; max-width: 70%; }
@@ -230,6 +275,14 @@
     .notice:empty { display: none; }
     /* In a short panel the help line gives up its room before the list
        does: the cursor's row is never squeezed out of sight. */
+    /* One short line, never wrapping: it mustn't eat the list's room in a small dock. */
+    .kinds { flex: none; display: flex; gap: 4px; padding: 2px 12px; border-bottom: 1px solid #313244; overflow: hidden; white-space: nowrap; }
+    .kindtoggle {
+      flex: none; font: inherit; font-size: 0.7em; color: #cdd6f4; background: #313244; border: 1px solid #45475a;
+      border-radius: 3px; padding: 0 5px; cursor: pointer; line-height: 1.35;
+    }
+    .kindtoggle:hover { border-color: #89b4fa; }
+    .kindtoggle.off { opacity: 0.45; text-decoration: line-through; }
     .help { flex: 0 1 auto; min-height: 0; overflow: hidden; padding: 4px 12px; font-size: 0.8em; opacity: 0.45; border-top: 1px solid #313244; }
     .pill {
       position: fixed; right: 12px; bottom: 12px; max-width: 45vw; box-sizing: border-box;
@@ -285,6 +338,7 @@
   }
 
   function labelOf(el, kind) {
+    if (kind === "text") return collapse(el.textContent).slice(0, 150);
     if (el.tagName === "IMG") {
       const name = collapse(el.alt) || collapse(el.title) || collapse(el.getAttribute("aria-label"));
       return (name || (isAnimatedImage(el) ? "animated image" : "image")).slice(0, 150);
@@ -636,8 +690,11 @@
       ? source.help || "/ search · q close"
       : "Enter open · Space select link / click · Enter/d download selected · B bookmark · * select files · ⇧Enter/O new tab · y copy · / search · " +
         (opts.locked ? "" : "Tab filter · ") +
-        "s media settings · n/N next/prev · r rescan · . hide · HJKL dock · _ | full · = reset · a fit · p previews · q close";
-    panelEl.append(headerEl, searchEl, listEl, noticeEl, helpEl);
+        "s media settings · z then l/m/b/i/t hide or show links/media/buttons/inputs/text · n/N next/prev · r rescan · . hide · HJKL dock · _ | full · = reset · a fit · p previews · q close";
+    // The kinds, on or off (paintKinds()).
+    const kindsEl = document.createElement("div");
+    kindsEl.className = "kinds";
+    panelEl.append(headerEl, kindsEl, searchEl, listEl, noticeEl, helpEl);
     // Shown instead of the list while it's hidden with "."
     const pillEl = document.createElement("div");
     pillEl.className = "pill";
@@ -666,14 +723,40 @@
       selected: new Set()
     };
 
+    // A kind listed this time: on in the settings, or the one kind this
+    // menu was opened on.
+    const listed = (kind) => kindOn(kind) || (ui.locked && ui.filter === kind);
+
     function collect() {
       if (source) return source.collect().slice(0, MAX_ITEMS);
       const items = [];
       const included = new Set();
+      // Text blocks listed — apart from included: a link inside a
+      // paragraph is still listed itself, but text inside a link, a button
+      // or another text block isn't.
+      const includedText = new Set();
+      let others = 0;
+      let texts = 0;
       for (const el of opts.walkElements(document.documentElement)) {
-        if (items.length >= MAX_ITEMS) break;
-        const kind = kindOf(el);
-        if (!kind || el.disabled) continue;
+        if (others >= MAX_ITEMS && texts >= MAX_TEXT_ITEMS) break;
+        let kind = kindOf(el);
+        if (!kind && listed("text") && texts < MAX_TEXT_ITEMS && isTextBlock(el)) kind = "text";
+        if (!kind || el.disabled || !listed(kind)) continue;
+        if (kind === "text" ? texts >= MAX_TEXT_ITEMS : others >= MAX_ITEMS) continue;
+        if (kind === "text") {
+          let inside = false;
+          for (let a = el.parentElement, depth = 0; a && depth < 10; a = a.parentElement, depth++) {
+            if (included.has(a) || includedText.has(a)) {
+              inside = true;
+              break;
+            }
+          }
+          if (inside || !opts.isVisibleBox(el)) continue;
+          includedText.add(el);
+          texts++;
+          items.push({ el, kind, text: labelOf(el, kind), url: "" });
+          continue;
+        }
         if (!opts.isVisibleBox(el)) continue;
         if (el.tagName === "IMG") {
           // Inside a link we list: the link covers it (a thumbnail).
@@ -712,6 +795,7 @@
         }
         if (kind === "link" && !text && !url) continue;
         included.add(el);
+        others++;
         items.push({ el, kind, text, url });
       }
       return items;
@@ -784,7 +868,8 @@
       row.className = "row" + (pos === ui.cursor ? " active" : "") + (picked ? " selected" : "");
       row.style.top = `${pos * ROW_H}px`;
       const kind = document.createElement("span");
-      kind.className = `kind ${item.kind}`;
+      // "textblock", not "text": .text is the label column.
+      kind.className = `kind ${item.kind === "text" ? "textblock" : item.kind}`;
       kind.textContent =
         item.kind === "media" ? mediaTag(item.el) : item.kind === "input" ? inputTag(item.el) : KIND_LABELS[item.kind];
       const preview = document.createElement("span");
@@ -909,12 +994,12 @@
     }, 500);
 
     function paintHeader() {
-      const counts = { all: ui.items.length, link: 0, button: 0, media: 0, input: 0, item: 0 };
+      const counts = { all: ui.items.length, link: 0, button: 0, media: 0, input: 0, text: 0, item: 0 };
       for (const item of ui.items) counts[item.kind]++;
       const title = document.createElement("span");
       title.className = "title";
       title.textContent = source ? source.title : "Page elements";
-      const filters = (ui.locked ? [ui.filter] : FILTERS).map((f) => {
+      const filters = (ui.locked ? [ui.filter] : FILTERS.filter((f) => f === "all" || kindOn(f))).map((f) => {
         const span = document.createElement("span");
         span.className = "filter" + (f === ui.filter ? " on" : "");
         span.textContent = source ? `${counts.all} ${source.countLabel || "items"}` : `${FILTER_LABELS[f]} ${counts[f]}`;
@@ -931,6 +1016,7 @@
         extra.push(sel);
       }
       headerEl.replaceChildren(title, ...filters, ...extra, position);
+      paintKinds();
       if (ui.hidden) {
         const item = current();
         const pos = document.createElement("span");
@@ -1054,6 +1140,42 @@
       setTimeout(refreshRow, 50);
     }
 
+    // The buttons under the header: each kind, on or off (click, or z
+    // then its letter).
+    function paintKinds() {
+      if (source || ui.locked) {
+        kindsEl.style.display = "none";
+        return;
+      }
+      kindsEl.style.display = "";
+      kindsEl.replaceChildren(
+        ...Object.entries(KIND_LETTERS).map(([letter, kind]) => {
+          const b = document.createElement("button");
+          b.className = "kindtoggle" + (kindOn(kind) ? "" : " off");
+          b.dataset.kind = kind;
+          b.title = `${kindOn(kind) ? "Hide" : "Show"} ${FILTER_LABELS[kind].toLowerCase()} (z ${letter})`;
+          b.textContent = `z${letter} ${FILTER_LABELS[kind]}`;
+          b.addEventListener("mousedown", (event) => event.preventDefault());
+          b.addEventListener("click", () => toggleKind(kind));
+          return b;
+        })
+      );
+    }
+
+    // Hides or shows a kind — saved, so it's the options page's setting too.
+    function toggleKind(kind) {
+      if (source || ui.locked) return;
+      const on = !kindOn(kind);
+      settings.kinds = { ...settings.kinds, [kind]: on };
+      store({ [KINDS_KEY]: settings.kinds });
+      const keep = current()?.el;
+      if (!on && ui.filter === kind) ui.filter = "all";
+      ui.items = collect();
+      applyFilter(keep && ui.items.some((it) => it.el === keep) ? keep : null);
+      if (!current()) setCursor(0);
+      notice(`${FILTER_LABELS[kind]} ${on ? "shown" : "hidden"} — z ${Object.keys(KIND_LETTERS).find((l) => KIND_LETTERS[l] === kind)} ${on ? "hides" : "shows"} ${on ? "them" : "them again"}`);
+    }
+
     function activate(newTab) {
       const item = current();
       if (!item) return;
@@ -1065,6 +1187,19 @@
       }
       if (el.tagName === "VIDEO" || el.tagName === "AUDIO") return toggleMedia(el);
       if (kind === "input") return focusInput(el);
+      // A block of text: selected, so v takes it into visual mode and y
+      // copies it.
+      if (kind === "text") {
+        close();
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } catch {}
+        return;
+      }
       if (newTab) {
         const url = kind === "link" ? el.href : el.tagName === "IMG" ? el.currentSrc || el.src : "";
         if (/^(https?|file|ftp):/.test(url)) {
@@ -1211,6 +1346,11 @@
 
     function copyUrl() {
       const item = current();
+      if (item && item.kind === "text") {
+        const text = collapse(item.el.textContent);
+        opts.copyText(text, "Copied");
+        return notice(`Copied ${text.length} characters`);
+      }
       if (item && item.kind === "input") {
         const value = inputValue(item.el);
         if (!value) return notice("It's empty");
@@ -1235,8 +1375,9 @@
     function cycleFilter(step) {
       if (source) return;
       if (ui.locked) return notice(`Showing ${FILTER_LABELS[ui.filter].toLowerCase()} only — e lists everything and cycles`);
-      const at = FILTERS.indexOf(ui.filter);
-      ui.filter = FILTERS[(at + step + FILTERS.length) % FILTERS.length];
+      const shown = FILTERS.filter((f) => f === "all" || kindOn(f));
+      const at = Math.max(0, shown.indexOf(ui.filter));
+      ui.filter = shown[(at + step + shown.length) % shown.length];
       const keep = current()?.el;
       applyFilter(keep);
       // The element you were on may not be in the new filter: land on the
@@ -1301,6 +1442,16 @@
         ui.pendingG = false;
         ui.count = "";
         if (plain && k === "g") return setCursor(0);
+      }
+      // z then l / m / b / i / t: hide or show that kind (toggleKind()).
+      if (ui.pendingZ) {
+        ui.pendingZ = false;
+        if (plain && KIND_LETTERS[k]) return toggleKind(KIND_LETTERS[k]);
+        return notice("z then l links · m media · b buttons · i inputs · t text");
+      }
+      if (plain && k === "z" && !source && !ui.locked) {
+        ui.pendingZ = true;
+        return notice("Hide or show: l links · m media · b buttons · i inputs · t text");
       }
       if (plain && /^[0-9]$/.test(k) && (ui.count || k !== "0")) {
         ui.count += k;
@@ -1605,6 +1756,13 @@
       // For tests.
       get items() {
         return ui.items;
+      },
+      kindsButton: (kind) => kindsEl.querySelector(`[data-kind="${kind}"]`),
+      get visibleKinds() {
+        return ui.visible.map((i) => ui.items[i].kind);
+      },
+      get noticeText() {
+        return noticeEl.textContent;
       },
       get current() {
         return current();

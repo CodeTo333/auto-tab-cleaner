@@ -82,6 +82,7 @@
     { group: "Links", name: "browseLinks", label: "List just the page's links", key: "" },
     { group: "Links", name: "browseMedia", label: "List just the page's videos, audio and images", key: "" },
     { group: "Links", name: "browseButtons", label: "List just the page's buttons", key: "" },
+    { group: "Links", name: "browseText", label: "List just the page's blocks of text — Enter selects one (then v / y), S makes sections", key: "" },
     { group: "Links", name: "browseInputs", label: "List just the page's input boxes — Enter puts the cursor in one", key: "I" },
     { group: "Links", name: "walkInputs", label: "Walk the page's input boxes one by one, no list (outlined on the page) — Enter puts the cursor in one", key: "" },
     { group: "Links", name: "mediaMenu", label: "Settings for the video or audio on the page — speed, captions, quality, volume, the player's own buttons (lf-style columns)", key: "g m" },

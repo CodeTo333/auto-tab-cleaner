@@ -1782,6 +1782,7 @@
     browseMedia: () => openElementBrowser("media", true),
     browseButtons: () => openElementBrowser("button", true),
     browseInputs: () => openElementBrowser("input", true),
+    browseText: () => openElementBrowser("text", true),
     mediaMenu: () => openMediaMenu(),
     walkInputs: () => SM && startSiteMode(SM.INPUTS_MODE),
     commandLine: () => startCommandLine(),

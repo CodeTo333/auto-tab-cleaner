@@ -603,6 +603,24 @@ newTabPositionSelect.addEventListener("change", () => {
   chrome.storage.local.set({ vimscopeNewTabPosition: newTabPositionSelect.value });
 });
 
+// What the e menu lists (page-elements.js's KINDS_KEY): each kind on
+// unless false.
+const ELEMENT_KINDS_KEY = "vimscopeElementsKinds";
+const elementKindBoxes = [...document.querySelectorAll("[data-element-kind]")];
+function showElementKinds(kinds) {
+  for (const box of elementKindBoxes) box.checked = !(kinds && kinds[box.dataset.elementKind] === false);
+}
+chrome.storage.local.get(ELEMENT_KINDS_KEY).then((r) => showElementKinds(r[ELEMENT_KINDS_KEY]));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[ELEMENT_KINDS_KEY]) showElementKinds(changes[ELEMENT_KINDS_KEY].newValue);
+});
+for (const box of elementKindBoxes) {
+  box.addEventListener("change", async () => {
+    const r = await chrome.storage.local.get(ELEMENT_KINDS_KEY);
+    chrome.storage.local.set({ [ELEMENT_KINDS_KEY]: { ...(r[ELEMENT_KINDS_KEY] || {}), [box.dataset.elementKind]: box.checked } });
+  });
+}
+
 // The picker's saved favicon size (picker.js's faviconUrlFor()).
 const faviconSizeSelect = document.getElementById("favicon-size");
 chrome.storage.local.get("vimscopeFaviconSize").then((result) => {

@@ -73,7 +73,7 @@
     "vimscopePageNavEnabled", "vimscopePageNavScrollStep", "vimscopePageNavSmoothScroll", "vimscopePageNavHintChars",
     "vimscopePageNavBareTabJumps", "vimscopeVisualScrolloff", "vimscopeTextLineNumbers", "vimscopeTextFindAcrossLines",
     "vimscopeSiteList", "vimscopeSiteListRaw", "vimscopeSiteListMode",
-    "vimscopeElementsDefaultDock", "vimscopeElementsRememberDock", "vimscopeElementsAutoFit", "vimscopeElementsPreviews",
+    "vimscopeElementsDefaultDock", "vimscopeElementsRememberDock", "vimscopeElementsAutoFit", "vimscopeElementsPreviews", "vimscopeElementsKinds",
     "vimscopeSiteModes", "vimscopeCustomCommands", "vimscopeMediaMenuOrder", "vimscopeMediaMenuChoiceOrder",
     RETENTION_DAYS_KEY, SYNC_KEYS.config, SYNC_KEYS.bookmarks
   ];
