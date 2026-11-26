@@ -670,6 +670,27 @@
     confirming.
   </p>
 
+  <label>
+    <input type="checkbox" id="delete-notice-bookmarks" />
+    <span>Bookmarks — after a delete, say how many were deleted</span>
+  </label>
+  <label>
+    <input type="checkbox" id="delete-flash-bookmarks" />
+    <span>Bookmarks — after a delete, flash the list red</span>
+  </label>
+  <p class="hint">
+    Both on by default. The count ("Deleted 3 items (41 bookmarks) · p pastes them · u undoes")
+    shows in red under the title and URL at the bottom of the picker for 4 seconds.
+  </p>
+
+  <label class="row">
+    <span>Delete flash (bookmarks and tabs mode):</span>
+    <select id="delete-flash-style">
+      <option value="outline">Just the red outline, the rows left as they are (default)</option>
+      <option value="full">Red over the rows, inside a red outline</option>
+    </select>
+  </label>
+
   <hr />
 
   <label class="row">
@@ -683,6 +704,19 @@
     <code>D</code> a second time to confirm before it actually closes them. Lower this if you
     want the warning to kick in sooner; raise it (or set it very high) if you're comfortable
     closing larger ranges without confirming.
+  </p>
+
+  <label>
+    <input type="checkbox" id="delete-notice-tabs" />
+    <span>Tabs — after closing or cutting tabs, say how many</span>
+  </label>
+  <label>
+    <input type="checkbox" id="delete-flash-tabs" />
+    <span>Tabs — after closing or cutting tabs, flash the list red</span>
+  </label>
+  <p class="hint">
+    The count is on by default, the flash off. The count ("Closed 2 tabs · u undoes") shows in red
+    under the title and URL at the bottom of the picker for 4 seconds.
   </p>
 
   <hr />

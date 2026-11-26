@@ -215,6 +215,20 @@
           border-top: 1px solid #45475a;
           font-size: 0.857em;
         }
+        /* picker.js's showDeleteFeedback(): "Deleted 3 items · …", red,
+           under the strip's title and URL. */
+        .vimscope-delete-notice {
+          margin-top: 3px;
+          color: #f38ba8;
+          font-weight: bold;
+          font-size: 0.9em;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .vimscope-delete-notice[hidden] {
+          display: none;
+        }
         .bm-detail-title,
         .bm-detail-url {
           overflow: hidden;

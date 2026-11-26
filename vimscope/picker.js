@@ -1155,6 +1155,89 @@ window.VimscopePicker = (function () {
     return holder;
   }
 
+  // Feedback for anything deleted (bookmarks removed, tabs closed or cut),
+  // each switchable per mode on the options page:
+  //   flash   a red tint over the list, fading in about half a second
+  //           (default: bookmarks mode on, tabs mode off)
+  //   notice  how many, in red under the bottom strip's title and URL,
+  //           for 4 s — never over the rows (default: on in both)
+  // The flash goes on the picker's container (positioned: the keys panel
+  // covers it the same way), over the visible part of the list, ignoring
+  // the mouse. The notice is the strip's .vimscope-delete-notice line.
+  const DELETE_NOTICE_MS = 4000;
+  const DELETE_FEEDBACK_DEFAULTS = {
+    vimscopeDeleteFlashTabs: false,
+    vimscopeDeleteNoticeTabs: true,
+    vimscopeDeleteFlashBookmarks: true,
+    vimscopeDeleteNoticeBookmarks: true,
+    // "outline" (default): just a red ring, the rows untouched; "full":
+    // a red tint over the rows inside the ring. Both modes.
+    vimscopeDeleteFlashStyle: "outline"
+  };
+  const deleteFeedbackPrefs = { ...DELETE_FEEDBACK_DEFAULTS };
+  try {
+    const keys = Object.keys(DELETE_FEEDBACK_DEFAULTS);
+    const use = (k, v) => (deleteFeedbackPrefs[k] = typeof v === typeof DELETE_FEEDBACK_DEFAULTS[k] ? v : DELETE_FEEDBACK_DEFAULTS[k]);
+    chrome.storage.local.get(keys).then((r) => keys.forEach((k) => use(k, r[k])));
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local") keys.forEach((k) => k in changes && use(k, changes[k].newValue));
+    });
+  } catch {}
+
+  // mode: "tabs" | "bookmarks"
+  // flash: false for a notice that isn't a delete (tabs mode's uncut).
+  function showDeleteFeedback(container, listEl, text, mode, { flash = true } = {}) {
+    const which = mode === "tabs" ? "Tabs" : "Bookmarks";
+    if (flash && deleteFeedbackPrefs["vimscopeDeleteFlash" + which]) flashList(container, listEl);
+    const notice = container.querySelector(".bm-detail .vimscope-delete-notice");
+    if (!notice || !deleteFeedbackPrefs["vimscopeDeleteNotice" + which]) return;
+    notice.textContent = text;
+    notice.title = text;
+    notice.hidden = false;
+    clearTimeout(notice._vimscopeTimer);
+    notice._vimscopeTimer = setTimeout(() => (notice.hidden = true), DELETE_NOTICE_MS);
+  }
+
+  function flashList(container, listEl) {
+    const box = container.getBoundingClientRect();
+    const r = listEl.getBoundingClientRect();
+    // The part of the list that's on screen.
+    const visTop = Math.max(r.top, box.top, 0);
+    const visBottom = Math.min(r.bottom, box.bottom, window.innerHeight);
+    // Absolute children sit in the container's scrolled content box.
+    const left = r.left - box.left - container.clientLeft + container.scrollLeft;
+    const top = visTop - box.top - container.clientTop + container.scrollTop;
+    const flash = document.createElement("div");
+    flash.className = "vimscope-delete-flash";
+    flash.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${r.width}px;height:${Math.max(0, visBottom - visTop)}px;` +
+      (deleteFeedbackPrefs.vimscopeDeleteFlashStyle === "full" ? "background:rgba(243,139,168,0.3);" : "") +
+      "box-shadow:inset 0 0 0 2px #f38ba8;border-radius:4px;pointer-events:none;z-index:15";
+    container.append(flash);
+    // Removed by timer, not the animation's end: the fade is only looks.
+    flash.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 550, easing: "ease-out", fill: "forwards" });
+    setTimeout(() => flash.remove(), 600);
+  }
+
+  // A key held through a modifier change: hold Ctrl+D, let go of Ctrl
+  // first, and Chrome keeps auto-repeating — as a plain d. In bookmarks
+  // mode that's the d operator, so the next j / gg became dj / dgg and
+  // deleted rows. → (event) => true when it's such a repeat, to drop: a
+  // repeat whose key + modifiers differ from the press that started it.
+  // Also drops repeats of the operator keys (holding d isn't dd dd dd).
+  function makeRepeatGuard(keymaps) {
+    let held = null;
+    const token = (event) => (keymaps ? keymaps.tokenFromEvent(event) : `${event.ctrlKey}${event.altKey}${event.metaKey}${event.key}`);
+    return (event, operatorKeys = []) => {
+      if (!event.repeat) {
+        held = token(event);
+        return false;
+      }
+      const t = token(event);
+      if (held !== null && t !== held) return true;
+      return operatorKeys.includes(t);
+    };
+  }
+
   // The Ko-fi button (supporter.js), in the layout's normal flow, never
   // over the rows: at the right end of both modes' bottom strip (the
   // cursor row's title, and its URL or "504 items"). Around it:
@@ -1362,6 +1445,12 @@ window.VimscopePicker = (function () {
     let folderStack = []; // root -> ... -> current folder, each a bookmarks.BookmarkTreeNode
     const keyTranslator = setUpKeyTranslator("bookmarks");
     const K = (name) => boundKey(keyTranslator, name);
+    const repeatGuard = makeRepeatGuard(globalThis.VimscopePickerKeymap);
+    // " · u undoes" — or nothing, when that action's unbound.
+    const keyHint = (name, what) => {
+      const k = K(name);
+      return k && k !== "(unbound)" && k !== "?" ? ` · ${k} ${what}` : "";
+    };
     let donate = null; // setUpDonate(), once the container's filled
     let jumpHints = null;
     let keymapPanel = null;
@@ -1772,7 +1861,7 @@ window.VimscopePicker = (function () {
         <div class="bm-list"></div>
         <div class="bm-preview"></div>
       </div>
-      <div class="bm-detail" style="display:flex;align-items:center;gap:10px"><div class="bm-detail-text" style="flex:1 1 auto;min-width:0"></div></div>
+      <div class="bm-detail" style="display:flex;align-items:center;gap:10px"><div style="flex:1 1 auto;min-width:0"><div class="bm-detail-text"></div><div class="vimscope-delete-notice" role="status" hidden></div></div></div>
     `
     );
     donate = setUpDonate(keyTranslator, container.querySelector(".bm-detail"));
@@ -3527,6 +3616,19 @@ window.VimscopePicker = (function () {
       if (setBuffer) buffer = { kind: "cut", nodes: removed, parent: null, index: null };
       cursor = Math.min(lo, Math.max(0, children.length - 1));
       render();
+      deletedFeedback(removed, setBuffer);
+    }
+
+    // "Deleted 3 items (41 bookmarks) · p pastes them · u undoes", with
+    // the red flash — see showDeleteFeedback().
+    function deletedFeedback(nodes, cut) {
+      if (!nodes.length) return;
+      const n = nodes.length;
+      const inside = nodes.reduce((sum, node) => sum + collectBookmarkUrls(node).length, 0);
+      const extra = nodes.some((node) => node.children) && inside !== n ? ` (${inside} bookmark${inside === 1 ? "" : "s"})` : "";
+      const paste = cut ? keyHint("pasteAfter", `pastes ${n === 1 ? "it" : "them"}`) : "";
+      const undo = keyHint("undo", "undoes");
+      showDeleteFeedback(container, listEl, `Deleted ${n} item${n === 1 ? "" : "s"}${extra}${paste}${undo}`, "bookmarks");
     }
 
     // Space — toggles the cursor row into/out of the bulk selection and
@@ -3711,6 +3813,7 @@ window.VimscopePicker = (function () {
       const anchorIdx = anchorNode ? children.indexOf(anchorNode) : -1;
       cursor = anchorIdx >= 0 ? anchorIdx : Math.min(cursor, Math.max(0, children.length - 1));
       render();
+      deletedFeedback(targets, setBuffer);
     }
 
     function stageDelete() {
@@ -4503,6 +4606,11 @@ window.VimscopePicker = (function () {
         return;
       }
       if (donate && donate.handleKey(event)) return;
+      if (repeatGuard(event, [K("cut"), K("yank")])) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       event = keyTranslator.translate(event, { digitsAreCount: pendingCount !== "" || pendingOperator !== null });
       event.stopPropagation();
       scheduleIdleFill();
@@ -5096,6 +5204,12 @@ window.VimscopePicker = (function () {
     let allWindowsView = false;
     const keyTranslator = setUpKeyTranslator("tabs");
     const K = (name) => boundKey(keyTranslator, name);
+    const repeatGuard = makeRepeatGuard(globalThis.VimscopePickerKeymap);
+    // " · u undoes" — or nothing, when that action's unbound.
+    const keyHint = (name, what) => {
+      const k = K(name);
+      return k && k !== "(unbound)" && k !== "?" ? ` · ${k} ${what}` : "";
+    };
     let donate = null; // setUpDonate(), once the container's filled
     let jumpHints = null;
     let keymapPanel = null;
@@ -5311,7 +5425,7 @@ window.VimscopePicker = (function () {
         <div class="suggestions-panel" style="display:none"></div>
       </div>
       <div class="list"></div>
-      <div class="bm-detail tabs-detail" style="display:flex;align-items:center;gap:10px"><div class="bm-detail-text" style="flex:1 1 auto;min-width:0"></div></div>
+      <div class="bm-detail tabs-detail" style="display:flex;align-items:center;gap:10px"><div style="flex:1 1 auto;min-width:0"><div class="bm-detail-text"></div><div class="vimscope-delete-notice" role="status" hidden></div></div></div>
     `
     );
     // The bottom strip, like bookmarks mode's: the cursor row's full title
@@ -6798,6 +6912,13 @@ window.VimscopePicker = (function () {
       if (activeTarget) pendingCloseTabId = activeTarget.id;
       clearSelection();
       renderList();
+      const n = targets.length;
+      showDeleteFeedback(
+        container,
+        listEl,
+        `Cut ${n} tab${n === 1 ? "" : "s"} · closed when you leave unless pasted${keyHint("undo", "undoes")}`,
+        "tabs"
+      );
     }
 
     // Shared by x, D, and bulk-selection x — closes a set of tabs
@@ -6807,6 +6928,8 @@ window.VimscopePicker = (function () {
     // placed in the cut buffer too, so p/P can resolve it as a move).
     function closeTargets(targets) {
       if (!targets.length) return;
+      const n = targets.length;
+      showDeleteFeedback(container, listEl, `Closed ${n} tab${n === 1 ? "" : "s"}${keyHint("undo", "undoes")}`, "tabs");
       // Same launch-window-scoping fix as cutTargets() above.
       const activeTarget = targets.find((t) => t.active && t.windowId === launchWindowId);
       const otherTargets = targets.filter((t) => t !== activeTarget);
@@ -7372,6 +7495,11 @@ window.VimscopePicker = (function () {
         return;
       }
       if (donate && donate.handleKey(event)) return;
+      if (repeatGuard(event, [K("cut"), K("yank")])) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       event = keyTranslator.translate(event, { digitsAreCount: pendingCount !== "" || pendingOperator !== null });
       event.stopPropagation();
 

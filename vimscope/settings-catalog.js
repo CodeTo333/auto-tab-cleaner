@@ -111,6 +111,8 @@
     { id: "insertSuggestionsOpen", type: "bool", key: "vimscopeInsertSuggestionsOpen", def: false, label: "Show history & bookmark suggestions as soon as the insert field opens" },
     { id: "tabsRegexNarrow", type: "bool", key: "vimscopeTabsRegexNarrow", def: false, label: "> regex search shows only the matches" },
     { id: "bulkCloseThreshold", type: "number", key: "vimscopeBulkCloseConfirmThreshold", def: 10, min: 1, max: 100000, label: "Confirm before D closes this many tabs or more" },
+    { id: "deleteNoticeTabs", type: "bool", key: "vimscopeDeleteNoticeTabs", def: true, label: "Closing or cutting tabs: say how many, under the strip's title and URL" },
+    { id: "deleteFlashTabs", type: "bool", key: "vimscopeDeleteFlashTabs", def: false, label: "Closing or cutting tabs: flash the list red" },
     { id: "tabHistoryLimit", type: "number", key: "vimscopeTabHistoryLimit", def: 100, min: 1, max: 100000, label: "Tab history (o/O) limit per window" },
     { id: "undoRestoreMode", type: "choice", key: "vimscopeUndoRestoreMode", def: "normal", options: OPEN_MODES, label: "Undo reopens closed tabs as" },
     { id: "undoRestoreFallback", type: "choice", key: "vimscopeUndoRestoreFallback", def: "cached", options: OPEN_MODES, label: "…but for big undos, as" },
@@ -180,6 +182,19 @@
     { id: "confirmUnsaved", type: "bool", key: "vimscopeBookmarksConfirmUnsaved", def: false, label: "Ask to save or discard changes when closing bookmarks mode" },
     { id: "bulkOpenThreshold", type: "number", key: "vimscopeBulkOpenConfirmThreshold", def: 20, min: 1, max: 100000, label: "Confirm before opening a folder with more than this many bookmarks" },
     { id: "bulkDeleteThreshold", type: "number", key: "vimscopeBulkDeleteConfirmThreshold", def: 20, min: 1, max: 100000, label: "Confirm before D deletes more than this many bookmarks" },
+    { id: "deleteNoticeBookmarks", type: "bool", key: "vimscopeDeleteNoticeBookmarks", def: true, label: "Deleting bookmarks: say how many, under the strip's title and URL" },
+    { id: "deleteFlashBookmarks", type: "bool", key: "vimscopeDeleteFlashBookmarks", def: true, label: "Deleting bookmarks: flash the list red" },
+    {
+      id: "deleteFlashStyle",
+      type: "choice",
+      key: "vimscopeDeleteFlashStyle",
+      def: "outline",
+      label: "Delete flash, both modes",
+      options: [
+        { value: "outline", label: "Just the red outline" },
+        { value: "full", label: "Red over the rows, inside a red outline" }
+      ]
+    },
     { id: "openMode", type: "choice", key: "vimscopeOpenMode", def: "normal", options: OPEN_MODES, label: "Opening a folder's bookmarks: open them as" },
     { id: "openModeFallback", type: "choice", key: "vimscopeOpenModeFallback", def: "cached", options: OPEN_MODES, label: "…but for big folders, as" },
     { id: "openModeFallbackThreshold", type: "number", key: "vimscopeOpenModeFallbackThreshold", def: 7, min: 1, max: 100000, label: "…for folders with this many bookmarks or more" },

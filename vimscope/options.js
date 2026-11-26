@@ -571,6 +571,28 @@ pageNavElementSearchInput.addEventListener("change", () => {
   chrome.storage.local.set({ [pageNavKeymap.ELEMENT_SEARCH_SECONDS_KEY]: v });
 });
 
+// Delete feedback (picker.js's showDeleteFeedback()), per mode.
+const DELETE_FEEDBACK = [
+  ["delete-notice-bookmarks", "vimscopeDeleteNoticeBookmarks", true],
+  ["delete-flash-bookmarks", "vimscopeDeleteFlashBookmarks", true],
+  ["delete-notice-tabs", "vimscopeDeleteNoticeTabs", true],
+  ["delete-flash-tabs", "vimscopeDeleteFlashTabs", false]
+];
+const deleteFlashStyleSelect = document.getElementById("delete-flash-style");
+chrome.storage.local.get("vimscopeDeleteFlashStyle").then((result) => {
+  deleteFlashStyleSelect.value = result.vimscopeDeleteFlashStyle === "full" ? "full" : "outline";
+});
+deleteFlashStyleSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ vimscopeDeleteFlashStyle: deleteFlashStyleSelect.value });
+});
+chrome.storage.local.get(DELETE_FEEDBACK.map(([, key]) => key)).then((result) => {
+  for (const [id, key, def] of DELETE_FEEDBACK) {
+    const box = document.getElementById(id);
+    box.checked = typeof result[key] === "boolean" ? result[key] : def;
+    box.addEventListener("change", () => chrome.storage.local.set({ [key]: box.checked }));
+  }
+});
+
 // The picker's saved favicon size (picker.js's faviconUrlFor()).
 const faviconSizeSelect = document.getElementById("favicon-size");
 chrome.storage.local.get("vimscopeFaviconSize").then((result) => {
