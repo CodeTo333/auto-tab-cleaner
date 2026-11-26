@@ -120,6 +120,11 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 - a dimmer title
 - a greyed-out icon
 
+**Added — Escape always leaves text boxes** (options page → Page navigation, off by default). Some sites use `Esc` to keep you in their text box, like claude.ai's prompt. With this on:
+- If something is open by the box, like a suggestions list, a mention picker or a menu, the site gets the `Esc` to close it, and you stay in the box. The next `Esc` takes you out.
+- If nothing else is showing, `Esc` takes you out straight away, and the site never sees it.
+- If the site puts you straight back in, you're taken out again; clicking back in yourself still works.
+
 **Added — slow loading of Cached tabs** (options page, off by default): while the computer isn't busy, Cached placeholders get loaded for real in the background, one at a time, so clicking into one later is instant. vimscope checks the CPU every 2 seconds (`chrome.system.cpu`). It loads the next placeholder only when all of these hold:
 - the CPU has stayed under 25% busy for 10 seconds straight
 - at least 30 seconds have passed since the last one

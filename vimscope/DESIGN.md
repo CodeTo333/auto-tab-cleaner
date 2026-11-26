@@ -1067,5 +1067,14 @@ User presses hotkey
   - Besides the capture-phase `play`/`playing` listener, a 500 ms sweep pauses playing media. Every 6th sweep it walks shadow roots too, since `play` isn't composed. The sweep runs for 10 minutes at most.
   - The tab stays in `vimscopeSlowLoadPause` until injected at `complete`, so switching to it mid-load still gets the guard into the real page. Activation no longer clears it.
   - Tests: bg_slowload_test (28). guard_real_test (4) runs real autoplaying `<video>`s in headless Chrome: a control plays without the guard, and with it they're paused, paused again after `play()`, and paused inside a shadow root.
+
+- **Escape always leaves text boxes; unloaded tabs marked (2026-11-26, at request).**
+  - Escape: `vimscopeEscapeAlwaysLeaves` (off by default). `handleEditableEscape` used to defer the blur and skip it if the page called `preventDefault()`, which claude.ai does. With the setting on, it consumes the Escape, which it can do first because global-hotkeys' window capture listener is registered at document_start, ahead of any page listener. It then blurs the deep active element and its host.
+    - The page's `blur`/`focusout` handlers are stopped on window capture for that one blur, so a site that refocuses on blur never learns it lost focus.
+    - For 300 ms, a `focusin` back into the same box is undone, unless a trusted pointerdown, keydown or touchstart comes first (that's you).
+    - It's in the options page, the `?` catalog, and sync.
+  - Unloaded tabs: `serializeTab` adds `load` ("cached" for a lazy.html URL, "asleep" for discarded or `status: "unloaded"`, else "") and `target` (a cached tab's real URL). Rows get `.unloaded`, which dims the title and greys the favicon, plus a `.load-tag` (dashed for cached). The title and URL fall back to `target`, and the bottom strip names the state.
+  - Tests: esc_always_test (8), with a fake site that swallows Escape and one that grabs focus back on blur. tabs_load_test (7).
+
 - **Unloaded-tab markers are settings (2026-11-26, at request).** `vimscopeUnloadedTag` (the cached/asleep tag), `vimscopeDimUnloadedTitles` (`.dim-title`) and `vimscopeDimUnloadedIcons` (`.dim-icon`) are all off by default and followed live in picker.js's `unloadedLook`. Rows still get `.unloaded`, and the bottom strip still names the state. Options, the `?` catalog and sync are updated. Tests: tabs_load_test (6), tabs_load_dim_test (2), tabs_load_dimtitle_test (1).
 

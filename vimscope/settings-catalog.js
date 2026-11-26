@@ -222,6 +222,7 @@
   // --- Page navigation -----------------------------------------------------
   add("page", "Page navigation", [
     { id: "pageNavEnabled", type: "bool", key: "vimscopePageNavEnabled", def: true, label: "Vimium-style page navigation (when the picker isn't open)" },
+    { id: "escapeAlwaysLeaves", type: "bool", key: "vimscopeEscapeAlwaysLeaves", def: false, label: "Escape always leaves text boxes, even on sites that keep you in them" },
     { id: "scrollStep", type: "number", key: "vimscopePageNavScrollStep", def: 60, min: 1, max: 2000, unit: "px", label: "Scroll step (j/k/h/l)" },
     {
       id: "scrollStyle",

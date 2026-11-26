@@ -46,7 +46,14 @@
       .filter((b) => b.tokens.length);
   }
 
+  // Escape always leaves a text box (options page, off by default), even
+  // on sites that use Escape themselves to keep you in it (claude.ai's
+  // prompt box).
+  const ESCAPE_ALWAYS_KEY = "vimscopeEscapeAlwaysLeaves";
+  let escapeAlwaysLeaves = false;
+
   function applySettings(result) {
+    if (ESCAPE_ALWAYS_KEY in result) escapeAlwaysLeaves = result[ESCAPE_ALWAYS_KEY] === true;
     if (km.ENABLED_KEY in result) enabled = result[km.ENABLED_KEY] !== false;
     if (km.KEYMAP_KEY in result) keymap = km.resolveKeymap(result[km.KEYMAP_KEY]);
     if (km.BARE_TAB_JUMPS_KEY in result) bareTabJumps = result[km.BARE_TAB_JUMPS_KEY] !== false;
@@ -100,6 +107,7 @@
     km.RELATIVE_NUMBER_COLOR_KEY,
     km.MARKS_SCOPE_KEY,
     km.ELEMENT_SEARCH_SECONDS_KEY,
+    ESCAPE_ALWAYS_KEY,
     ...(CC ? [CC.STORAGE_KEY] : []),
     ...(SM ? [SM.STORAGE_KEY] : [])
   ];
@@ -3373,13 +3381,144 @@
     return false;
   }
 
+  // What might be open over or beside a text box, that its Escape would
+  // close: the box's own list (aria-expanded, aria-controls / aria-owns),
+  // ARIA popups (listbox, menu, tooltip, dialog), and the usual class names
+  // (suggest, autocomplete, typeahead, popover, mention, "open" dropdowns).
+  // Each with a snapshot of how it looks now, for popupClosed().
+  const POPUP_SELECTOR = [
+    '[role="listbox"]',
+    '[role="menu"]',
+    '[role="tooltip"]',
+    '[role="dialog"]',
+    '[role="alertdialog"]',
+    '[aria-expanded="true"]',
+    '[data-state="open"]',
+    '[class*="suggest" i]',
+    '[class*="autocomplete" i]',
+    '[class*="typeahead" i]',
+    '[class*="popover" i]',
+    '[class*="mention" i]',
+    '[class*="dropdown" i][class*="open" i]'
+  ].join(",");
+  function popupShown(p) {
+    if (!p || !p.isConnected || p.hidden) return false;
+    const r = p.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    const cs = getComputedStyle(p);
+    return cs.visibility !== "hidden" && cs.display !== "none" && parseFloat(cs.opacity || "1") > 0.05;
+  }
+  function popupState(p) {
+    return { el: p, expanded: p.getAttribute("aria-expanded"), state: p.getAttribute("data-state"), cls: p.className && p.className.baseVal !== undefined ? p.className.baseVal : p.className };
+  }
+  function openPopups(box) {
+    const found = new Set();
+    if (box && box.getAttribute) {
+      if (box.getAttribute("aria-expanded") === "true") found.add(box);
+      for (const attr of ["aria-controls", "aria-owns"]) {
+        for (const id of (box.getAttribute(attr) || "").split(/\s+/).filter(Boolean)) {
+          const t = document.getElementById(id);
+          if (t) found.add(t);
+        }
+      }
+    }
+    try {
+      for (const p of document.querySelectorAll(POPUP_SELECTOR)) found.add(p);
+    } catch {}
+    // Not the box itself or what it's inside (a page-wide [data-state] or
+    // a dialog the box lives in counts only if Escape would close it —
+    // that's still "something else showing", so those stay).
+    return [...found].filter((p) => p === box || (popupShown(p) && !(box && p.contains && p.contains(box) && p.getAttribute("role") !== "dialog"))).map(popupState);
+  }
+  function popupClosed(snap) {
+    const p = snap.el;
+    if (!popupShown(p) && p !== document.activeElement) return true;
+    if (snap.expanded === "true" && p.getAttribute("aria-expanded") !== "true") return true;
+    if (snap.state === "open" && p.getAttribute("data-state") !== "open") return true;
+    const cls = p.className && p.className.baseVal !== undefined ? p.className.baseVal : p.className;
+    return cls !== snap.cls && /\b(open|show|shown|visible|active|expanded)\b/i.test(snap.cls || "") && !/\b(open|show|shown|visible|active|expanded)\b/i.test(cls || "");
+  }
+
+  // Out of a text box, for "Escape always leaves text boxes". The page
+  // isn't told about the blur (its blur / focusout handlers are what put
+  // the focus back, on some sites): stopped on window in the capture
+  // phase, before they're reached. And for a moment after, the page
+  // putting the focus back in that box is undone — unless it's you (a
+  // click, tap or key), which ends that.
+  function leaveBox(el, host) {
+    const hush = (e) => {
+      if (e.target === el || e.target === host) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    };
+    const leave = () => {
+      for (const t of ["blur", "focusout"]) window.addEventListener(t, hush, true);
+      try {
+        if (el && el.blur) el.blur();
+        if (host && host !== el && host.blur) host.blur();
+      } finally {
+        for (const t of ["blur", "focusout"]) window.removeEventListener(t, hush, true);
+      }
+    };
+    leave();
+    const until = Date.now() + 300;
+    const stop = () => {
+      document.removeEventListener("focusin", back, true);
+      for (const t of ["pointerdown", "keydown", "touchstart"]) window.removeEventListener(t, mine, true);
+    };
+    const back = (e) => {
+      if (Date.now() > until) return stop();
+      if (e.target === host || e.target === el || (host && host.contains && host.contains(e.target))) setTimeout(leave, 0);
+    };
+    const mine = (e) => {
+      if (e.isTrusted) stop();
+    };
+    document.addEventListener("focusin", back, true);
+    for (const t of ["pointerdown", "keydown", "touchstart"]) window.addEventListener(t, mine, true);
+    setTimeout(stop, 350);
+  }
+
   // Escape while typing in a field: leave the field so the page keys work
   // again (Vimium does the same). Deliberately not consumed, and the blur
   // deferred until after the page's own handlers have run — if the site
   // uses that Escape itself (closing an autocomplete dropdown) and says so
   // with preventDefault(), the field keeps focus.
+  //
+  // With "Escape always leaves text boxes" on (this runs first, on window
+  // in the capture phase, before any page listener):
+  //   - nothing open beside the box (openPopups()): out of it, and the
+  //     site never sees the Escape — claude.ai's prompt box keeps it;
+  //   - something open: the site gets the Escape to close it; if that
+  //     closed something, you stay in the box (the next Escape leaves),
+  //     otherwise out you go.
   function handleEditableEscape(event) {
     if (!enabled || event.key !== "Escape" || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    if (escapeAlwaysLeaves) {
+      let el = document.activeElement;
+      while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+      const host = document.activeElement;
+      const open = openPopups(el);
+      // Nothing else showing — just you in the box: out, and the site
+      // never sees this Escape.
+      if (!open.length) {
+        consume(event);
+        leaveBox(el, host);
+        return;
+      }
+      // Something open (suggestions, a menu, a mention picker): the site
+      // gets this Escape to close it. If it did, you stay in the box; if
+      // nothing closed, out you go.
+      // 60 ms: long enough for the site to have closed it (a re-render),
+      // short enough not to notice. A timer, not a frame: frames don't run
+      // in some states (hidden, headless), timers do.
+      setTimeout(() => {
+        if (document.activeElement !== host) return; // the site moved the focus itself
+        if (open.some(popupClosed)) return;
+        leaveBox(el, host);
+      }, 60);
+      return;
+    }
     const el = document.activeElement;
     setTimeout(() => {
       if (!event.defaultPrevented && document.activeElement === el && el.blur) el.blur();

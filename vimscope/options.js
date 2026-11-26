@@ -530,6 +530,10 @@ chrome.storage.local
     pageNavHintCharsInput.value = result[pageNavKeymap.HINT_CHARS_KEY] || pageNavKeymap.DEFAULT_HINT_CHARS;
   });
 
+const escapeAlwaysBox = document.getElementById("escape-always-leaves");
+chrome.storage.local.get("vimscopeEscapeAlwaysLeaves").then((r) => (escapeAlwaysBox.checked = r.vimscopeEscapeAlwaysLeaves === true));
+escapeAlwaysBox.addEventListener("change", () => chrome.storage.local.set({ vimscopeEscapeAlwaysLeaves: escapeAlwaysBox.checked }));
+
 pageNavEnabledCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [pageNavKeymap.ENABLED_KEY]: pageNavEnabledCheckbox.checked });
 });

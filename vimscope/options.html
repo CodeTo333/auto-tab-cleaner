@@ -896,6 +896,20 @@
     installed, turn one of the two off, or both will act on every key.
   </p>
 
+  <label>
+    <input type="checkbox" id="escape-always-leaves" />
+    <span>Escape always leaves text boxes, even on sites that keep you in them</span>
+  </label>
+  <p class="hint">
+    Off by default. <code>Esc</code> in a text box normally leaves it, unless the site uses that
+    <code>Esc</code> itself, for example to close a suggestions dropdown. Some sites use it to keep
+    you in the box, like claude.ai's prompt. With this on, if a suggestions list, mention picker
+    or menu is open by the box, the site still gets that <code>Esc</code> to close it and you stay
+    in the box; the next <code>Esc</code> takes you out. With nothing else showing,
+    <code>Esc</code> takes you out straight away, and the site never sees it. If the site puts you
+    straight back in, you're taken out again.
+  </p>
+
   <label class="row">
     <span>Scroll step (<code>j</code>/<code>k</code>/<code>h</code>/<code>l</code>), px:</span>
     <input type="number" id="page-nav-scroll-step" min="1" max="2000" />
