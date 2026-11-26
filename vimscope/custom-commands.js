@@ -306,12 +306,62 @@
   // ";" starts a new step, completes that step instead. → { start, items:
   // [{ name, detail, kind }] }, start being where the word being
   // completed begins.
+  // After a step's name and a space: its arguments. A fixed set of words
+  // (autoload's pause / resume / toggle / status, sort-tabs' url / title,
+  // the -all steps' everywhere) are listed to pick from, each saying what
+  // it does; anything else (a number, a URL, keys) gets one line saying
+  // what it takes, which Tab doesn't fill in (hint: true).
+  const CHOICE_HELP = {
+    autoload: {
+      pause: "Stop loading Cached tabs in the background, until resume or the browser restarts",
+      resume: "Start loading them again",
+      toggle: "Pause if it's running, resume if it's paused (what plain :autoload does)",
+      status: "Say whether it's on, paused or off, and how many Cached tabs are left"
+    },
+    "sort-tabs": { url: "By address (the default)", title: "By title" },
+    "reload-all": { everywhere: "Every window, not just this one" },
+    "hard-reload-all": { everywhere: "Every window, not just this one" },
+    "load-all": { everywhere: "Every window, not just this one" }
+  };
+  const ARG_HINTS = {
+    "<n>": "a tab number: 1, 2, … or -1 for the last",
+    "[n]": "optional: how many (default 1)",
+    "[n] [url]": "optional: how many, then a URL or search words",
+    "<url>": "a URL or search words",
+    "[url]": "optional: a URL or search words",
+    "[tabs]": "optional: tab numbers — 3, -1 for the last, a range like 2-5; none: this tab (or tabs mode's selection)",
+    "<keys>": "keys to send: c, Shift+N, Ctrl+ArrowLeft, Space, Enter… (several, space-separated)",
+    "<ms>": "milliseconds to wait (up to 10000)"
+  };
+  function argCompletions(segment, offset) {
+    const m = /^(\S+)(\s+)(.*)$/s.exec(segment);
+    const step = m && STEPS.find((x) => x.name === m[1]);
+    if (!step || !step.args) return { start: offset + segment.length, items: [] };
+    const argsText = m[3];
+    const argStart = offset + m[1].length + m[2].length;
+    const choices = /^\[([a-z]+(?:\|[a-z]+)*)\]$/.exec(step.args);
+    if (choices) {
+      // One word; after it, nothing more to offer.
+      if (/\s/.test(argsText)) return { start: offset + segment.length, items: [] };
+      const q = argsText.toLowerCase();
+      const help = CHOICE_HELP[step.name] || {};
+      const items = choices[1]
+        .split("|")
+        .map((name, order) => ({ name, order, rank: matchRank(q, name) }))
+        .filter((x) => x.rank)
+        .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.order - b.order)
+        .map((x) => ({ name: x.name, detail: help[x.name] || "", kind: "arg" }));
+      return { start: argStart, items };
+    }
+    return { start: argStart, items: [{ name: step.args, detail: ARG_HINTS[step.args] || step.help, kind: "hint", hint: true }] };
+  }
+
   function completions(line, commands, extra) {
     const start = Math.max(line.lastIndexOf(";"), line.lastIndexOf("\n")) + 1;
     const segment = line.slice(start);
     const lead = segment.length - segment.trimStart().length;
     const word = segment.trimStart();
-    if (/\s/.test(word)) return { start: start + lead, items: [] };
+    if (/\s/.test(word)) return argCompletions(word, start + lead);
     const q = word.toLowerCase();
     const all = [
       ...(start === 0 ? (extra || []).map((e) => ({ name: e.name, detail: e.detail, kind: "command" })) : []),
@@ -465,7 +515,7 @@
           (i === index ? " background: #45475a;" : "");
         const name = document.createElement("span");
         name.textContent = item.name;
-        name.style.cssText = `flex: none; color: ${item.kind === "custom" ? "#a6e3a1" : item.kind === "command" ? "#f9e2af" : "#89b4fa"};`;
+        name.style.cssText = `flex: none; color: ${item.kind === "custom" ? "#a6e3a1" : item.kind === "command" ? "#f9e2af" : item.kind === "arg" ? "#cba6f7" : item.kind === "hint" ? "#7f849c" : "#89b4fa"};`;
         const detail = document.createElement("span");
         detail.textContent = item.detail || "";
         detail.style.cssText = "opacity: 0.6; overflow: hidden; text-overflow: ellipsis;";
@@ -501,7 +551,7 @@
 
     function fill() {
       const item = items[index];
-      if (!item) return;
+      if (!item || item.hint) return;
       const rest = typed.slice(start).replace(/^\S*/, "");
       input.value = typed.slice(0, start) + item.name + rest;
       const caret = start + item.name.length;
@@ -510,7 +560,8 @@
     }
 
     function step(delta) {
-      if (!items.length) return;
+      // Only a "what it takes" line: nothing to step to.
+      if (!items.length || items.every((x) => x.hint)) return;
       index = index < 0 ? (delta > 0 ? 0 : items.length - 1) : (index + delta + items.length) % items.length;
       fill();
     }

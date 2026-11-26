@@ -1078,3 +1078,15 @@ User presses hotkey
 
 - **Unloaded-tab markers are settings (2026-11-26, at request).** `vimscopeUnloadedTag` (the cached/asleep tag), `vimscopeDimUnloadedTitles` (`.dim-title`) and `vimscopeDimUnloadedIcons` (`.dim-icon`) are all off by default and followed live in picker.js's `unloadedLook`. Rows still get `.unloaded`, and the bottom strip still names the state. Options, the `?` catalog and sync are updated. Tests: tabs_load_test (6), tabs_load_dim_test (2), tabs_load_dimtitle_test (1).
 
+- **Argument completion; autoplay stopped before it starts (2026-11-26, at request).**
+  - Completion: `completions()` hands a segment with a space to `argCompletions()`. A `[a|b|c]` arg spec becomes choices, ranked like names, with descriptions from `CHOICE_HELP` and kind `arg` (purple). Anything else gives one `hint` row from `ARG_HINTS` (grey), which `fill()` and `step()` skip. Nothing is offered past the single word.
+  - Audio leak: "half a second of the video plays and you can hear it". The pause-on-`play` guard ran in the isolated world, after `play()` had already started output.
+    - `slowLoadBlockAutoplay` is injected with `world: "MAIN"`. It replaces `HTMLMediaElement.prototype.play` so it pauses and rejects with `NotAllowedError` until a trusted pointerdown, keydown or touchstart.
+    - It's injected earliest via `vimscope:slow_load_hello`, which global-hotkeys.js sends at document_start in the top frame, only when `vimscopeSlowLoad` is on. It's also injected on `loading`/`complete` into all frames.
+    - The isolated guard stays, for `autoplay`-attribute media.
+    - Backstop: the tab is temp-muted before navigating (session `vimscopeSlowLoadTempMute`, only if it wasn't muted). It's unmuted 3 s after `complete`, or on activation.
+  - Tests:
+    - cc_args_test (11)
+    - block_real_test (4, a real browser): `play()` is refused, with no `playing` event and no frames; an `autoplay` video is paused.
+    - bg_slowload_test (39): hello injects both worlds into the right frame, temp mute before navigation, unmute on visit and after 3 s.
+
