@@ -145,8 +145,18 @@
     vimscopeGlobalKeySearch: "/",
     vimscopeGlobalKeyBookmarks: "b",
     // Ctrl+D rather than a bare key, which leaves m for marks.
-    vimscopeGlobalKeyBookmarkPage: "Ctrl+D"
+    vimscopeGlobalKeyBookmarkPage: "Ctrl+D",
+    // A new tab with the picker's "go to" bar ready to type in
+    // (background.js's openNewTabSearch()). Checked first, in every mode,
+    // even with the picker or a page menu open, when it has a modifier.
+    vimscopeGlobalKeyNewTab: "Ctrl+G",
+    // The same, straight into tabs mode, its fuzzy search, or bookmarks
+    // mode. Unbound by default ("" — OPTIONAL_TRIGGERS can be unbound).
+    vimscopeGlobalKeyNewTabTabs: "",
+    vimscopeGlobalKeyNewTabSearch: "",
+    vimscopeGlobalKeyNewTabBookmarks: ""
   };
+  const OPTIONAL_TRIGGERS = ["vimscopeGlobalKeyNewTabTabs", "vimscopeGlobalKeyNewTabSearch", "vimscopeGlobalKeyNewTabBookmarks"];
 
   function defaultKeymap() {
     return Object.fromEntries(ACTIONS.map((a) => [a.name, a.key]));
@@ -260,6 +270,7 @@
     defaultKeymap,
     resolveKeymap,
     PICKER_TRIGGER_DEFAULTS,
+    OPTIONAL_TRIGGERS,
     tokenFromEvent,
     splitBinding,
     keymapWarnings,

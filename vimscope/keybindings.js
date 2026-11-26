@@ -2,6 +2,11 @@ const KEY_TABS = "vimscopeGlobalKeyTabs";
 const KEY_SEARCH = "vimscopeGlobalKeySearch";
 const KEY_BOOKMARKS = "vimscopeGlobalKeyBookmarks";
 const KEY_BOOKMARK_PAGE = "vimscopeGlobalKeyBookmarkPage";
+const KEY_NEW_TAB = "vimscopeGlobalKeyNewTab";
+const KEY_NEW_TAB_TABS = "vimscopeGlobalKeyNewTabTabs";
+const KEY_NEW_TAB_SEARCH = "vimscopeGlobalKeyNewTabSearch";
+const KEY_NEW_TAB_BOOKMARKS = "vimscopeGlobalKeyNewTabBookmarks";
+const OPTIONAL_TRIGGERS = globalThis.VimscopePageNavKeymap.OPTIONAL_TRIGGERS;
 
 const DEFAULTS = globalThis.VimscopePageNavKeymap.PICKER_TRIGGER_DEFAULTS;
 
@@ -9,13 +14,18 @@ const inputs = {
   [KEY_TABS]: document.getElementById("key-tabs"),
   [KEY_SEARCH]: document.getElementById("key-search"),
   [KEY_BOOKMARKS]: document.getElementById("key-bookmarks"),
-  [KEY_BOOKMARK_PAGE]: document.getElementById("key-bookmark-page")
+  [KEY_BOOKMARK_PAGE]: document.getElementById("key-bookmark-page"),
+  [KEY_NEW_TAB]: document.getElementById("key-new-tab"),
+  [KEY_NEW_TAB_TABS]: document.getElementById("key-new-tab-tabs"),
+  [KEY_NEW_TAB_SEARCH]: document.getElementById("key-new-tab-search"),
+  [KEY_NEW_TAB_BOOKMARKS]: document.getElementById("key-new-tab-bookmarks")
 };
 
 function showTriggers() {
   chrome.storage.local.get(Object.keys(DEFAULTS)).then((result) => {
     for (const key of Object.keys(DEFAULTS)) {
       inputs[key].value = result[key] || DEFAULTS[key];
+      if (OPTIONAL_TRIGGERS.includes(key)) inputs[key].placeholder = "(unbound — click and press a key)";
     }
   });
 }
@@ -78,9 +88,12 @@ for (const key of Object.keys(DEFAULTS)) {
       return;
     }
     if (IGNORED_KEYS.has(event.key)) return;
-    const value = formatBinding(event);
+    // Backspace / Delete unbinds the optional ones (the new-tab variants).
+    const unbind = OPTIONAL_TRIGGERS.includes(key) && (event.key === "Backspace" || event.key === "Delete") && !event.ctrlKey && !event.altKey && !event.metaKey;
+    const value = unbind ? "" : formatBinding(event);
     input.value = value;
     chrome.storage.local.set({ [key]: value });
+    if (unbind) input.blur();
     renderPageNavWarnings();
   });
 }

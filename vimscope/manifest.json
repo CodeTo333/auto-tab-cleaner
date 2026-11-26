@@ -22,6 +22,18 @@
     "bookmark-current-page": {
       "suggested_key": { "default": "Ctrl+D" },
       "description": "Bookmark the current page and choose a folder"
+    },
+    "open-new-tab-search": {
+      "description": "New tab, ready to type where to go"
+    },
+    "open-new-tab-tabs": {
+      "description": "New tab, in tabs mode"
+    },
+    "open-new-tab-tabs-search": {
+      "description": "New tab, in tabs mode's fuzzy search"
+    },
+    "open-new-tab-bookmarks": {
+      "description": "New tab, in bookmarks mode"
     }
   },
   "options_page": "options.html",

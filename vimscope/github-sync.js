@@ -69,7 +69,7 @@
     "vimscopeWidthPercent", "vimscopeHeightPercent", "vimscopeFontSizeLegacy", "vimscopeFontSizeConstant", "vimscopeFontMinSize",
     "vimscopeFontMaxSize", "vimscopeSelectionColor", "vimscopeRelativeNumbers", "vimscopeFaviconSize", "vimscopeRelativeNumberColor", "vimscopeScrolloff",
     "vimscopeJumpHintPosition", "vimscopeJumpHintPercent", "vimscopeNtpOverrideEnabled",
-    "vimscopeGlobalKeyTabs", "vimscopeGlobalKeySearch", "vimscopeGlobalKeyBookmarks", "vimscopeGlobalKeyBookmarkPage",
+    "vimscopeGlobalKeyTabs", "vimscopeGlobalKeySearch", "vimscopeGlobalKeyBookmarks", "vimscopeGlobalKeyBookmarkPage", "vimscopeGlobalKeyNewTab", "vimscopeGlobalKeyNewTabTabs", "vimscopeGlobalKeyNewTabSearch", "vimscopeGlobalKeyNewTabBookmarks", "vimscopeNewTabPosition",
     "vimscopePageNavEnabled", "vimscopePageNavScrollStep", "vimscopePageNavSmoothScroll", "vimscopePageNavHintChars",
     "vimscopePageNavBareTabJumps", "vimscopeVisualScrolloff", "vimscopeTextLineNumbers", "vimscopeTextFindAcrossLines",
     "vimscopeSiteList", "vimscopeSiteListRaw", "vimscopeSiteListMode",

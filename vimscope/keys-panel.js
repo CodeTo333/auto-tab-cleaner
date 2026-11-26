@@ -31,11 +31,16 @@
   if (globalThis.VimscopeKeysPanel) return;
 
   const COMMIT_DELAY_MS = 800; // sequence recording: save once you pause
+  const openPanels = new Set(); // each open panel's ui (isRecording())
   const TRIGGER_LABELS = {
     vimscopeGlobalKeyTabs: "Open the tabs picker",
     vimscopeGlobalKeySearch: "Open the tabs picker, straight into fuzzy search",
     vimscopeGlobalKeyBookmarks: "Open the bookmarks picker",
-    vimscopeGlobalKeyBookmarkPage: "Bookmark this page (choose a folder)"
+    vimscopeGlobalKeyBookmarkPage: "Bookmark this page (choose a folder)",
+    vimscopeGlobalKeyNewTab: "New tab, ready to type where to go (works everywhere, even with the picker open)",
+    vimscopeGlobalKeyNewTabTabs: "New tab, in tabs mode",
+    vimscopeGlobalKeyNewTabSearch: "New tab, in tabs mode's fuzzy search",
+    vimscopeGlobalKeyNewTabBookmarks: "New tab, in bookmarks mode"
   };
   // Shared rows whose two modes word the action differently.
   const SHARED_LABELS = {
@@ -238,7 +243,7 @@
     },
     triggers: {
       title: "Opening the picker",
-      blurb: "The bare keys that open Vimscope from a page",
+      blurb: "The keys that open Vimscope from a page, and the new-tab key",
       record: "trigger",
       rows: () =>
         Object.keys(nk().PICKER_TRIGGER_DEFAULTS).map((key) => ({ name: key, group: "From a page", label: TRIGGER_LABELS[key] || key })),
@@ -252,16 +257,16 @@
       },
       show(state, name) {
         const value = state.values[name];
-        const duplicate = Object.entries(state.values).some(([k, v]) => k !== name && v === value);
+        const duplicate = !!value && Object.entries(state.values).some(([k, v]) => k !== name && v === value);
         const def = nk().PICKER_TRIGGER_DEFAULTS[name];
-        return { text: value, warn: duplicate, unbound: false, changed: value !== def, def };
+        return { text: value || "(unbound)", warn: duplicate, unbound: !value, changed: value !== def, def: def || "unbound" };
       },
       warnings(state) {
         const out = [];
         const entries = Object.entries(state.values);
         entries.forEach(([a, va], i) => {
           for (const [b, vb] of entries.slice(i + 1)) {
-            if (va === vb) out.push(`"${TRIGGER_LABELS[a]}" and "${TRIGGER_LABELS[b]}" are both ${va} — only the first one runs.`);
+            if (va && va === vb) out.push(`"${TRIGGER_LABELS[a]}" and "${TRIGGER_LABELS[b]}" are both ${va} — only the first one runs.`);
           }
         });
         // Checked before page navigation, so a page key starting with one
@@ -282,7 +287,8 @@
       reset(state, name) {
         return this.set(state, name, nk().PICKER_TRIGGER_DEFAULTS[name]);
       },
-      async unbind(state) {
+      async unbind(state, name) {
+        if (nk().OPTIONAL_TRIGGERS.includes(name)) return this.set(state, name, "");
         return { state, notice: "The keys that open the picker can't be unbound — rebind one instead (Enter), or r to reset it." };
       }
     }
@@ -669,6 +675,7 @@
       settingsState: null,
       editing: null
     };
+    openPanels.add(ui);
     let rowEls = [];
     // Supporter-locked actions (picker-keymap's supporter: true): greyed
     // with a 🔒 until a supporter key's pasted — still bindable.
@@ -1414,6 +1421,7 @@
     function close() {
       if (ui.closed) return;
       ui.closed = true;
+      openPanels.delete(ui);
       clearTimeout(ui.commitTimer);
       host.remove();
       if (changes.size) showSummary([...changes.values()]);
@@ -1445,5 +1453,12 @@
     };
   }
 
-  globalThis.VimscopeKeysPanel = { open, SET_ORDER, takeSummaryKey };
+  // Is a key being recorded (or a setting typed) in an open panel? Then
+  // global-hotkeys.js's always-on new-tab key leaves the press alone, so
+  // it can be recorded as a binding.
+  function isRecording() {
+    return [...openPanels].some((ui) => ui.recording || ui.editing);
+  }
+
+  globalThis.VimscopeKeysPanel = { open, SET_ORDER, takeSummaryKey, isRecording };
 })();

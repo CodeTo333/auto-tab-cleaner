@@ -32,6 +32,20 @@
   // browser-level shortcut, so there's nothing for Chrome to be holding
   // onto in the first place.
   const KEY_BOOKMARK_PAGE = "vimscopeGlobalKeyBookmarkPage";
+  // A new tab, ready to type where to go (background.js's
+  // openNewTabSearch()). With a modifier (default Ctrl+G) it's checked
+  // before everything else below — the picker, its ? panel, page-nav's
+  // menus and modes, text fields — so it works wherever you are; a bare
+  // key is only a trigger like the others.
+  const KEY_NEW_TAB = "vimscopeGlobalKeyNewTab";
+  // Its variants, unbound by default: storage key → what the new tab's
+  // picker opens in (background.js's NEW_TAB_QUERY).
+  const NEW_TAB_KINDS = {
+    [KEY_NEW_TAB]: "goto",
+    vimscopeGlobalKeyNewTabTabs: "tabs",
+    vimscopeGlobalKeyNewTabSearch: "search",
+    vimscopeGlobalKeyNewTabBookmarks: "bookmarks"
+  };
 
   // Parses a stored binding into {key, ctrl, alt, shift, meta, hasModifiers}
   // — keybindings.html now records these directly off a real keydown (see
@@ -105,9 +119,17 @@
   // user explicitly recorded is still honored (and wins over page-nav, see
   // the listener below).
   let keyBookmarkPageSpec = parseBinding("m");
+  // [{ spec, kind }] for each bound new-tab key.
+  let newTabSpecs = [{ spec: parseBinding("Ctrl+G"), kind: "goto" }];
 
-  const TRIGGER_KEYS = [KEY_TABS, KEY_SEARCH, KEY_BOOKMARKS, KEY_BOOKMARK_PAGE];
-  const TRIGGER_DEFAULTS = { [KEY_TABS]: "o", [KEY_SEARCH]: "/", [KEY_BOOKMARKS]: "b", [KEY_BOOKMARK_PAGE]: "Ctrl+D" };
+  const TRIGGER_KEYS = [KEY_TABS, KEY_SEARCH, KEY_BOOKMARKS, KEY_BOOKMARK_PAGE, ...Object.keys(NEW_TAB_KINDS)];
+  const TRIGGER_DEFAULTS = {
+    [KEY_TABS]: "o",
+    [KEY_SEARCH]: "/",
+    [KEY_BOOKMARKS]: "b",
+    [KEY_BOOKMARK_PAGE]: "Ctrl+D",
+    ...(globalThis.VimscopePageNavKeymap?.PICKER_TRIGGER_DEFAULTS || { [KEY_NEW_TAB]: "Ctrl+G" })
+  };
   function loadTriggers() {
     chrome.storage.local.get(TRIGGER_KEYS).then((result) => {
       const spec = (key) => parseBinding(result[key] || TRIGGER_DEFAULTS[key]);
@@ -115,6 +137,9 @@
       keySearchSpec = spec(KEY_SEARCH);
       keyBookmarksSpec = spec(KEY_BOOKMARKS);
       keyBookmarkPageSpec = spec(KEY_BOOKMARK_PAGE);
+      newTabSpecs = Object.entries(NEW_TAB_KINDS)
+        .map(([key, kind]) => ({ spec: key in result ? parseBinding(result[key]) : parseBinding(TRIGGER_DEFAULTS[key] || ""), kind }))
+        .filter((t) => t.spec);
     });
   }
   loadTriggers();
@@ -246,6 +271,17 @@
       if (event.defaultPrevented) return;
       // A custom command's press-key, sending the page its own shortcut.
       if (pressedByVimscope()) return;
+      // The new-tab key, if it has a modifier: before anything else, so
+      // it works in every mode — unless a ? panel is recording a key
+      // (then it's what's being recorded).
+      const newTab = newTabSpecs.find((t) => t.spec.hasModifiers && matchesBinding(event, t.spec));
+      if (newTab && !event.repeat && !globalThis.VimscopeKeysPanel?.isRecording?.()) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+        chrome.runtime.sendMessage({ type: "vimscope:new_tab_search", kind: newTab.kind });
+        return;
+      }
       // The ? panel's "what you changed" note: q / Esc dismiss it first.
       if (globalThis.VimscopeKeysPanel?.takeSummaryKey?.(event)) return;
 
@@ -307,6 +343,11 @@
         event.preventDefault();
         event.stopPropagation();
         openVimscope("bookmark-page", false);
+      } else if (newTabSpecs.some((t) => !t.spec.hasModifiers && matchesBinding(event, t.spec))) {
+        event.preventDefault();
+        event.stopPropagation();
+        const t = newTabSpecs.find((x) => !x.spec.hasModifiers && matchesBinding(event, x.spec));
+        chrome.runtime.sendMessage({ type: "vimscope:new_tab_search", kind: t.kind });
       } else if (pageNav) {
         pageNav.handleKey(event);
       }

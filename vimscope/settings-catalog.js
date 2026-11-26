@@ -49,6 +49,17 @@
   add("picker", "Picker look", [
     { id: "relativeNumbers", type: "bool", key: "vimscopeRelativeNumbers", def: false, label: "Relative row numbers" },
     {
+      id: "newTabPosition",
+      type: "choice",
+      key: "vimscopeNewTabPosition",
+      def: "right",
+      label: "New tabs from Ctrl+G (and the other new-tab keys) open",
+      options: [
+        { value: "right", label: "To the right of the tab you're on" },
+        { value: "end", label: "At the very end" }
+      ]
+    },
+    {
       id: "faviconSize",
       type: "choice",
       key: "vimscopeFaviconSize",

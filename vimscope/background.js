@@ -809,7 +809,99 @@ chrome.commands.onCommand.addListener((command) => {
     openPicker("tabs", { startInSearch: true });
   } else if (command === "bookmark-current-page") {
     bookmarkCurrentPage();
+  } else if (NEW_TAB_COMMANDS[command]) {
+    chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => openNewTabSearch(tab, NEW_TAB_COMMANDS[command]));
   }
+});
+
+// Ctrl+G (global-hotkeys.js's vimscopeGlobalKeyNewTab, or the
+// open-new-tab-search browser shortcut): a new tab right after `from`
+// with blank.html's picker open in its "go to" bar. Not a real New Tab
+// Page (Ctrl+T), which the browser opens with its address bar focused —
+// an ordinary extension-page tab gets the page focused, so typing goes
+// straight to the bar. windowId in the URL makes blank.js open the
+// picker whatever the new-tab-page setting says.
+//
+// kind: what the picker opens in — "goto" (the go-to bar), "tabs" (tabs
+// mode, no bar), "search" (tabs mode's fuzzy search), "bookmarks".
+// Where: vimscopeNewTabPosition (options page), "right" of `from`
+// (default) or "end" of the window.
+const NEW_TAB_COMMANDS = {
+  "open-new-tab-search": "goto",
+  "open-new-tab-tabs": "tabs",
+  "open-new-tab-tabs-search": "search",
+  "open-new-tab-bookmarks": "bookmarks"
+};
+const NEW_TAB_QUERY = {
+  goto: "mode=tabs",
+  tabs: "mode=tabs&insert=0",
+  search: "mode=tabs&insert=0&search=1",
+  bookmarks: "mode=bookmarks&insert=0"
+};
+async function openNewTabSearch(from, kind = "goto") {
+  const windowId = from ? from.windowId : (await chrome.windows.getCurrent()).id;
+  const { vimscopeNewTabPosition: where } = await chrome.storage.local.get("vimscopeNewTabPosition");
+  const right = where !== "end" && from;
+  const created = await chrome.tabs.create({
+    url: chrome.runtime.getURL(`blank.html?${NEW_TAB_QUERY[kind] || NEW_TAB_QUERY.goto}&windowId=${windowId}`),
+    active: true,
+    windowId,
+    ...(right ? { index: from.index + 1 } : {}),
+    // Closing it goes back to `from`, like a Ctrl+T tab — see below.
+    ...(from && from.id != null ? { openerTabId: from.id } : {})
+  });
+  if (from && from.id != null && created && created.id != null) {
+    const r = await chrome.storage.session.get(NEW_TAB_ORIGINS_KEY);
+    await chrome.storage.session.set({ [NEW_TAB_ORIGINS_KEY]: { ...(r[NEW_TAB_ORIGINS_KEY] || {}), [created.id]: { from: from.id, windowId } } });
+  }
+}
+
+// Ctrl+W on a new-tab-key tab goes back to the tab you pressed the key
+// on, as with Ctrl+T — even after typing a URL into it. openerTabId above
+// usually does this by itself, but the browser can drop the opener (when
+// the tab navigates, for one), so it's backed up here: session storage
+// (the service worker can restart) maps new tab → { from, windowId }.
+// Switching to any other tab in that window first ends it, as the
+// browser does, so a close then lands wherever the browser would put you.
+// That switch is timestamped (leftAt) rather than acted on, because closing
+// the active tab can itself activate the next one just before onRemoved
+// fires: a switch within LEFT_GRACE_MS of the close is the close's own.
+const NEW_TAB_ORIGINS_KEY = "vimscopeNewTabOrigins";
+const LEFT_GRACE_MS = 500;
+chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
+  const r = await chrome.storage.session.get(NEW_TAB_ORIGINS_KEY);
+  const origins = r[NEW_TAB_ORIGINS_KEY];
+  if (!origins) return;
+  let changed = false;
+  for (const [id, o] of Object.entries(origins)) {
+    if (o.windowId !== windowId) continue;
+    if (Number(id) === tabId) {
+      // Back on it after really leaving: the link's gone, as the
+      // browser's own opener would be.
+      if (o.leftAt) {
+        if (Date.now() - o.leftAt > LEFT_GRACE_MS) delete origins[id];
+        else delete o.leftAt;
+        changed = true;
+      }
+    } else if (!o.leftAt) {
+      o.leftAt = Date.now();
+      changed = true;
+    }
+  }
+  if (changed) await chrome.storage.session.set({ [NEW_TAB_ORIGINS_KEY]: origins });
+});
+chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
+  const r = await chrome.storage.session.get(NEW_TAB_ORIGINS_KEY);
+  const origins = r[NEW_TAB_ORIGINS_KEY];
+  if (!origins || !origins[tabId]) return;
+  const { from, leftAt } = origins[tabId];
+  delete origins[tabId];
+  await chrome.storage.session.set({ [NEW_TAB_ORIGINS_KEY]: origins });
+  if (removeInfo && removeInfo.isWindowClosing) return;
+  if (leftAt && Date.now() - leftAt > LEFT_GRACE_MS) return; // you'd moved on
+  try {
+    await chrome.tabs.update(from, { active: true });
+  } catch {} // that tab's gone too
 });
 
 // Ctrl+D (added 2026-09-08, at request) — opens the picker in bookmarks
@@ -1025,6 +1117,10 @@ async function handleMessage(message, sender) {
     // after that it's already sitting in the page and keeps responding).
     // Since this message is itself proof the content script is present and
     // running, there's nothing to inject — just message it directly.
+    case "vimscope:new_tab_search":
+      await openNewTabSearch(sender && sender.tab, NEW_TAB_QUERY[message.kind] ? message.kind : "goto");
+      return { ok: true };
+
     case "vimscope:global_open": {
       if (!sender.tab) return { ok: false };
       // mode "bookmark-page" (the bare-key alternative to the Ctrl+D

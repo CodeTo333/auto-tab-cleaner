@@ -9,6 +9,8 @@ const isRealNtpOpen = windowIdParam == null;
 // as o on a page opens it. Used by launcher shortcuts, e.g.
 // blank.html?mode=tabs&insert=0 (tabs mode) or ?mode=bookmarks.
 const startInInsert = params.get("insert") !== "0";
+// ?search=1: tabs mode's fuzzy search (the new-tab-in-search key).
+const startInSearch = params.get("search") === "1";
 // A bookmarks-mode folder link (picker.js makeLinkUrl) clicked from
 // Brave's own bookmarks bar or menu: bookmarks mode opens at the linked
 // folder (by id, else by its path of titles). picker.js reads this once.
@@ -67,7 +69,7 @@ async function boot() {
     // startInInsert: true — there's essentially never a reason to look at
     // this page's tab list before typing where to actually go. See
     // picker.js's createPicker()/initialLoad() for what this actually does.
-    window.__vimscopeOverlay.toggle(mode, windowId, false, startInInsert);
+    window.__vimscopeOverlay.toggle(mode, windowId, startInSearch, startInInsert);
 
     // Brave focuses its own address bar by default when a fresh tab opens
     // (most noticeable on a real Ctrl+T, via chrome_url_overrides.newtab —

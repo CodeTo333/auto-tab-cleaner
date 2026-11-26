@@ -313,6 +313,34 @@
     <input type="text" id="key-bookmark-page" readonly autocomplete="off" spellcheck="false" />
   </label>
 
+  <label class="row">
+    <span>New tab, ready to type where to go:</span>
+    <input type="text" id="key-new-tab" readonly autocomplete="off" spellcheck="false" />
+  </label>
+  <label class="row">
+    <span>New tab, in tabs mode:</span>
+    <input type="text" id="key-new-tab-tabs" readonly autocomplete="off" spellcheck="false" />
+  </label>
+  <label class="row">
+    <span>New tab, in tabs mode's fuzzy search:</span>
+    <input type="text" id="key-new-tab-search" readonly autocomplete="off" spellcheck="false" />
+  </label>
+  <label class="row">
+    <span>New tab, in bookmarks mode:</span>
+    <input type="text" id="key-new-tab-bookmarks" readonly autocomplete="off" spellcheck="false" />
+  </label>
+  <p class="hint">
+    Default <code>Ctrl+G</code>. Opens a new tab next to this one with the picker's "go to" bar
+    already focused, so you can type a URL or search straight away (a browser <code>Ctrl+T</code>
+    puts you in the address bar instead). With a modifier it works everywhere Vimscope runs: on
+    any page, in a text field, with the picker, its <code>?</code> panel or a page menu open.
+    The other three do the same but open the picker in tabs mode, in its fuzzy search, or in
+    bookmarks mode; they're unbound until you set them (Backspace unbinds one again). Where the
+    new tab goes (right of this one, or the end) is on the options page. For <code>brave://</code>
+    pages and the address bar, also set the matching <em>New tab, …</em> entries under Browser
+    shortcuts below.
+  </p>
+
   <p class="hint">
     A bare key is case-sensitive — e.g. <code>O</code> (pressed with Shift) is a different
     binding from <code>o</code>, recorded that way automatically. Avoid picking the same

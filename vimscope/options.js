@@ -593,6 +593,16 @@ chrome.storage.local.get(DELETE_FEEDBACK.map(([, key]) => key)).then((result) =>
   }
 });
 
+// Where the new-tab keys (Ctrl+G etc.) open the tab (background.js's
+// openNewTabSearch()).
+const newTabPositionSelect = document.getElementById("new-tab-position");
+chrome.storage.local.get("vimscopeNewTabPosition").then((result) => {
+  newTabPositionSelect.value = result.vimscopeNewTabPosition === "end" ? "end" : "right";
+});
+newTabPositionSelect.addEventListener("change", () => {
+  chrome.storage.local.set({ vimscopeNewTabPosition: newTabPositionSelect.value });
+});
+
 // The picker's saved favicon size (picker.js's faviconUrlFor()).
 const faviconSizeSelect = document.getElementById("favicon-size");
 chrome.storage.local.get("vimscopeFaviconSize").then((result) => {

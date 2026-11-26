@@ -423,6 +423,19 @@
   <hr />
 
   <label class="row">
+    <span>New tabs from <code>Ctrl+G</code> (and the other new-tab keys) open:</span>
+    <select id="new-tab-position">
+      <option value="right">To the right of the tab you're on (default)</option>
+      <option value="end">At the very end</option>
+    </select>
+  </label>
+  <p class="hint">
+    The new-tab keys open a tab with the picker ready: <code>Ctrl+G</code> in its "go to" bar, and
+    (once you bind them on the <a href="keybindings.html">keybindings page</a>) in tabs mode, its
+    fuzzy search, or bookmarks mode.
+  </p>
+
+  <label class="row">
     <span>Saved icon size:</span>
     <select id="favicon-size">
       <option value="32">32px — sharper (default)</option>
