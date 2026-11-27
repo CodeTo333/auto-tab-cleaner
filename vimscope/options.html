@@ -448,6 +448,17 @@
     fuzzy search, or bookmarks mode.
   </p>
 
+  <label>
+    <input type="checkbox" id="skip-page-transitions" />
+    <span>Keep the menu above page animations (e.g. YouTube's as it loads)</span>
+  </label>
+  <p class="hint">
+    Off by default. Some sites (YouTube) play a page animation as they load that the browser draws above
+    everything, so a tabs / bookmarks menu opened just then has the video over it for about half a
+    second. On: opening the menu, and while it's open, ends that animation at once (the page just
+    skips to how it ends). Turn it off if a site looks wrong with it.
+  </p>
+
   <label class="row">
     <span>Opening tabs / bookmarks mode:</span>
     <select id="first-draw">

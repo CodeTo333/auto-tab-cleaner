@@ -59,6 +59,7 @@
         { value: "end", label: "At the very end" }
       ]
     },
+    { id: "skipPageTransitions", type: "bool", key: "vimscopeSkipPageTransitions", def: false, label: "Keep the menu above page animations (YouTube's as it loads)" },
     {
       id: "firstDraw",
       type: "choice",

@@ -11,6 +11,15 @@
     host.style.inset = "0";
     host.style.zIndex = "2147483647";
     host.style.display = "none";
+    // In the browser's top layer while open (a manual popover), where no
+    // z-index can reach: YouTube's player puts parts of itself there (and
+    // fullscreen is there), and they drew over the picker. The top layer
+    // stacks in the order things were shown, so it's raised again when the
+    // page goes fullscreen. Inline styles above beat the popover's own
+    // (border, padding, background, sizing). Without popover support it's
+    // the z-index alone, as before.
+    const canPopover = typeof host.showPopover === "function";
+    if (canPopover) host.setAttribute("popover", "manual");
 
     const shadow = host.attachShadow({ mode: "open" });
     window.VimscopePicker.setHTML(
@@ -518,10 +527,156 @@
         onOpenMode: (nextMode, opts) => open(nextMode, windowId, false, false, opts.bookmarkPage)
       });
       host.style.display = "block";
+      skipPageTransition();
+      raise();
       card.focus();
+      startGuard();
+    }
+
+    // Off by default (options page: vimscopeSkipPageTransitions), in case
+    // ending a page's animation upsets some page.
+    let skipTransitionsOn = false;
+    try {
+      chrome.storage.local.get("vimscopeSkipPageTransitions").then((r) => (skipTransitionsOn = r.vimscopeSkipPageTransitions === true), () => {});
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === "local" && changes.vimscopeSkipPageTransitions) {
+          skipTransitionsOn = changes.vimscopeSkipPageTransitions.newValue === true;
+          if (skipTransitionsOn && isOpen()) watchTransitions();
+        }
+      });
+    } catch (err) {}
+    // A page's View Transition draws snapshots of the page above
+    // everything, the top layer included, for as long as it runs. YouTube
+    // starts one as it loads (startViewTransition(loadPage), about a
+    // second), so a picker opened then had the player over it until the
+    // transition ended (found by probing a real hard reload: hit-testing
+    // only reached <html> for that second, and the transition's end was
+    // the moment the picker came back). Skipping it ends the page's
+    // animation at once, the page in its final state; done on open, and
+    // every frame while open, for one started later.
+    function skipPageTransition() {
+      if (!skipTransitionsOn) return;
+      try {
+        const vt = document.activeViewTransition;
+        if (vt) vt.skipTransition();
+      } catch (err) {
+        // A browser without document.activeViewTransition.
+      }
+    }
+    let transitionFrame = 0;
+    function watchTransitions() {
+      cancelAnimationFrame(transitionFrame);
+      if (!skipTransitionsOn) return;
+      const tick = () => {
+        if (!isOpen() || !skipTransitionsOn) return;
+        skipPageTransition();
+        transitionFrame = requestAnimationFrame(tick);
+      };
+      transitionFrame = requestAnimationFrame(tick);
+    }
+
+    function raise() {
+      if (!canPopover) return;
+      try {
+        if (host.matches(":popover-open")) host.hidePopover();
+        host.showPopover();
+        raisedOver = topLayerOthers();
+      } catch (err) {
+        // Not connected (the page replaced <html>'s children), say: the
+        // z-index still applies.
+      }
+    }
+    // Fullscreen entered (or left) while open: back on top, keys still here.
+    document.addEventListener("fullscreenchange", () => {
+      if (!isOpen()) return;
+      raise();
+      refocus();
+    });
+
+    function refocus() {
+      picker ? picker.focus() : card.focus();
+    }
+
+    // The top layer stacks in the order things are shown, so anything the
+    // page shows there after the picker opened — YouTube's player as it
+    // starts up on a page that's still loading — lands above it. While
+    // it's open this puts it back on top whenever that happens: at once
+    // for a popover (its toggle event) or a video starting, and every
+    // 400 ms for the rest (a modal dialog, one inside a shadow root, the
+    // page throwing the host out of the document). Checked by what's in
+    // the top layer now that wasn't when it was last raised, and by what's
+    // actually under the middle of the card.
+    function topLayerOthers() {
+      const found = new Set();
+      for (const sel of [":popover-open", "dialog:modal", ":fullscreen"]) {
+        try {
+          for (const el of document.querySelectorAll(sel)) if (el !== host) found.add(el);
+        } catch (err) {
+          // A selector this browser doesn't know.
+        }
+      }
+      return found;
+    }
+    let guardTimer = null;
+    let raisedOver = new Set();
+    function onTop() {
+      // A page's modal dialog makes everything outside it inert, which
+      // hit-testing skips: what's under the card is always the dialog, so
+      // the check would raise forever. The raise over a newly shown one
+      // (topLayerOthers) still happens, and keys reach the picker through
+      // global-hotkeys.js's window listener, not focus.
+      try {
+        if (document.querySelector("dialog:modal")) return true;
+      } catch (err) {}
+      const r = card.getBoundingClientRect();
+      if (!r.width || !r.height) return true;
+      const el = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 40));
+      return !el || el === host;
+    }
+    function guard() {
+      if (!isOpen()) return stopGuard();
+      skipPageTransition();
+      let lost = false;
+      if (!host.isConnected) {
+        (document.documentElement || document).appendChild(host);
+        lost = true;
+      } else if (canPopover && !host.matches(":popover-open")) {
+        lost = true;
+      } else {
+        const now = topLayerOthers();
+        for (const el of now) if (!raisedOver.has(el)) lost = true;
+        if (!lost && !onTop()) lost = true;
+      }
+      if (lost) {
+        raise();
+        refocus();
+      }
+    }
+    const onPageToggle = (event) => {
+      if (event.target !== host && event.newState === "open" && isOpen()) setTimeout(guard, 0);
+    };
+    const onMediaStart = () => isOpen() && setTimeout(guard, 0);
+    function startGuard() {
+      stopGuard();
+      raisedOver = topLayerOthers();
+      guardTimer = setInterval(guard, 400);
+      watchTransitions();
+      document.addEventListener("toggle", onPageToggle, true);
+      document.addEventListener("playing", onMediaStart, true);
+    }
+    function stopGuard() {
+      cancelAnimationFrame(transitionFrame);
+      clearInterval(guardTimer);
+      guardTimer = null;
+      document.removeEventListener("toggle", onPageToggle, true);
+      document.removeEventListener("playing", onMediaStart, true);
     }
 
     function close() {
+      stopGuard();
+      try {
+        if (canPopover && host.matches(":popover-open")) host.hidePopover();
+      } catch (err) {}
       host.style.display = "none";
       picker?.destroy();
       picker = null;

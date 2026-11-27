@@ -635,6 +635,9 @@ for (const [id, key] of [
   chrome.storage.local.get(key).then((r) => (box.checked = r[key] === true));
   box.addEventListener("change", () => chrome.storage.local.set({ [key]: box.checked }));
 }
+const skipTransitionsBox = document.getElementById("skip-page-transitions");
+chrome.storage.local.get("vimscopeSkipPageTransitions").then((r) => (skipTransitionsBox.checked = r.vimscopeSkipPageTransitions === true));
+skipTransitionsBox.addEventListener("change", () => chrome.storage.local.set({ vimscopeSkipPageTransitions: skipTransitionsBox.checked }));
 const firstDrawSelect = document.getElementById("first-draw");
 chrome.storage.local.get("vimscopePickerFirstDraw").then((r) => {
   firstDrawSelect.value = r.vimscopePickerFirstDraw === "together" ? "together" : "fast";
