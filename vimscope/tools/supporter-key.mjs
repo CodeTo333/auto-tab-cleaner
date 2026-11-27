@@ -8,9 +8,12 @@
 //       supporter.js's PUBLIC_KEY. Refuses to overwrite an existing one.
 //
 //   node tools/supporter-key.mjs make picker "who it's for"
+//   node tools/supporter-key.mjs make socials "who it's for"
 //   node tools/supporter-key.mjs make all "who it's for"
-//       A key for one supporter: "picker" ($10) hides the button in tabs
-//       and bookmarks mode, "all" ($50) also hides it on the settings pages.
+//       A key for one supporter, each tier including the ones below it:
+//       "picker" ($10) hides the Ko-fi button in tabs and bookmarks mode,
+//       "socials" ($50) the social icons there too, "all" ($100) all of
+//       that and the settings pages' Ko-fi card and buttons.
 //       Send them the printed VS1.… line; they paste it on the options page.
 //
 //   node tools/supporter-key.mjs check VS1.…
@@ -43,7 +46,7 @@ async function init() {
 }
 
 async function make(tier, to) {
-  if (tier !== "picker" && tier !== "all") throw new Error('tier must be "picker" ($10) or "all" ($50)');
+  if (!["picker", "socials", "all"].includes(tier)) throw new Error('tier must be "picker" ($10), "socials" ($50) or "all" ($100)');
   if (!to) throw new Error("say who it's for (a name or email)");
   const jwk = JSON.parse(fs.readFileSync(PRIVATE_PATH, "utf8"));
   const key = await crypto.subtle.importKey("jwk", jwk, ALG, false, ["sign"]);

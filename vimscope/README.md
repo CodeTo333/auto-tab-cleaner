@@ -6,7 +6,7 @@ Vim-motion tab & bookmark picker for Brave (Manifest V3). See [DESIGN.md](./DESI
 
 Vimscope is free. If you use it, you can support it on [Ko-fi](https://ko-fi.com/kotu): there's the Ko-fi card at the bottom of the settings pages, a big donate button at the bottom of Options → Supporter key (and under the card on the other settings pages), and a small one at the right end of the bottom strip in tabs mode and bookmarks mode (click it, or bind the `donate` key, unbound by default, on the keybindings page or with `?`). Around the small one: `linktr.ee/KotuQQ` in grey above it with the CodeTo YouTube icon just left of it (over the button), the Discord and X icons stacked to its left (grey, the brand's colour on hover; each opens that account), and "Want to hide/remove this?" under it.
 
-A supporter key hides them: **$10** hides the Ko-fi button and its two lines of text in tabs mode and bookmarks mode, **$50** hides the social icons there too, and the settings pages' donate button and card. Donate on Ko-fi with your email in the message, and paste the key you get under Options → Supporter key. A key also unlocks two things that are greyed out with a 🔒 until then:
+A supporter key hides them, and each bigger donation hides everything the smaller ones do: **$10** hides the Ko-fi button and its text in tabs mode and bookmarks mode; **$50** hides that and the social icons (email, YouTube, Discord, X) there; **$100** hides all of that and the settings pages' Ko-fi card and buttons. (A key made as the old $50 "all" tier keeps hiding everything, as it did.) Donate on Ko-fi with your email in the message, and paste the key you get under Options → Supporter key. A key also unlocks two things that are greyed out with a 🔒 until then:
 
 - **Always hide the Ko-fi button** (Options → Supporter key), on by default once you have a key. Turn it off to keep the button showing.
 - **Hide / show the Ko-fi button and social icons**, a picker key (unbound by default) that flips them for as long as the picker's open. You can bind it before you have a key; until then it opens the Supporter key section.
@@ -17,7 +17,7 @@ Tabs mode's bottom strip, under a line like bookmarks mode's, shows the hovered 
 
 The profile picture on the buttons and the card is `images/kofi-pfp.png`, a copy: Ko-fi has no public link to it, so replace that file when it changes. Any image works; it's shown cut to a circle.
 
-Making keys (maintainer only): `node tools/supporter-key.mjs make picker "who"` ($10) or `make all "who"` ($50), then send them the printed `VS1.…` line. `check VS1.…` tests a key. The signing key lives in `~/.config/vimscope/supporter-private.jwk`, outside the repo. Back it up, because keys can't be made without it.
+Making keys (maintainer only): `node tools/supporter-key.mjs make picker "who"` ($10), `make socials "who"` ($50) or `make all "who"` ($100), then send them the printed `VS1.…` line. `check VS1.…` tests a key. The signing key lives in `~/.config/vimscope/supporter-private.jwk`, outside the repo. Back it up, because keys can't be made without it.
 
 ## Branch: `vimscope-content-script-experiment`
 

@@ -1316,7 +1316,7 @@ window.VimscopePicker = (function () {
   //   left    the Discord and X icons, one over the other
   //   under   "Want to hide/remove this?", to the Supporter key section
   // A supporter key hides them (supporter.js's pickerHides(): $10 the
-  // button and its two lines of text, $50 the icons too), unless its
+  // button and its two lines of text, $50 and $100 the icons too), unless its
   // holder turned "Always hide" off on the options page. Two keys, both
   // unbound by default: "donate" opens the Ko-fi page, "toggleSupporter"
   // hides / shows them for as long as this picker's open — locked

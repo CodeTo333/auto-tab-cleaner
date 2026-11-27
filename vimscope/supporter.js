@@ -8,9 +8,13 @@
   //   unbound by default — that opens the page in a new tab.
   //
   // A supporter key (made with tools/supporter-key.mjs, pasted on the
-  // options page) hides them:
-  //   "picker" ($10)  tabs mode and bookmarks mode
-  //   "all"    ($50)  those and the settings pages
+  // options page) hides them. Each tier includes everything below it:
+  //   "picker"  ($10)   the Ko-fi button in tabs mode and bookmarks mode
+  //   "socials" ($50)   that, and the social icons around it
+  //   "all"     ($100)  all of that, and the settings pages' Ko-fi card
+  //                     and buttons
+  // ("all" was the $50 tier until 2026-11-27, when it hid the icons and
+  // the settings pages; keys made then keep doing that.)
   // A key is "VS1.<payload>.<signature>": base64url JSON
   // { v, tier, to, d } signed with ECDSA P-256; PUBLIC_KEY below checks it,
   // offline. The options page checks it before saving, and background.js
@@ -30,8 +34,9 @@
   const STORAGE_KEY = "vimscopeSupporter";
   const PUBLIC_KEY = { kty: "EC", crv: "P-256", x: "xV0zeoD5nLa4JOJ8eeP53t4NqFPXd5AZhJB7Q9oKFFg", y: "13z-U1Zn3PGsXjgqXYlgrO4zUvma_VXpBXi1oo6ZCIc" };
   const TIERS = {
-    picker: "the button in tabs mode and bookmarks mode",
-    all: "every donate button (tabs mode, bookmarks mode and the settings pages)"
+    picker: "the Ko-fi button in tabs mode and bookmarks mode",
+    socials: "the Ko-fi button and the social icons in tabs mode and bookmarks mode",
+    all: "the Ko-fi button and social icons in tabs mode and bookmarks mode, and the Ko-fi card and buttons on the settings pages"
   };
 
   // Kotu's socials, in the options page's order: the links openSocial()
@@ -115,7 +120,7 @@
   // means true, so pasting a key hides the button straight away.
   const PREFS_KEY = "vimscopeSupporterPrefs";
 
-  // Any genuine key ($10 or $50) unlocks the hide key and the
+  // Any genuine key ($10, $50 or $100) unlocks the hide key and the
   // "Always hide" setting.
   function unlocked(saved) {
     return !!(saved && TIERS[saved.tier]);
@@ -125,12 +130,12 @@
   // hide key, this picker only — true / false beats the setting, null
   // follows it.
   //   kofi     the Ko-fi button, the Linktree text above it and the
-  //            "Want to hide/remove this?" under it ($10 or $50)
-  //   socials  the social icons beside it ($50 only)
+  //            "Want to hide/remove this?" under it (any key)
+  //   socials  the social icons around it ($50 and $100)
   function pickerHides(saved, prefs, hidden = null) {
     if (!unlocked(saved)) return { kofi: false, socials: false, unlocked: false };
     const hide = hidden === null ? !(prefs && prefs.alwaysHide === false) : hidden;
-    return { kofi: hide, socials: hide && saved.tier === "all", unlocked: true };
+    return { kofi: hide, socials: hide && (saved.tier === "socials" || saved.tier === "all"), unlocked: true };
   }
 
   async function loadPrefs() {
@@ -231,7 +236,7 @@
     }
   }
 
-  // The options page's Supporter key section (how a $10 / $50 donation
+  // The options page's Supporter key section (how a $10 / $50 / $100 donation
   // and a key hide the buttons), in a new tab: picker.js's "Want to
   // hide/remove this?" under the corner button.
   const SUPPORTER_SETTINGS = "options.html#supporter-key-box";
@@ -335,7 +340,7 @@
     note.setAttribute("style", "opacity:0.75;margin:14px auto 0;max-width:520px;line-height:1.5");
     note.textContent =
       "Vimscope is free. If you use it, a donation keeps it going. " +
-      "$10 hides the donate button in tabs mode and bookmarks mode; $50 hides it everywhere (see Supporter key on the settings page).";
+      "$10 hides the Ko-fi button in tabs mode and bookmarks mode; $50 hides that and the social icons there; $100 hides all of that and this too (see Supporter key on the settings page).";
     const card = makeCard();
     card.addEventListener("click", (event) => {
       event.preventDefault();
