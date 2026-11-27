@@ -1356,6 +1356,15 @@ const NEW_TAB_QUERY = {
   search: "mode=tabs&insert=0&search=1",
   bookmarks: "mode=bookmarks&insert=0"
 };
+// A fresh window (ZZ, ZX when it's the last window, :new-window with no
+// address) opens on what Ctrl+G opens: blank.html with the picker's "go
+// to" bar, not the browser's own new tab. An empty windowId= makes
+// blank.js open the picker whatever the new-tab-page setting says, in
+// the window it lands in.
+function freshWindowUrl() {
+  return chrome.runtime.getURL(`blank.html?${NEW_TAB_QUERY.goto}&windowId=`);
+}
+
 async function openNewTabSearch(from, kind = "goto") {
   const windowId = from ? from.windowId : (await chrome.windows.getCurrent()).id;
   const { vimscopeNewTabPosition: where } = await chrome.storage.local.get("vimscopeNewTabPosition");
@@ -2088,7 +2097,7 @@ async function handleMessage(message, sender) {
         const closing = windowCloseTabs(old.tabs);
         const closingName = (await getWindowNames())[String(old.id)];
         const others = (await chrome.windows.getAll({ windowTypes: ["normal"] })).filter((w) => w.id !== old.id);
-        if (message.restart || !others.length) await chrome.windows.create({ focused: true });
+        if (message.restart || !others.length) await chrome.windows.create({ url: freshWindowUrl(), focused: true });
         await closeWindowQuietly(old.id);
         await recordAction({ type: "window_close", tabs: closing, name: closingName });
       }
@@ -2794,7 +2803,7 @@ async function runStep(step, ctx) {
       }
       return;
     case "new-window": {
-      const win = await chrome.windows.create({ url: a ? CC.toUrl(a) : undefined, focused: true });
+      const win = await chrome.windows.create({ url: a ? CC.toUrl(a) : freshWindowUrl(), focused: true });
       const [tab] = await chrome.tabs.query({ windowId: win.id, active: true });
       ctx.windowId = win.id;
       ctx.tabId = tab?.id;
