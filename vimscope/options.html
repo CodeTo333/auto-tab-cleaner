@@ -235,6 +235,19 @@
     /* Kotu's socials, at the bottom: a picture and the handle, each a link. */
     #socials .tagline { margin: 0 0 10px; opacity: 0.7; }
     #socials .links { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+    .email-buttons { display: inline-flex; gap: 8px; margin-left: 10px; vertical-align: middle; flex-wrap: wrap; }
+    .email-btn {
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid #45475a;
+      border-radius: 6px; background: #313244; color: #cdd6f4; text-decoration: none; font-size: 0.85em; font-weight: normal;
+    }
+    .email-btn:hover, .email-btn:focus-visible { border-color: #89b4fa; }
+    button.email-btn { font-family: inherit; cursor: pointer; }
+    /* One row: the copy button right of the address, even past the column's edge. */
+    .referral-line { white-space: nowrap; }
+    .email-copy { margin-left: 8px; vertical-align: middle; white-space: nowrap; font-size: 0.75em; padding: 2px 8px; }
+    .email-buttons { margin: 4px 0 0 0; }
+    .email-prefill-label { display: inline-block; margin-top: 8px; font-size: 0.85em; color: #a6adc8; }
+    .email-copy.copied { border-color: #a6e3a1; color: #a6e3a1; }
     #socials a.social {
       display: flex; align-items: center; gap: 10px; padding: 8px 10px;
       border: 1px solid #45475a; border-radius: 8px; background: #181825; color: #cdd6f4;
@@ -1393,6 +1406,25 @@
     <p class="hint">
       Paste the key here. It also unlocks the setting below and the picker's hide key
       (<a href="keybindings.html">key bindings</a> → <em>Hide / show the Ko-fi button</em>).
+    </p>
+    <p style="font-size:1.15em;line-height:1.5;margin:14px 0 8px">
+      The second I get a six-figure tech job, I'll give everybody the ability to remove the Ko-fi button
+      and everything else around it from tabs mode and bookmarks mode.
+    </p>
+    <p style="font-size:1.15em;line-height:1.5;margin:8px 0 14px">
+      <span class="referral-line"><strong>Please give me referrals: <a data-email-link="mailto" href="mailto:CodeTo333@gmail.com">CodeTo333@gmail.com</a></strong><button type="button" class="email-btn email-copy" data-email-copy title="Copies the email's message (the template), to paste into the body of an email to CodeTo333@gmail.com">copy template(paste into email body)</button></span>
+      <br />
+      <span class="email-prefill-label">Prefilled Template:</span>
+      <br />
+      <span class="email-buttons">
+        <a class="email-btn" data-email-link="gmail" href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to=CodeTo333@gmail.com" target="_blank" rel="noopener" title="Write it in Gmail (subject and message filled in)"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="#ea4335" d="M1 6.5V18a1 1 0 0 0 1 1h3.5V10.2L12 15l6.5-4.8V19H22a1 1 0 0 0 1-1V6.5a1.5 1.5 0 0 0-2.4-1.2L12 11.6 3.4 5.3A1.5 1.5 0 0 0 1 6.5z"/></svg>Gmail</a>
+        <a class="email-btn" data-email-link="proton" href="https://mail.proton.me/inbox" target="_blank" rel="noopener" title="Write it in Proton Mail (subject and message filled in)"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="#8b6cf6" d="M3 5.5 12 12l9-6.5V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path fill="#c4b5fd" d="M3 5h18l-9 6.5z"/></svg>Proton Mail</a>
+        <a class="email-btn" data-email-link="outlook" href="https://outlook.live.com/mail/0/deeplink/compose?to=CodeTo333@gmail.com" target="_blank" rel="noopener" title="Write it in Outlook.com / Hotmail (subject and message filled in)"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="#1490df" d="M2 5h20a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1.5 2.2V17h17V7.2L12 13 3.5 7.2zM5 7l7 4.8L19 7z"/></svg>Outlook</a>
+        <a class="email-btn" data-email-link="outlookWork" href="https://outlook.office.com/mail/deeplink/compose?to=CodeTo333@gmail.com" target="_blank" rel="noopener" title="Write it in Outlook for work or school, Microsoft 365 (subject and message filled in)"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="#0f6cbd" d="M2 5h20a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1.5 2.2V17h17V7.2L12 13 3.5 7.2zM5 7l7 4.8L19 7z"/></svg>Outlook (work/school)</a>
+        <a class="email-btn" data-email-link="yahoo" href="https://compose.mail.yahoo.com/?to=CodeTo333@gmail.com" target="_blank" rel="noopener" title="Write it in Yahoo Mail (subject and message filled in)"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="#7e1fff" d="M2 5h20a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1.5 2.2V17h17V7.2L12 13 3.5 7.2zM5 7l7 4.8L19 7z"/></svg>Yahoo Mail</a>
+        <a class="email-btn" data-email-link="aol" href="https://mail.aol.com/" target="_blank" rel="noopener" title="Write it in AOL Mail (subject and message filled in)"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="#3d8bff" d="M2 5h20a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1.5 2.2V17h17V7.2L12 13 3.5 7.2zM5 7l7 4.8L19 7z"/></svg>AOL Mail</a>
+        <a class="email-btn" data-email-link="apple" href="https://www.icloud.com/mail/" target="_blank" rel="noopener" title="On a Mac: Apple Mail, filled in. Elsewhere: iCloud Mail (not filled in)"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="#a2aaad" d="M2 5h20a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1.5 2.2V17h17V7.2L12 13 3.5 7.2zM5 7l7 4.8L19 7z"/></svg>iCloud / Apple Mail</a>
+      </span>
     </p>
     <label class="row">
       <input type="text" id="supporter-key" placeholder="VS1.…" spellcheck="false" autocomplete="off" style="flex:1" />

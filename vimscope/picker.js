@@ -1311,10 +1311,16 @@ window.VimscopePicker = (function () {
   // The Ko-fi button (supporter.js), in the layout's normal flow, never
   // over the rows: at the right end of both modes' bottom strip (the
   // cursor row's title, and its URL or "504 items"). Around it:
-  //   above   the CodeTo YouTube icon, then "linktr.ee/KotuQQ" (small,
+  //   above   the Gmail icon (email Kotu, at the button's top-left
+  //           corner), the CodeTo YouTube icon, then "linktr.ee/KotuQQ" (small,
   //           grey, a link), right-aligned so they sit over the button
   //   left    the Discord and X icons, one over the other
   //   under   "Want to hide/remove this?", to the Supporter key section
+  // (Taken out for now, to come back later, at request 2026-11-27: a
+  // "Please give me referrals: CodeTo333@gmail.com" line between the
+  // button and the hide link, same small grey text, selectable, hidden
+  // with the button. It's on the options page's Supporter key section
+  // meanwhile.)
   // A supporter key hides them (supporter.js's pickerHides(): $10 the
   // button and its two lines of text, $50 and $100 the icons too), unless its
   // holder turned "Always hide" off on the options page. Two keys, both
@@ -1395,7 +1401,8 @@ window.VimscopePicker = (function () {
     // strip's right edge).
     const topIcons = document.createElement("span");
     topIcons.style.cssText = "display:flex;align-items:center;gap:6px;flex:none";
-    topIcons.append(support.makeSocialIcon("youtube-codeto"));
+    // Gmail first: at the button's top-left corner, then CodeTo's YouTube.
+    topIcons.append(support.makeSocialIcon("email"), support.makeSocialIcon("youtube-codeto"));
     const top = document.createElement("span");
     top.style.cssText = "display:flex;align-items:center;justify-content:flex-end;gap:6px";
     top.append(topIcons, treeLink);
