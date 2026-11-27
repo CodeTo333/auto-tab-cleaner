@@ -1597,7 +1597,9 @@ async function handleMessage(message, sender) {
             ? { title: own.title.slice(0, 300), url: own.url }
             : { title: sender.tab.title || sender.tab.url, url: sender.tab.url }
           : undefined;
-      if (bookmarkPage && (await quickBookmark(bookmarkPage, sender.tab))) return { ok: true };
+      // opened: whether a picker is on its way to this page (its keys are
+      // held for it until it is — global-hotkeys.js's holdKeys()).
+      if (bookmarkPage && (await quickBookmark(bookmarkPage, sender.tab))) return { ok: true, opened: false };
       try {
         await sendToTab(sender.tab, {
           type: "vimscope:toggle",
@@ -1608,8 +1610,9 @@ async function handleMessage(message, sender) {
         });
       } catch (err) {
         // Content script should always be reachable here; nothing further to do if not.
+        return { ok: false, opened: false };
       }
-      return { ok: true };
+      return { ok: true, opened: true };
     }
     // page-nav.js's F link hints — opened right after the sender tab, in
     // the background, same as Vimium's F (and a middle-click).

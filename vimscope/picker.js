@@ -5115,8 +5115,11 @@ window.VimscopePicker = (function () {
         cursor = 0;
         snapshotOriginal(root);
         render();
+        ready = true;
       });
     }
+    // Loaded and taking keys (see isReady() below).
+    let ready = false;
 
     container.addEventListener("keydown", handleKey);
     cmdInputEl.addEventListener("keydown", handleCommandInputKey);
@@ -5138,6 +5141,9 @@ window.VimscopePicker = (function () {
       // bubbling, so this replicates exactly what that bubbling would have
       // delivered: the cmd bar (`:`, `i`, `/`/`?`, the Ctrl+D rename
       // prompt) when it's open, container's vim-modal handling otherwise.
+      // Keys typed before the bookmarks have loaded are held for it
+      // (overlay.js's replay(), global-hotkeys.js) until this says yes.
+      isReady: () => ready || destroyed,
       handleGlobalKeydown(event) {
         if (saveDialog) handleSaveDialogKey(event);
         else if (cmdBarEl.style.display !== "none") handleCommandInputKey(event);
@@ -5228,6 +5234,9 @@ window.VimscopePicker = (function () {
 
     let allTabs = [];
     let visibleTabs = [];
+    // Tabs asked to close that the browser may still list — kept out of
+    // every list until it's done (see closeTargets()).
+    const closingIds = new Set();
     let cursor = 0;
     let pendingG = false;
     let pendingGTimer = null;
@@ -6037,6 +6046,7 @@ window.VimscopePicker = (function () {
         allTabs = allWindowsView
           ? buildAllWindowsRows(response?.windowIds || [], response?.tabsByWindow || {}, response?.windowNames || {})
           : response?.tabs || [];
+        if (closingIds.size) allTabs = allTabs.filter((t) => isHeaderRow(t) || !closingIds.has(t.id));
         callback();
       });
     }
@@ -6980,12 +6990,29 @@ window.VimscopePicker = (function () {
 
       if (otherTargets.length) {
         const tabIds = otherTargets.map((t) => t.id);
+        // Gone from the list now, not when the browser's done closing them:
+        // a heavy tab (YouTube) takes a while, and an x pressed meanwhile
+        // used to land on the same, still-listed tab — and close nothing.
+        // The cursor stays put, so it's on the next tab, as it'd be after.
+        for (const id of tabIds) closingIds.add(id);
+        dropClosing();
+        renderList();
         chrome.runtime.sendMessage({ type: "vimscope:close_tabs", tabIds }, () => {
-          refresh({ preferTabId: activeTarget ? activeTarget.id : null });
+          for (const id of tabIds) closingIds.delete(id);
+          refresh(activeTarget ? { preferTabId: activeTarget.id } : {});
         });
       } else {
         renderList();
       }
+    }
+
+    function dropClosing() {
+      if (!closingIds.size) return;
+      const keep = (t) => isHeaderRow(t) || !closingIds.has(t.id);
+      allTabs = allTabs.filter(keep);
+      visibleTabs = visibleTabs.filter(keep);
+      for (const id of closingIds) selectedIds.delete(id);
+      cursor = Math.max(0, Math.min(cursor, visibleTabs.length - 1));
     }
 
     // The .filter(!isHeaderRow) below is a deliberate simplification, not
@@ -8065,8 +8092,11 @@ window.VimscopePicker = (function () {
         // they're mutually exclusive by how each is triggered.
         if (startInInsert) enterInsert("i");
         else if (startInSearch) enterSearch("fuzzy");
+        ready = true;
       });
     }
+    // Loaded, and in search / insert if it opened that way (see isReady()).
+    let ready = false;
 
     function load() {
       chrome.storage.local.get(CURSOR_START_KEY).then((result) => {
@@ -8103,6 +8133,10 @@ window.VimscopePicker = (function () {
       // insertMode/searchMode check just above, rather than inspecting
       // DOM focus state, to decide which of this mode's two listeners
       // would otherwise have received the event.
+      // Keys typed before the tabs have loaded (and search mode has
+      // started, for /) are held for it (overlay.js's replay(),
+      // global-hotkeys.js) until this says yes.
+      isReady: () => ready || destroyed,
       handleGlobalKeydown(event) {
         if (folderNameMode) handleFolderNameKey(event);
         else if (insertMode || searchMode) handleSearchInputKey(event);

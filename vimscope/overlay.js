@@ -559,7 +559,47 @@
       picker?.handleGlobalKeydown(event);
     }
 
-    return { toggle, isOpen, focus, handleKeydown };
+    // Open, and its picker loaded and taking keys.
+    function isReady() {
+      return isOpen() && (!picker || !picker.isReady || picker.isReady());
+    }
+
+    // Keys typed while it was on its way (global-hotkeys.js held them —
+    // a heavy page can take a moment to open it): played into it in order,
+    // as if typed now. Each goes to the picker as a keydown; one it
+    // doesn't take (a letter while you're in its search box) is typed into
+    // the box it focused, as the browser would have — characters, and
+    // Backspace / Delete.
+    function replay(keys) {
+      for (const k of keys) {
+        if (!isOpen()) return;
+        const ev = new KeyboardEvent("keydown", {
+          key: k.key,
+          code: k.code,
+          shiftKey: k.shiftKey,
+          ctrlKey: k.ctrlKey,
+          altKey: k.altKey,
+          metaKey: k.metaKey,
+          bubbles: true,
+          cancelable: true,
+          composed: true
+        });
+        handleKeydown(ev);
+        if (ev.defaultPrevented) continue;
+        let el = shadow.activeElement;
+        while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+        if (!el || !(el.tagName === "INPUT" || el.tagName === "TEXTAREA") || k.ctrlKey || k.metaKey || k.altKey) continue;
+        const start = el.selectionStart ?? el.value.length;
+        const end = el.selectionEnd ?? start;
+        if (k.key.length === 1) el.setRangeText(k.key, start, end, "end");
+        else if (k.key === "Backspace") el.setRangeText("", start === end ? Math.max(0, start - 1) : start, end, "end");
+        else if (k.key === "Delete") el.setRangeText("", start, start === end ? Math.min(el.value.length, end + 1) : end, "end");
+        else continue;
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: k.key.length === 1 ? k.key : null, inputType: k.key.length === 1 ? "insertText" : "deleteContentBackward" }));
+      }
+    }
+
+    return { toggle, isOpen, isReady, replay, focus, handleKeydown };
   }
 
   // Built on first open, not at load: this script runs in every tab (the
@@ -574,6 +614,8 @@
       overlay.toggle(...args);
     },
     isOpen: () => !!overlay && overlay.isOpen(),
+    isReady: () => !!overlay && overlay.isReady(),
+    replay: (keys) => overlay?.replay(keys),
     focus: () => overlay?.focus(),
     handleKeydown: (event) => overlay?.handleKeydown(event)
   };

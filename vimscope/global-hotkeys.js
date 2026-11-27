@@ -214,7 +214,63 @@
   }
 
   function openVimscope(mode, startInSearch) {
-    chrome.runtime.sendMessage({ type: "vimscope:global_open", mode, startInSearch });
+    holdKeys();
+    const mine = held;
+    Promise.resolve(chrome.runtime.sendMessage({ type: "vimscope:global_open", mode, startInSearch }))
+      .then((r) => {
+        // Nothing's opening here after all (Ctrl+D's quick bookmark saved
+        // it straight away): stop holding.
+        if (r && r.opened === false && held === mine) releaseHeld();
+      })
+      .catch(() => held === mine && releaseHeld());
+  }
+  function releaseHeld() {
+    if (!held) return;
+    clearInterval(held.timer);
+    held = null;
+  }
+
+  // From a picker key (/, the tabs or bookmarks key…) until the picker is
+  // open and loaded: every key is held, then played into it in order
+  // (overlay.js's replay()). Opening it is a round trip through the
+  // background, and on a heavy page (YouTube, still loading) that takes
+  // long enough that /ext Enter's e went to the page (the e menu) and
+  // Enter after it. Given up after HOLD_MAX_MS if it never opens — those
+  // keys are dropped rather than sent to the page late.
+  const HOLD_MAX_MS = 3000;
+  let held = null; // { until, keys: [], timer }
+  function holdKeys() {
+    if (held) clearInterval(held.timer);
+    held = { until: Date.now() + HOLD_MAX_MS, keys: [], timer: setInterval(flushHeld, 25) };
+  }
+  // Open and ready: in they go. Too long: dropped.
+  function flushHeld() {
+    if (!held) return true;
+    const overlay = window.__vimscopeOverlay;
+    if (overlay && overlay.isReady && overlay.isReady()) {
+      const keys = held.keys;
+      clearInterval(held.timer);
+      held = null;
+      if (keys.length) overlay.replay(keys);
+      return true;
+    }
+    if (Date.now() > held.until) {
+      clearInterval(held.timer);
+      held = null;
+      return true;
+    }
+    return false;
+  }
+  // A key while holding: kept for the picker, and nothing else sees it.
+  function holdKey(event) {
+    if (!held || flushHeld()) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    if (event.type === "keydown" && !["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(event.key)) {
+      held.keys.push({ key: event.key, code: event.code, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, altKey: event.altKey, metaKey: event.metaKey });
+    }
+    return true;
   }
 
   // Capture phase, deliberately: many sites (YouTube, LeetCode, ChatGPT,
@@ -269,6 +325,7 @@
       type,
       (event) => {
         if (pressedByVimscope()) return;
+        if (holdKey(event)) return;
         if (!vimscopeOwnsKeyboard()) return;
         event.stopPropagation();
         event.stopImmediatePropagation();
@@ -283,6 +340,8 @@
       if (event.defaultPrevented) return;
       // A custom command's press-key, sending the page its own shortcut.
       if (pressedByVimscope()) return;
+      // A picker on its way: this key is for it (see holdKeys()).
+      if (holdKey(event)) return;
       // The new-tab key, if it has a modifier: before anything else, so
       // it works in every mode — unless a ? panel is recording a key
       // (then it's what's being recorded).

@@ -1110,3 +1110,14 @@ User presses hotkey
   - `send-site-key <keys>` is `press-key` with vim key notation: `fromVimKey` turns `<Esc>`, `<CR>`, `<BS>`, `<C-a>`, `<S-Tab>`, `<A-x>`, `<M-x>`, `<lt>`… into this file's `Ctrl+A` form, and `parseKey` accepts it everywhere, so press-key does too. The dropdown lists `SITE_KEYS` for the word being typed.
   - Tests: bg_set_test (21); cc_args_test is now 18.
 
+- **No lost key presses (2026-11-26, bug fix).**
+  - Tabs mode `x`: `closeTargets` left the closed tabs listed until `close_tabs` answered. Closing a heavy tab takes a while, so an `x` meanwhile hit the same row and closed nothing; the test reproduced `[2],[2],[2]`. Now:
+    - The ids go into `closingIds`, and `dropClosing()` takes them out of `allTabs`/`visibleTabs`/the selection and re-renders straight away.
+    - `fetchRows` filters `closingIds` out of every refresh until that close answers, so a mid-close refresh can't bring them back.
+  - Picker keys on busy pages: `openVimscope()` → background → `vimscope:toggle` is a round trip, and the tabs picker only enters search after its tab list loads. Keys typed in between went to the page or to normal mode. Now:
+    - `holdKeys()` starts with each picker key. Until `__vimscopeOverlay.isReady()` (open, and the picker's new `isReady()`, set at the end of its initial load in both modes), `holdKey()` consumes every keydown/keyup/keypress on window capture and records keydowns. A 25 ms poll flushes them through `overlay.replay()`.
+    - `replay()` hands each key to the picker as a keydown. If the picker doesn't take it, characters and Backspace/Delete go into the focused field via `setRangeText` and an `input` event, as the browser would have.
+    - `global_open` now answers `{opened}`, and `opened: false` (Ctrl+D's quick bookmark) releases the hold. The hold also gives up after 3 s.
+  - Tests:
+    - slowclose_test (5): 600 ms closes. The old code sent `[2],[2],[2]`.
+    - holdkeys_test (10): a 500 ms open plus a 300 ms tab load, covering `/ext` → search "ext" narrowed to Extensions, `/ext Enter` → committed on Extensions, Backspace held, and the 3 s give-up. With the old code, the e menu took the `e`.
