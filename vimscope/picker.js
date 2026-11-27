@@ -6127,10 +6127,14 @@ window.VimscopePicker = (function () {
     // on allWindowsView so neither caller has to duplicate the two
     // different vimscope:get_tabs shapes (single window vs. every window
     // at once) or the header-row flattening.
-    function fetchRows(callback) {
+    // seq (refresh()'s): an answer to an older refresh than the latest is
+    // dropped — after several quick u's they can come back out of order,
+    // and an older one would put back a list from before the last undo.
+    function fetchRows(callback, seq) {
       const message = allWindowsView ? { type: "vimscope:get_tabs", allWindows: true } : { type: "vimscope:get_tabs", windowId };
       chrome.runtime.sendMessage(message, (response) => {
         if (destroyed) return;
+        if (seq != null && seq !== refreshSeq) return;
         allTabs = allWindowsView
           ? buildAllWindowsRows(response?.windowIds || [], response?.tabsByWindow || {}, response?.windowNames || {})
           : response?.tabs || [];
@@ -6163,15 +6167,25 @@ window.VimscopePicker = (function () {
       // was already selected stays selected; only the "still live-
       // extending" part ends.
       visualModeActive = false;
-      const preferTabId =
-        "preferTabId" in opts
-          ? opts.preferTabId
-          : visibleTabs[cursor] && !isHeaderRow(visibleTabs[cursor])
-            ? visibleTabs[cursor].id
-            : null;
       const preferHeaderWindowId = opts.preferHeaderWindowId ?? null;
       const resetCursorToTop = !!opts.resetCursorToTop;
+      // A tab u brought back is still where the cursor goes even if a later
+      // refresh (the browser's "tabs changed", the 400 ms follow-up)
+      // replaces this one before it lands: after a quick u u u, those used
+      // to win and leave the cursor on an earlier one, or where it was.
+      if (opts.preferAnyOf && opts.preferAnyOf.length) pendingPreferAny = opts.preferAnyOf;
+      else if ("preferTabId" in opts) pendingPreferAny = null;
+      const seq = ++refreshSeq;
       fetchRows(() => {
+        // The tab the cursor's on when the answer comes, not when it was
+        // asked for: j / k pressed in between (after a u) used to be
+        // undone by the answer, putting the cursor back where it was.
+        const preferTabId =
+          "preferTabId" in opts
+            ? opts.preferTabId
+            : visibleTabs[cursor] && !isHeaderRow(visibleTabs[cursor])
+              ? visibleTabs[cursor].id
+              : null;
         const liveIds = new Set(allTabs.filter((t) => !isHeaderRow(t)).map((t) => t.id));
         for (const id of selectedIds) {
           if (!liveIds.has(id)) selectedIds.delete(id);
@@ -6179,7 +6193,13 @@ window.VimscopePicker = (function () {
         applySearch(committedQuery, committedKind);
 
         let resolved = -1;
-        if (preferTabId != null) {
+        // A tab u just brought back (the option to put the cursor on it).
+        if (pendingPreferAny) {
+          const want = new Set(pendingPreferAny);
+          pendingPreferAny = null;
+          resolved = visibleTabs.findIndex((t) => !isHeaderRow(t) && want.has(t.id));
+        }
+        if (resolved < 0 && preferTabId != null) {
           resolved = visibleTabs.findIndex((t) => !isHeaderRow(t) && t.id === preferTabId);
         }
         if (resolved < 0 && preferHeaderWindowId != null) {
@@ -6193,7 +6213,62 @@ window.VimscopePicker = (function () {
           cursor = Math.min(cursor, Math.max(0, visibleTabs.length - 1));
         }
         renderList();
-      });
+        if (!historyPending) releaseHistoryHeld();
+      }, seq);
+    }
+    let refreshSeq = 0;
+    let pendingPreferAny = null;
+
+    // While a u / Ctrl+r is on its way (the background brings tabs back one
+    // at a time, after any closes still going), other keys wait, then run
+    // against the list with those tabs in it: j / k / gg after a run of u's
+    // used to move over the old list and land somewhere unexpected once it
+    // changed. u and Ctrl+r themselves go straight through. Never more
+    // than 3 s.
+    let historyPending = 0;
+    let historyHeld = [];
+    let historyHoldTimer = null;
+    // vimscopeUndoCursorToRestored, read as u is pressed (well before its
+    // answer), so every answer sees it at once and in order.
+    let cursorToRestored = false;
+    function historyStart() {
+      chrome.storage.local.get("vimscopeUndoCursorToRestored").then(
+        (r) => (cursorToRestored = r.vimscopeUndoCursorToRestored === true),
+        () => {}
+      );
+      historyPending++;
+      clearTimeout(historyHoldTimer);
+      historyHoldTimer = setTimeout(() => {
+        historyPending = 0;
+        releaseHistoryHeld();
+      }, 3000);
+    }
+    function historyEnd() {
+      historyPending = Math.max(0, historyPending - 1);
+      if (!historyPending) clearTimeout(historyHoldTimer);
+    }
+    function releaseHistoryHeld() {
+      if (destroyed || !historyHeld.length) return;
+      const keys = historyHeld;
+      historyHeld = [];
+      for (const ev of keys) {
+        if (destroyed) return;
+        handleKey(ev);
+        // A held key that started another undo: the rest wait for it.
+        if (historyPending) {
+          historyHeld = keys.slice(keys.indexOf(ev) + 1).concat(historyHeld);
+          return;
+        }
+      }
+    }
+    function holdsForHistory(event) {
+      if (!historyPending) return false;
+      const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+      if ((plain && event.key === "u") || (event.ctrlKey && event.key === "r")) return false;
+      historyHeld.push(event);
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
     }
 
     // Debounces/defers setUpLiveTabsRefresh()'s two triggers into an actual
@@ -7394,9 +7469,18 @@ window.VimscopePicker = (function () {
       backgroundUndo();
     }
 
+    // Both: the cursor goes to a tab they brought back if that option's on
+    // (vimscopeUndoCursorToRestored), else stays on its tab.
+    function afterHistory(response) {
+      const restored = (response && response.restored) || [];
+      historyEnd();
+      refresh(cursorToRestored && restored.length ? { preferAnyOf: restored } : {});
+    }
+
     function backgroundUndo() {
-      chrome.runtime.sendMessage({ type: "vimscope:undo" }, () => {
-        refresh();
+      historyStart();
+      chrome.runtime.sendMessage({ type: "vimscope:undo" }, (response) => {
+        afterHistory(response);
         // A just-recreated tab's title/favicon aren't populated until its page
         // finishes loading; a short follow-up refresh picks them up without
         // requiring a second manual undo press to "see" it.
@@ -7424,8 +7508,9 @@ window.VimscopePicker = (function () {
     }
 
     function backgroundRedo() {
-      chrome.runtime.sendMessage({ type: "vimscope:redo" }, () => {
-        refresh();
+      historyStart();
+      chrome.runtime.sendMessage({ type: "vimscope:redo" }, (response) => {
+        afterHistory(response);
         setTimeout(() => {
           if (!destroyed) refresh();
         }, 400);
@@ -7761,6 +7846,7 @@ window.VimscopePicker = (function () {
       // G): never a key, so it mustn't cancel a waiting d / y / g / Z
       // (dG, yG, d5G…) the way any other key does.
       if (MODIFIER_ONLY.has(event.key)) return;
+      if (holdsForHistory(event)) return;
       if (donate && donate.handleKey(event)) return;
       if (repeatGuard(event, [K("cut"), K("yank")])) {
         event.preventDefault();

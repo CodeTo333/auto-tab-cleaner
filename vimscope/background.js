@@ -2455,11 +2455,15 @@ async function handleMessage(message, sender) {
       return { ok: true };
     }
 
-    case "vimscope:undo":
-      return { ok: await performUndo() };
+    case "vimscope:undo": {
+      const r = await performUndo();
+      return { ok: !!r, restored: r ? r.restored : [] };
+    }
 
-    case "vimscope:redo":
-      return { ok: await performRedo() };
+    case "vimscope:redo": {
+      const r = await performRedo();
+      return { ok: !!r, restored: r ? r.restored : [] };
+    }
 
     default:
       return undefined;
@@ -3133,7 +3137,16 @@ async function performUndo() {
     trimStack(redoStack, cap);
     await setStack(REDO_KEY, redoStack);
   }
-  return true;
+  return { restored: restoredBy(companion) };
+}
+
+// The tabs an undo / redo just brought back (its companion entry is the
+// one that would close them again), for the picker's cursor.
+function restoredBy(companion) {
+  if (!companion) return [];
+  if (companion.type === "remove_tabs_by_id") return companion.tabIds || [];
+  if (companion.type === "remove_tab_by_id") return [companion.tabId];
+  return [];
 }
 
 async function performRedo() {
@@ -3150,7 +3163,7 @@ async function performRedo() {
     trimStack(undoStack, cap);
     await setStack(UNDO_KEY, undoStack);
   }
-  return true;
+  return { restored: restoredBy(companion) };
 }
 
 function delay(ms) {

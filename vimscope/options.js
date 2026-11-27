@@ -734,6 +734,7 @@ stampEndPause.addEventListener("change", () => chrome.storage.local.set({ vimsco
 for (const [id, key] of [
   ["undo-cached-sites-on", "vimscopeUndoCachedSitesOn"],
   ["undo-load-limit-on", "vimscopeUndoLoadLimitOn"],
+  ["undo-cursor-to-restored", "vimscopeUndoCursorToRestored"]
 ]) {
   const box = document.getElementById(id);
   chrome.storage.local.get(key).then((r) => (box.checked = r[key] === true));
