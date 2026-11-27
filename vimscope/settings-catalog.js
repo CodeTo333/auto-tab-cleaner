@@ -502,5 +502,59 @@
   // Every storage key the catalog reads, for one chrome.storage get.
   const STORAGE_KEYS = [...new Set(S.map((s) => s.key))];
 
-  globalThis.VimscopeSettings = { SETTINGS: S, STORAGE_KEYS, read, parse, patchFor, format };
+  // --- The : line's set step (custom-commands.js, background.js) ------------
+  // :set <setting> [value]. A setting goes by its id written with dashes
+  // (escapeAlwaysLeaves → escape-always-leaves); case, dashes and
+  // underscores don't matter.
+  const cliName = (setting) => setting.id.replace(/_/g, "-").replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+  const squash = (t) => String(t || "").toLowerCase().replace(/[-_\s]/g, "");
+  function findSetting(name) {
+    const want = squash(name);
+    return want ? S.find((x) => squash(x.id) === want) || null : null;
+  }
+  // Other words for a choice's values (line numbers: none = off, regular =
+  // number), used only when the setting has that value.
+  const CHOICE_ALIASES = { none: "off", no: "off", hide: "off", hidden: "off", regular: "number", numbers: "number", normal: "number", absolute: "number", on: "both", all: "both" };
+  const BOOL_WORDS = { on: true, true: true, yes: true, "1": true, enable: true, off: false, false: false, no: false, "0": false, disable: false };
+  // Typed value (or none) → { value } | { show: true } (just say what it
+  // is: a number, colour or text with no value) | { error }. With no
+  // value, or "toggle": a switch flips, a choice steps to its next option.
+  function valueFor(setting, text, current) {
+    const t = String(text == null ? "" : text).trim();
+    const lower = t.toLowerCase();
+    if (setting.type === "bool") {
+      if (!t || lower === "toggle") return { value: !current };
+      if (lower in BOOL_WORDS) return { value: BOOL_WORDS[lower] };
+      return { error: `${cliName(setting)} takes on, off or toggle` };
+    }
+    if (setting.type === "choice") {
+      const values = setting.options.map((o) => o.value);
+      if (!t || lower === "toggle" || lower === "next") return { value: values[(values.indexOf(current) + 1) % values.length] };
+      const exact = values.find((v) => String(v).toLowerCase() === lower);
+      if (exact != null) return { value: exact };
+      if (CHOICE_ALIASES[lower] && values.includes(CHOICE_ALIASES[lower])) return { value: CHOICE_ALIASES[lower] };
+      const starts = values.filter((v) => String(v).toLowerCase().startsWith(lower));
+      if (starts.length === 1) return { value: starts[0] };
+      return { error: `${cliName(setting)} takes ${values.join(", ")}` };
+    }
+    if (!t) return { show: true };
+    return parse(setting, t);
+  }
+  // What can follow a setting's name, for the : line's dropdown: [{ name,
+  // detail }] to pick from, or { hint } for a number / colour / text.
+  function valueChoices(setting) {
+    if (setting.type === "bool") {
+      return [
+        { name: "on", detail: "Turn it on" },
+        { name: "off", detail: "Turn it off" },
+        { name: "toggle", detail: "Flip it (what no value does)" }
+      ];
+    }
+    if (setting.type === "choice") return setting.options.map((o) => ({ name: String(o.value), detail: o.label }));
+    if (setting.type === "number") return { hint: `a number, ${setting.min}–${setting.max}${setting.unit ? " " + setting.unit : ""} (default ${setting.def}); nothing: say what it is` };
+    if (setting.type === "color") return { hint: `a colour, #rrggbb (default ${setting.def}); nothing: say what it is` };
+    return { hint: "text; nothing: say what it is" };
+  }
+
+  globalThis.VimscopeSettings = { SETTINGS: S, STORAGE_KEYS, read, parse, patchFor, format, cliName, findSetting, valueFor, valueChoices };
 })();

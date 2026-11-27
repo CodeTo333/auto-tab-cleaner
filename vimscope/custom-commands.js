@@ -66,6 +66,8 @@
     { group: "Bookmarks", name: "bookmark-all-windows", args: "", help: "Bookmark every tab in every window (like Ctrl+B)" },
     { group: "Bookmarks", name: "save-and-restart", args: "", help: "Bookmark this window's tabs, close it, open a fresh one (like ZZ)" },
     { group: "Bookmarks", name: "save-and-close", args: "", help: "Bookmark this window's tabs, then close it (like ZX)" },
+    { group: "Settings", name: "set", args: "<setting> [value]", help: "Change a vimscope setting: on / off / toggle, one of its choices, a number or a colour (set escape-always-leaves on, set marks-line-numbers relative); no value flips it or steps to its next choice" },
+    { group: "Page", name: "send-site-key", args: "<keys>", help: "Send keys to the page itself, as if typed there: <Esc>, <Enter>, <Tab>, <C-a> (Ctrl+A), <S-Tab>, or a letter, Shift+N… — several in a row too" },
     { group: "Page", name: "press-key", args: "<keys>", help: "Send keys to the page itself, as if typed there — a site's own shortcut vimscope has taken (press-key c: YouTube's captions). Shift+N, Ctrl+ArrowLeft, Space, Enter… several in a row too" },
     { group: "Other", name: "wait", args: "<ms>", help: "Pause before the next step (up to 10000 ms)" }
   ];
@@ -114,8 +116,20 @@
       case "[url|title]":
         if (words.length > 1 || (words.length && !["url", "title"].includes(words[0]))) return { error: `${name} takes "url" or "title"` };
         return { args: [words[0] || "url"] };
+      case "<setting> [value]": {
+        const VS = globalThis.VimscopeSettings;
+        if (!words.length) return { error: `${name} needs a setting (set escape-always-leaves on)` };
+        const value = words.slice(1).join(" ");
+        if (VS) {
+          const setting = VS.findSetting(words[0]);
+          if (!setting) return { error: `${name}: no setting "${words[0]}"` };
+          const check = VS.valueFor(setting, value, setting.def);
+          if (check.error) return { error: `${name}: ${check.error}` };
+        }
+        return { args: [words[0], value] };
+      }
       case "<keys>": {
-        if (!words.length) return { error: `${name} needs a key (press-key c)` };
+        if (!words.length) return { error: `${name} needs a key (${name} c, or ${name} <Esc>)` };
         const keys = [];
         for (const w of words) {
           const key = parseKey(w);
@@ -165,7 +179,30 @@
     home: ["Home", "Home", 36], end: ["End", "End", 35], pageup: ["PageUp", "PageUp", 33], pagedown: ["PageDown", "PageDown", 34]
   };
   const PUNCT = { ",": ["Comma", 188], ".": ["Period", 190], "/": ["Slash", 191], ";": ["Semicolon", 186], "'": ["Quote", 222], "[": ["BracketLeft", 219], "]": ["BracketRight", 221], "\\": ["Backslash", 220], "-": ["Minus", 189], "=": ["Equal", 187], "`": ["Backquote", 192], "<": ["Comma", 188], ">": ["Period", 190], "?": ["Slash", 191] };
+  // Vim's way of writing a key: <Esc>, <CR>, <Tab>, <BS>, <C-a> (Ctrl),
+  // <S-Tab> (Shift), <A-x> (Alt), <M-x> / <D-x> (Meta), <lt> for "<" —
+  // turned into this file's own "Ctrl+A" form.
+  const VIM_KEY_NAMES = { cr: "enter", return: "enter", bs: "backspace", del: "delete", pgup: "pageup", pgdn: "pagedown", lt: "<", bar: "|", bslash: "\\" };
+  const VIM_MODS = { c: "Ctrl", s: "Shift", a: "Alt", m: "Meta", d: "Meta" };
+  function fromVimKey(word) {
+    const m = /^<(.+)>$/.exec(word);
+    if (!m) return word;
+    let inner = m[1];
+    const mods = [];
+    for (let mm; (mm = /^([csamd])-(.+)$/i.exec(inner)); inner = mm[2]) mods.push(VIM_MODS[mm[1].toLowerCase()]);
+    return [...mods, VIM_KEY_NAMES[inner.toLowerCase()] || inner].join("+");
+  }
+  // The keys the : line lists for send-site-key / press-key.
+  const SITE_KEYS = [
+    ["<Esc>", "Escape"], ["<Enter>", "Enter"], ["<Tab>", "Tab"], ["<S-Tab>", "Shift+Tab"], ["<Space>", "Space"],
+    ["<BS>", "Backspace"], ["<Del>", "Delete"], ["<Up>", "Arrow up"], ["<Down>", "Arrow down"], ["<Left>", "Arrow left"],
+    ["<Right>", "Arrow right"], ["<Home>", "Home"], ["<End>", "End"], ["<PageUp>", "Page up"], ["<PageDown>", "Page down"],
+    ...Array.from({ length: 12 }, (_, i) => [`<F${i + 1}>`, `F${i + 1}`]),
+    ["<C-a>", "Ctrl + a letter (any: <C-x>, <C-ArrowLeft>…)"], ["<S-a>", "Shift + a key"], ["<A-a>", "Alt + a key"], ["<M-a>", "Meta (⌘ / Windows key) + a key"]
+  ];
+
   function parseKey(word) {
+    word = fromVimKey(String(word));
     const parts = String(word).split("+");
     let base = parts.pop();
     if (base === "" && parts.length && parts[parts.length - 1] === "") {
@@ -330,15 +367,48 @@
     "<url>": "a URL or search words",
     "[url]": "optional: a URL or search words",
     "[tabs]": "optional: tab numbers — 3, -1 for the last, a range like 2-5; none: this tab (or tabs mode's selection)",
-    "<keys>": "keys to send: c, Shift+N, Ctrl+ArrowLeft, Space, Enter… (several, space-separated)",
+    "<keys>": "keys to send: <Esc>, <C-a>, c, Shift+N, Ctrl+ArrowLeft, Space, Enter… (several, space-separated)",
+    "<setting> [value]": "a setting, then on / off / toggle or one of its choices",
     "<ms>": "milliseconds to wait (up to 10000)"
   };
+  // Ranked against what's typed, as names are.
+  function rankChoices(q, list, kind = "arg") {
+    return list
+      .map((c, order) => ({ c, order, rank: matchRank(q.toLowerCase(), c.name.toLowerCase()) }))
+      .filter((x) => x.rank)
+      .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.order - b.order)
+      .map((x) => ({ name: x.c.name, detail: x.c.detail || "", kind }));
+  }
+
   function argCompletions(segment, offset) {
     const m = /^(\S+)(\s+)(.*)$/s.exec(segment);
     const step = m && STEPS.find((x) => x.name === m[1]);
     if (!step || !step.args) return { start: offset + segment.length, items: [] };
     const argsText = m[3];
     const argStart = offset + m[1].length + m[2].length;
+    const VS = globalThis.VimscopeSettings;
+    // set: the setting, then its value.
+    if (step.name === "set" && VS) {
+      const sm = /^(\S*)(?:(\s+)(.*))?$/s.exec(argsText);
+      if (sm[2] === undefined) {
+        const list = VS.SETTINGS.map((x) => ({ name: VS.cliName(x), detail: x.label }));
+        return { start: argStart, items: rankChoices(sm[1], list) };
+      }
+      const setting = VS.findSetting(sm[1]);
+      const valueStart = argStart + sm[1].length + sm[2].length;
+      if (!setting) return { start: valueStart, items: [{ name: "?", detail: `no setting "${sm[1]}"`, kind: "hint", hint: true }] };
+      const choices = VS.valueChoices(setting);
+      if (!Array.isArray(choices)) return { start: valueStart, items: [{ name: "[value]", detail: choices.hint, kind: "hint", hint: true }] };
+      if (/\s/.test(sm[3])) return { start: offset + segment.length, items: [] };
+      return { start: valueStart, items: rankChoices(sm[3], choices) };
+    }
+    // Keys for the page: the named ones, for the word being typed.
+    if (step.name === "send-site-key" || step.name === "press-key") {
+      const word = /(\S*)$/.exec(argsText)[1];
+      const list = SITE_KEYS.map(([name, detail]) => ({ name, detail }));
+      const items = rankChoices(word.replace(/^<?/, "<"), list);
+      return { start: argStart + argsText.length - word.length, items: items.length ? items : [{ name: "<keys>", detail: ARG_HINTS["<keys>"], kind: "hint", hint: true }] };
+    }
     const choices = /^\[([a-z]+(?:\|[a-z]+)*)\]$/.exec(step.args);
     if (choices) {
       // One word; after it, nothing more to offer.

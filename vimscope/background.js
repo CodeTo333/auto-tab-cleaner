@@ -6,6 +6,8 @@ importScripts("media-menu.js");
 importScripts("video-stamps.js");
 // Page sections: the bookmark format (see that file).
 importScripts("page-sections.js");
+// The settings, as data — for the : line's set step.
+importScripts("settings-catalog.js");
 // github-sync.js — the GitHub backup of settings and bookmarks (its
 // schedules run here); the two keymap files are what it writes bindings from.
 importScripts("picker-keymap.js");
@@ -2860,6 +2862,25 @@ async function runStep(step, ctx) {
       }
       return;
     }
+    case "set": {
+      // :set <setting> [value] — the same reading and writing as the
+      // options page and the ? panel (settings-catalog.js).
+      const VS = globalThis.VimscopeSettings;
+      const setting = VS.findSetting(a);
+      if (!setting) throw new Error(`no setting "${a}"`);
+      const store = await chrome.storage.local.get(VS.STORAGE_KEYS);
+      const current = VS.read(setting, store);
+      const r = VS.valueFor(setting, b, current);
+      if (r.error) throw new Error(r.error);
+      if (r.show) {
+        ctx.notes.push(`${setting.label}: ${VS.format(setting, current)}`);
+        return;
+      }
+      await chrome.storage.local.set(VS.patchFor(setting, r.value, store));
+      ctx.notes.push(`${setting.label}: ${VS.format(setting, r.value)}${r.value === current ? " (already)" : ""}`);
+      return;
+    }
+    case "send-site-key":
     case "press-key": {
       // In the page's own world, at its top frame (where its shortcuts live).
       await chrome.scripting.executeScript({

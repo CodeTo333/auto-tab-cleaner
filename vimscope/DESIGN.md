@@ -1100,3 +1100,13 @@ User presses hotkey
     - block_real_test (4, a real browser): `play()` is refused, with no `playing` event and no frames; an `autoplay` video is paused.
     - bg_slowload_test (39): hello injects both worlds into the right frame, temp mute before navigation, unmute on visit and after 3 s.
 
+- **`:set` and `:send-site-key` (2026-11-26, at request).**
+  - `set <setting> [value]` uses settings-catalog.js, now also `importScripts`'d by background.js. Its new helpers:
+    - `cliName` gives the id with dashes.
+    - `findSetting` matches ignoring case, dashes and underscores.
+    - `valueFor(setting, text, current)` handles switches (on/off/toggle, yes/no, 1/0, true/false; no value flips) and choices (exact value, `CHOICE_ALIASES` such as none→off and regular→number when the setting has that value, a unique prefix; no value or `next` steps). Numbers, colours and text go through `parse`, and no value means `{show}`.
+    - `valueChoices` feeds the dropdown.
+  - The step validates as it parses (when the catalog is loaded). In the background it reads the store, writes `patchFor`, and pushes "Label: value" (or "(already)") to `ctx.notes`.
+  - `send-site-key <keys>` is `press-key` with vim key notation: `fromVimKey` turns `<Esc>`, `<CR>`, `<BS>`, `<C-a>`, `<S-Tab>`, `<A-x>`, `<M-x>`, `<lt>`… into this file's `Ctrl+A` form, and `parseKey` accepts it everywhere, so press-key does too. The dropdown lists `SITE_KEYS` for the word being typed.
+  - Tests: bg_set_test (21); cc_args_test is now 18.
+
