@@ -122,6 +122,11 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 - Tabs and bookmarks mode no longer open on "loading…": the list is sent along with the request to open, so it's there as soon as the picker appears.
 - …and everything shows up together: the rows no longer draw first and then jump when the relative line numbers, the width / font size and the Ko-fi corner arrive a moment later.
   Options → **Opening tabs / bookmarks mode** (`:set first-draw`): *Rows first* (default) shows the list as soon as it's there and fills the rest in, so the rows can jump; *Everything at once* waits until it's all ready and shows the picker in one go, with no "loading…" in the status line.
+**Added — lighter undo** (Options, next to the undo strategy, all off by default; also `:set undo-…`):
+- **Undo brings these sites back Cached** (default list `youtube.com`, which covers its subdomains): heavy pages come back as placeholders, loaded when you open them or by the background loader.
+- **When undoing several tabs in a row, load only the first N** (4): the rest come back Cached. Counted across a run of `u` presses; a 15 s pause starts over. A reopened window's landing tab always loads.
+- The background loader now waits a whole period after you open, close or bring back any tab before loading another.
+
 **Added — unloaded tabs in tabs mode.** A cached tab shows its real page's URL, not the placeholder's. The bottom strip says "cached, not loaded yet" or "asleep, reloads when you go to it" for the tab you're on. Three optional markers, each its own setting in Options next to the icon size, all off by default:
 - a tag before the title: **cached** (dashed) for a Cached placeholder that loads when you go to it, **asleep** (solid) for a tab unloaded by the browser or Memory-saving
 - a dimmer title

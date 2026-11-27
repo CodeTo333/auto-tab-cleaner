@@ -866,6 +866,28 @@
   </p>
 
   <label>
+    <input type="checkbox" id="undo-cached-sites-on" />
+    <span>Undo brings these sites back Cached:</span>
+  </label>
+  <label class="row">
+    <input type="text" id="undo-cached-sites" placeholder="youtube.com" />
+  </label>
+  <p class="hint">
+    Off by default. Heavy pages (YouTube) come back as placeholders, loaded when you open them or by
+    the background loader below. Sites separated by commas or spaces; <code>youtube.com</code> also
+    covers <code>www.youtube.com</code> and <code>m.youtube.com</code>.
+  </p>
+  <label>
+    <input type="checkbox" id="undo-load-limit-on" />
+    <span>When undoing several tabs in a row, load only the first</span>
+    <input type="number" id="undo-load-limit" min="0" step="1" />
+    <span>, then bring the rest back Cached</span>
+  </label>
+  <p class="hint">
+    Off by default (4 when on). Counts across a run of <code>u</code> presses: a pause of 15 seconds
+    starts a new count. The tab a reopened window lands on always loads.
+  </p>
+  <label>
     <input type="checkbox" id="slow-load" />
     <span>Slowly load Cached tabs in the background while the computer isn't busy</span>
   </label>

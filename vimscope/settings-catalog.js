@@ -150,6 +150,10 @@
       max: 100000,
       label: "…when one undo reopens this many tabs or more"
     },
+    { id: "undoCachedSitesOn", type: "bool", key: "vimscopeUndoCachedSitesOn", def: false, label: "Undo brings heavy sites back Cached" },
+    { id: "undoCachedSites", type: "text", key: "vimscopeUndoCachedSites", def: "youtube.com", label: "…these sites (commas or spaces)" },
+    { id: "undoLoadLimitOn", type: "bool", key: "vimscopeUndoLoadLimitOn", def: false, label: "Undoing several tabs in a row: load only the first few" },
+    { id: "undoLoadLimit", type: "number", key: "vimscopeUndoLoadLimit", def: 4, min: 0, max: 1000, label: "…this many, then the rest come back Cached" },
     {
       id: "bookmarkTabsMode",
       type: "choice",

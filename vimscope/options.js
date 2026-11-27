@@ -729,6 +729,29 @@ chrome.storage.local.get(["vimscopeStampSectionEndNote", "vimscopeStampSectionEn
 });
 stampEndNote.addEventListener("change", () => chrome.storage.local.set({ vimscopeStampSectionEndNote: stampEndNote.checked }));
 stampEndPause.addEventListener("change", () => chrome.storage.local.set({ vimscopeStampSectionEndPause: stampEndPause.checked }));
+// Undo bringing tabs back lighter (background.js's undoTabMode()), and the
+// picker's cursor after u.
+for (const [id, key] of [
+  ["undo-cached-sites-on", "vimscopeUndoCachedSitesOn"],
+  ["undo-load-limit-on", "vimscopeUndoLoadLimitOn"],
+]) {
+  const box = document.getElementById(id);
+  chrome.storage.local.get(key).then((r) => (box.checked = r[key] === true));
+  box.addEventListener("change", () => chrome.storage.local.set({ [key]: box.checked }));
+}
+const undoCachedSites = document.getElementById("undo-cached-sites");
+const undoLoadLimit = document.getElementById("undo-load-limit");
+chrome.storage.local.get(["vimscopeUndoCachedSites", "vimscopeUndoLoadLimit"]).then((r) => {
+  undoCachedSites.value = typeof r.vimscopeUndoCachedSites === "string" ? r.vimscopeUndoCachedSites : "youtube.com";
+  undoLoadLimit.value = Number.isFinite(r.vimscopeUndoLoadLimit) ? r.vimscopeUndoLoadLimit : 4;
+});
+undoCachedSites.addEventListener("change", () => chrome.storage.local.set({ vimscopeUndoCachedSites: undoCachedSites.value.trim() }));
+undoLoadLimit.addEventListener("change", () => {
+  const v = Math.round(Number(undoLoadLimit.value));
+  const n = Number.isFinite(v) && undoLoadLimit.value !== "" ? Math.min(1000, Math.max(0, v)) : 4;
+  undoLoadLimit.value = n;
+  chrome.storage.local.set({ vimscopeUndoLoadLimit: n });
+});
 // Slow loading of Cached tabs (background.js).
 const slowLoadBox = document.getElementById("slow-load");
 const slowLoadFields = [

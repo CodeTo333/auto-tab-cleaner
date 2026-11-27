@@ -215,7 +215,7 @@ const SLOW_LOAD_CPU_KEY = "vimscopeSlowLoadMaxCpu";
 const SLOW_LOAD_MEM_KEY = "vimscopeSlowLoadMinFreeMem";
 const SLOW_LOAD_PAUSED_KEY = "vimscopeSlowLoadPaused"; // session: paused by the autoload command
 const SLOW_LOAD_ALARM = "vimscope-slow-load";
-const slowLoad = { timer: 0, prevCpu: null, last: null, samples: [], lastLoad: 0 };
+const slowLoad = { timer: 0, prevCpu: null, last: null, samples: [], lastLoad: 0, lastActivity: 0 };
 
 async function slowLoadSettings() {
   const r = await chrome.storage.local.get([SLOW_LOAD_KEY, SLOW_LOAD_EVERY_KEY, SLOW_LOAD_CPU_KEY, SLOW_LOAD_MEM_KEY]);
@@ -323,11 +323,15 @@ async function slowLoadTick() {
   const free = await freeMemoryShare().catch(() => null);
   const loading = tabs.some((t) => t.status === "loading" && !(t.url || "").startsWith(LAZY_TAB_URL_PREFIX));
   const wait = slowLoad.lastLoad ? cfg.every * 1000 - (now - slowLoad.lastLoad) : 0;
+  // You opened, closed or brought back tabs: a whole period from then too,
+  // so it doesn't add its load on top of theirs.
+  const waitActivity = slowLoad.lastActivity ? cfg.every * 1000 - (now - slowLoad.lastActivity) : 0;
   let did;
   if (haveCpu && recent.length < SLOW_LOAD_QUIET_MS / SLOW_LOAD_SAMPLE_MS - 1) did = "measuring";
   else if (peak != null && peak * 100 > cfg.maxCpu) did = `waiting: CPU up to ${Math.round(peak * 100)}% in the last ${SLOW_LOAD_QUIET_MS / 1000} s`;
   else if (free != null && free * 100 < cfg.minFreeMem) did = `waiting: ${Math.round(free * 100)}% memory free`;
   else if (loading) did = "waiting: a page is still loading";
+  else if (waitActivity > 0 && waitActivity >= wait) did = `waiting: tabs opened or closed, next in ${Math.ceil(waitActivity / 1000)} s`;
   else if (wait > 0) did = `next in ${Math.ceil(wait / 1000)} s`;
   else {
     const [focused] = await chrome.windows.getLastFocused().then((w) => [w], () => [null]);
@@ -474,7 +478,13 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
   slowLoadUnmute(tabId).catch(() => {});
 });
 
+// Opening, closing or undoing tabs is load of its own: the loader waits a
+// whole period after the last one before loading another.
+function slowLoadNoteActivity() {
+  slowLoad.lastActivity = Date.now();
+}
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  slowLoadNoteActivity();
   const tm = await chrome.storage.session.get(SLOW_LOAD_TEMP_MUTE_KEY).catch(() => ({}));
   if ((tm[SLOW_LOAD_TEMP_MUTE_KEY] || []).includes(tabId)) await chrome.storage.session.set({ [SLOW_LOAD_TEMP_MUTE_KEY]: tm[SLOW_LOAD_TEMP_MUTE_KEY].filter((id) => id !== tabId) });
   const g = await chrome.storage.session.get(SLOW_LOAD_PAUSE_KEY).catch(() => ({}));
@@ -482,6 +492,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 // A placeholder made: starts it if it had stopped.
 chrome.tabs.onCreated.addListener((tab) => {
+  slowLoadNoteActivity();
   if ((tab.pendingUrl || tab.url || "").startsWith(LAZY_TAB_URL_PREFIX)) slowLoadKick().catch(() => {});
 });
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -592,6 +603,56 @@ async function undoRestoreMode(tabCount) {
   return tabCount >= threshold
     ? result[UNDO_RESTORE_FALLBACK_KEY] || DEFAULT_UNDO_RESTORE_FALLBACK
     : result[UNDO_RESTORE_MODE_KEY] || DEFAULT_UNDO_RESTORE_MODE;
+}
+
+// Options page, both off by default: undo brings some tabs back Cached
+// even when its strategy says load them.
+//   vimscopeUndoCachedSitesOn + vimscopeUndoCachedSites: heavy sites
+//     ("youtube.com", the site and its subdomains).
+//   vimscopeUndoLoadLimitOn + vimscopeUndoLoadLimit (4): in a run of
+//     undos, only the first N tabs load; a 15 s pause starts a new run.
+// The loader (slowLoadTick) loads them later, or you do by opening them.
+const UNDO_RUN_GAP_MS = 15000;
+const undoRun = { at: 0, loaded: 0 };
+function siteListMatches(list, url) {
+  let host;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch (err) {
+    return false;
+  }
+  return String(list || "")
+    .split(/[\s,]+/)
+    .map((x) => x.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/\/.*$/, "").replace(/^\*\./, ""))
+    .filter(Boolean)
+    .some((site) => host === site || host.endsWith("." + site));
+}
+// One strategy per tab (urls: the real pages, unwrapped). landing: the
+// index that must load (a reopened window's active tab), or -1.
+async function undoTabModes(urls, baseMode, landing = -1) {
+  const r = await chrome.storage.local.get([
+    "vimscopeUndoCachedSitesOn",
+    "vimscopeUndoCachedSites",
+    "vimscopeUndoLoadLimitOn",
+    "vimscopeUndoLoadLimit"
+  ]);
+  const sites = r.vimscopeUndoCachedSitesOn === true ? (typeof r.vimscopeUndoCachedSites === "string" ? r.vimscopeUndoCachedSites : "youtube.com") : "";
+  const limit = r.vimscopeUndoLoadLimitOn === true ? (Number.isFinite(r.vimscopeUndoLoadLimit) ? Math.max(0, r.vimscopeUndoLoadLimit) : 4) : Infinity;
+  const now = Date.now();
+  if (now - undoRun.at > UNDO_RUN_GAP_MS) undoRun.loaded = 0;
+  undoRun.at = now;
+  return urls.map((url, i) => {
+    const page = /^https?:/i.test(url || "");
+    if (i === landing) {
+      if (page) undoRun.loaded++;
+      return baseMode;
+    }
+    if (baseMode === "cached" || !page) return baseMode;
+    if (sites && siteListMatches(sites, url)) return "cached";
+    if (undoRun.loaded >= limit) return "cached";
+    undoRun.loaded++;
+    return baseMode;
+  });
 }
 
 // Where b / Ctrl+B / ZZ put their folder — options.html, "bar" (the
@@ -2954,7 +3015,8 @@ async function applyEntry(entry, direction) {
     // strategy (undoRestoreMode()), picked by how many tabs this one
     // entry brings back — the whole bulk close at once, not per tab.
     case "materialize_tab": {
-      const newTab = await reopenTab(entry.tab, await undoRestoreMode(1));
+      const [mode] = await undoTabModes([unwrapLazyUrl(entry.tab.url)], await undoRestoreMode(1));
+      const newTab = await reopenTab(entry.tab, mode);
       return { type: "remove_tab_by_id", tabId: newTab.id, tab: entry.tab };
     }
 
@@ -2967,9 +3029,12 @@ async function applyEntry(entry, direction) {
     // select / D range-close) — same companion-swap pattern, just N tabs at
     // once instead of one, so undo/redo still oscillate cleanly.
     case "materialize_tabs": {
-      const mode = await undoRestoreMode(entry.tabs.length);
+      const modes = await undoTabModes(
+        entry.tabs.map((t) => unwrapLazyUrl(t.url)),
+        await undoRestoreMode(entry.tabs.length)
+      );
       const newTabs = [];
-      for (const t of entry.tabs) newTabs.push(await reopenTab(t, mode));
+      for (let i = 0; i < entry.tabs.length; i++) newTabs.push(await reopenTab(entry.tabs[i], modes[i]));
       return { type: "remove_tabs_by_id", tabIds: newTabs.map((t) => t.id), tabs: entry.tabs };
     }
 
@@ -3011,10 +3076,11 @@ async function applyEntry(entry, direction) {
       // back.
       let landing = entry.tabs.findIndex((t) => t.active);
       if (landing < 0) landing = 0;
+      const modes = await undoTabModes(entry.tabs.map((t) => unwrapLazyUrl(t.url)), mode, landing);
       const win = await chrome.windows.create({
         url: entry.tabs.map((t, i) => {
           const url = unwrapLazyUrl(t.url);
-          return i === landing ? url : strategyUrl(url, t.title, mode);
+          return i === landing ? url : strategyUrl(url, t.title, modes[i]);
         }),
         focused: true
       });
@@ -3023,7 +3089,7 @@ async function applyEntry(entry, direction) {
       for (let i = 0; i < createdTabs.length; i++) {
         if (entry.tabs[i]?.pinned) await chrome.tabs.update(createdTabs[i].id, { pinned: true });
         // Discarding skips the landing tab, which has to stay loaded.
-        if (i !== landing) afterCreate(createdTabs[i].id, mode);
+        if (i !== landing) afterCreate(createdTabs[i].id, modes[i]);
       }
       if (entry.name) await setWindowName(win.id, entry.name);
       return { type: "remove_window_by_id", windowId: win.id };
