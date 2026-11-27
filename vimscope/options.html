@@ -436,6 +436,19 @@
   </p>
 
   <label class="row">
+    <span>Opening tabs / bookmarks mode:</span>
+    <select id="first-draw">
+      <option value="fast">Rows first — sooner, may jump as settings arrive (default)</option>
+      <option value="together">Everything at once — steady, a little later</option>
+    </select>
+  </label>
+  <p class="hint">
+    <b>Everything at once</b> waits (a few milliseconds, never more than 0.4 s) until line numbers,
+    width, font size and the Ko-fi corner are ready, then shows the picker in one go. <b>Rows first</b>
+    shows the list the moment it's there and fills those in as they arrive, so the rows can move.
+  </p>
+
+  <label class="row">
     <span>Saved icon size:</span>
     <select id="favicon-size">
       <option value="32">32px — sharper (default)</option>

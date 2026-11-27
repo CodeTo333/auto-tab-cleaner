@@ -635,6 +635,11 @@ for (const [id, key] of [
   chrome.storage.local.get(key).then((r) => (box.checked = r[key] === true));
   box.addEventListener("change", () => chrome.storage.local.set({ [key]: box.checked }));
 }
+const firstDrawSelect = document.getElementById("first-draw");
+chrome.storage.local.get("vimscopePickerFirstDraw").then((r) => {
+  firstDrawSelect.value = r.vimscopePickerFirstDraw === "together" ? "together" : "fast";
+});
+firstDrawSelect.addEventListener("change", () => chrome.storage.local.set({ vimscopePickerFirstDraw: firstDrawSelect.value }));
 const faviconSizeSelect = document.getElementById("favicon-size");
 chrome.storage.local.get("vimscopeFaviconSize").then((result) => {
   faviconSizeSelect.value = String(result.vimscopeFaviconSize) === "16" ? "16" : "32";

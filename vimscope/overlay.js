@@ -502,7 +502,7 @@
       return host.style.display !== "none";
     }
 
-    function open(mode, windowId, startInSearch, startInInsert, bookmarkPage) {
+    function open(mode, windowId, startInSearch, startInInsert, bookmarkPage, initial) {
       currentMode = mode;
       picker?.destroy();
       picker = window.VimscopePicker.createPicker({
@@ -514,6 +514,7 @@
         startInSearch,
         startInInsert,
         bookmarkPage,
+        initial,
         onOpenMode: (nextMode, opts) => open(nextMode, windowId, false, false, opts.bookmarkPage)
       });
       host.style.display = "block";
@@ -527,11 +528,11 @@
       currentMode = null;
     }
 
-    function toggle(mode, windowId, startInSearch, startInInsert, bookmarkPage) {
+    function toggle(mode, windowId, startInSearch, startInInsert, bookmarkPage, initial) {
       if (isOpen() && currentMode === mode) {
         close();
       } else {
-        open(mode, windowId, startInSearch, startInInsert, bookmarkPage);
+        open(mode, windowId, startInSearch, startInInsert, bookmarkPage, initial);
       }
     }
 
@@ -640,7 +641,8 @@
         message.windowId,
         message.startInSearch,
         message.startInInsert,
-        message.bookmarkPage
+        message.bookmarkPage,
+        message.initial
       );
     }
   });

@@ -60,6 +60,17 @@
       ]
     },
     {
+      id: "firstDraw",
+      type: "choice",
+      key: "vimscopePickerFirstDraw",
+      def: "fast",
+      label: "Opening tabs / bookmarks mode",
+      options: [
+        { value: "together", label: "Everything at once — steady" },
+        { value: "fast", label: "Rows first — sooner, may jump" }
+      ]
+    },
+    {
       id: "faviconSize",
       type: "choice",
       key: "vimscopeFaviconSize",

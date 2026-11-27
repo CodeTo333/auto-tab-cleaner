@@ -1631,7 +1631,8 @@ async function handleMessage(message, sender) {
           mode: message.mode,
           windowId: sender.tab.windowId,
           startInSearch: message.startInSearch,
-          bookmarkPage
+          bookmarkPage,
+          initial: await pickerInitial(message.mode, sender.tab.windowId, sender.tab.id)
         });
       } catch (err) {
         // Content script should always be reachable here; nothing further to do if not.
@@ -3114,10 +3115,39 @@ async function sendToTab(tab, message) {
   return chrome.tabs.sendMessage(tab.id, message);
 }
 
+// What a picker shows first, sent with vimscope:toggle so it opens already
+// filled. Without it the picker opened saying "loading…" and then asked
+// for its tabs or bookmarks itself: another trip to here and back, which
+// on a busy page (still loading, heavy) could take a while to answer.
+// undefined (it asks, as before) if anything goes wrong.
+async function pickerInitial(mode, windowId, tabId) {
+  // The page's zoom, for the picker's font size (see picker.js's
+  // setUpFontSizing()); absent, it asks.
+  const zoom = tabId != null ? chrome.tabs.getZoom(tabId).catch(() => undefined) : undefined;
+  const withZoom = async (initial) => ({ ...initial, zoom: await zoom });
+  try {
+    if (mode === "tabs" && windowId != null) {
+      const [tabs, store] = await Promise.all([
+        chrome.tabs.query({ windowId }),
+        chrome.storage.local.get("vimscopeCursorStartOnActiveTab")
+      ]);
+      return withZoom({ tabs: tabs.sort((a, b) => a.index - b.index).map(serializeTab), store });
+    }
+    if (mode === "bookmarks" || mode === "bookmark-page") {
+      const [tree, store] = await Promise.all([chrome.bookmarks.getTree(), chrome.storage.local.get("vimscopeStartFolderId")]);
+      return withZoom({ tree, store });
+    }
+  } catch (err) {
+    // The picker asks for itself.
+  }
+  return undefined;
+}
+
 async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert, bookmarkPage) {
+  const initialPromise = pickerInitial(mode, windowId, tabId);
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (tab && isOwnPage(tab) && /\/blank\.html(\?|#|$)/.test(tab.url || "")) {
-    await sendToTab(tab, { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage });
+    await sendToTab(tab, { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage, initial: await initialPromise });
     return;
   }
   // Includes global-hotkeys.js here too (experimental branch) as a backstop:
@@ -3130,7 +3160,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
   await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "settings-catalog.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "download-list.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "page-sections.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
-  const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage };
+  const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage, initial: await initialPromise };
   try {
     await chrome.tabs.sendMessage(tabId, message);
   } catch (err) {

@@ -429,24 +429,90 @@ window.VimscopePicker = (function () {
   //
   // Returns a cleanup function the caller must invoke from its own
   // destroy().
-  function setUpFontSizing(container) {
+  // Everything a picker reads while it's being built — its settings
+  // (relative numbers, colours, width / height, font size and the page's
+  // zoom), the Ko-fi corner — is waited for before its first draw, so the
+  // rows don't draw once without them and then jump. Capped at 400 ms, so
+  // one slow read can't hold the picker up.
+  //
+  // vimscopePickerFirstDraw (options page): "together" does that, and keeps the picker see-through (opacity, so it still has focus
+  // and takes keys) until then, so its "loading…" status never flashes up;
+  // "fast" (default) draws the rows the moment they're there and lets the
+  // rest arrive after — sooner, though the rows can move.
+  let firstDraw = "fast";
+  try {
+    chrome.storage.local.get("vimscopePickerFirstDraw").then((r) => (firstDraw = r.vimscopePickerFirstDraw === "together" ? "together" : "fast"));
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.vimscopePickerFirstDraw) firstDraw = changes.vimscopePickerFirstDraw.newValue === "together" ? "together" : "fast";
+    });
+  } catch {}
+  function createStartGate(container) {
+    const waits = [];
+    const together = firstDraw === "together";
+    let revealTimer = null;
+    // The overlay's whole shadow host (its dimmed backdrop too), else just
+    // the container (popup, blank page).
+    const root = container.getRootNode && container.getRootNode();
+    const shown = root && root.host ? root.host : container;
+    const reveal = () => {
+      clearTimeout(revealTimer);
+      shown.style.opacity = "";
+    };
+    // Set either way: one closed before it showed mustn't leave the next
+    // one see-through.
+    shown.style.opacity = together ? "0" : "";
+    if (together) {
+      // Never longer than this, even if its list is slow to come.
+      revealTimer = setTimeout(reveal, 400);
+    }
+    return {
+      // After the first draw.
+      reveal,
+      add(promise) {
+        waits.push(Promise.resolve(promise).catch(() => {}));
+        return promise;
+      },
+      // chrome.storage.local.get, waited for.
+      read(keys) {
+        return this.add(chrome.storage.local.get(keys));
+      },
+      ready() {
+        if (!together) return Promise.resolve();
+        return Promise.race([Promise.all(waits), new Promise((resolve) => setTimeout(resolve, 400))]);
+      }
+    };
+  }
+
+  function setUpFontSizing(container, gate, initialZoom) {
     let stopped = false;
     let settings = {};
     let zoomFactor = 1;
     function reapply() {
       container.style.setProperty("--vimscope-font-size", computeFontSizeValue(settings, zoomFactor));
     }
-    chrome.storage.local.get([FONT_MIN_KEY, FONT_MAX_KEY, FONT_CONSTANT_KEY, FONT_LEGACY_KEY]).then((result) => {
+    const read = (keys) => (gate ? gate.read(keys) : chrome.storage.local.get(keys));
+    read([FONT_MIN_KEY, FONT_MAX_KEY, FONT_CONSTANT_KEY, FONT_LEGACY_KEY]).then((result) => {
       if (stopped) return;
       settings = result;
       reapply();
     });
-    chrome.runtime.sendMessage({ type: "vimscope:get_zoom" }, (response) => {
-      if (stopped) return;
-      const z = response && response.zoomFactor;
-      zoomFactor = Number.isFinite(z) && z > 0 ? z : 1;
-      reapply();
-    });
+    // The zoom came with the open (background.js's pickerInitial()):
+    // no round trip to wait for.
+    if (Number.isFinite(initialZoom) && initialZoom > 0) {
+      zoomFactor = initialZoom;
+    } else {
+      const zoomAnswer = new Promise((resolve) =>
+        chrome.runtime.sendMessage({ type: "vimscope:get_zoom" }, (response) => {
+          if (!stopped) {
+            const z = response && response.zoomFactor;
+            zoomFactor = Number.isFinite(z) && z > 0 ? z : 1;
+            reapply();
+          }
+          resolve();
+        })
+      );
+      if (gate) gate.add(zoomAnswer);
+    }
     function onMessage(message) {
       if (message && message.type === "vimscope:zoom_changed") {
         const z = message.zoomFactor;
@@ -1130,7 +1196,7 @@ window.VimscopePicker = (function () {
     }
   }
 
-  function setUpKeyTranslator(mode) {
+  function setUpKeyTranslator(mode, gate) {
     const keymaps = globalThis.VimscopePickerKeymap;
     if (!keymaps) return { translate: (event) => event, keymap: null, dispose() {} };
     const holder = {
@@ -1144,7 +1210,9 @@ window.VimscopePicker = (function () {
       }
     };
     const reload = () => keymaps.loadKeymap(mode).then(({ keymap, order }) => holder.update(keymap, order));
-    reload();
+    // Its keys show in the status line and hints: loaded before the first draw.
+    if (gate) gate.add(reload());
+    else reload();
     // The ? panel (any picker, any tab) and keybindings.html save through
     // storage; follow them so a rebind applies to this open picker at once.
     const onChanged = (changes, area) => {
@@ -1255,7 +1323,7 @@ window.VimscopePicker = (function () {
   // without a key, when it opens the Supporter key section instead.
   // Neither has a default key for translate() to turn a press into, so
   // the raw press is checked against their bindings before translating.
-  function setUpDonate(keyTranslator, parent, hideEl) {
+  function setUpDonate(keyTranslator, parent, hideEl, gate) {
     const support = globalThis.VimscopeSupport;
     if (!support) {
       if (hideEl) hideEl.style.display = "none";
@@ -1364,7 +1432,10 @@ window.VimscopePicker = (function () {
     // Clicking it mustn't take focus from the picker's own keys.
     button.addEventListener("mousedown", (event) => event.preventDefault());
     parent.append(corner);
+    let firstAnswer;
+    if (gate) gate.add(new Promise((resolve) => (firstAnswer = resolve)));
     const stop = support.watchAll((s, p) => {
+      if (firstAnswer) firstAnswer();
       saved = s;
       prefs = p;
       loaded = true;
@@ -1411,7 +1482,8 @@ window.VimscopePicker = (function () {
     };
   }
 
-  function createBookmarksPicker({ container, windowId, onRequestClose, bookmarkPage }) {
+  function createBookmarksPicker({ container, windowId, onRequestClose, bookmarkPage, initial }) {
+    const gate = createStartGate(container);
     // Folders at or below this size are rendered in full, exactly as
     // before — no windowing overhead at all for the common case. Above it,
     // render() only builds DOM for a WINDOW_MARGIN-sized window around the
@@ -1445,7 +1517,7 @@ window.VimscopePicker = (function () {
     const FAVICON_IDLE_BATCH = 40;
 
     let folderStack = []; // root -> ... -> current folder, each a bookmarks.BookmarkTreeNode
-    const keyTranslator = setUpKeyTranslator("bookmarks");
+    const keyTranslator = setUpKeyTranslator("bookmarks", gate);
     const K = (name) => boundKey(keyTranslator, name);
     const repeatGuard = makeRepeatGuard(globalThis.VimscopePickerKeymap);
     // " · u undoes" — or nothing, when that action's unbound.
@@ -1662,7 +1734,7 @@ window.VimscopePicker = (function () {
     let pendingQuitConfirm = false;
     let pendingQuitConfirmTimer = null;
     let confirmUnsaved = false;
-    chrome.storage.local.get(CONFIRM_UNSAVED_KEY).then((result) => {
+    gate.read(CONFIRM_UNSAVED_KEY).then((result) => {
       confirmUnsaved = !!result[CONFIRM_UNSAVED_KEY];
     });
     // { el, buttons: [{ el, action }], index } while the unsaved-changes
@@ -1778,73 +1850,73 @@ window.VimscopePicker = (function () {
     let bmNavHistory = [];
     let bmNavIndex = -1;
 
-    chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
+    gate.read(RELATIVE_NUMBERS_KEY).then((result) => {
       relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
       render();
     });
-    chrome.storage.local.get(RELATIVE_NUMBER_COLOR_KEY).then((result) => {
+    gate.read(RELATIVE_NUMBER_COLOR_KEY).then((result) => {
       const color = result[RELATIVE_NUMBER_COLOR_KEY] || DEFAULT_RELATIVE_NUMBER_COLOR;
       container.style.setProperty("--vimscope-relative-number-color", color);
     });
-    chrome.storage.local.get(SELECTION_COLOR_KEY).then((result) => {
+    gate.read(SELECTION_COLOR_KEY).then((result) => {
       const color = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
       container.style.setProperty("--vimscope-selection-color", color);
     });
-    chrome.storage.local.get(WIDTH_PERCENT_KEY).then((result) => {
+    gate.read(WIDTH_PERCENT_KEY).then((result) => {
       const pct =
         Number.isFinite(result[WIDTH_PERCENT_KEY]) && result[WIDTH_PERCENT_KEY] > 0
           ? result[WIDTH_PERCENT_KEY]
           : DEFAULT_WIDTH_PERCENT;
       container.style.setProperty("--vimscope-picker-width", `${pct}vw`);
     });
-    chrome.storage.local.get(HEIGHT_PERCENT_KEY).then((result) => {
+    gate.read(HEIGHT_PERCENT_KEY).then((result) => {
       const pct =
         Number.isFinite(result[HEIGHT_PERCENT_KEY]) && result[HEIGHT_PERCENT_KEY] > 0
           ? result[HEIGHT_PERCENT_KEY]
           : DEFAULT_HEIGHT_PERCENT;
       container.style.setProperty("--vimscope-picker-height", `${pct}vh`);
     });
-    const cleanupFontSizing = setUpFontSizing(container);
-    chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
+    const cleanupFontSizing = setUpFontSizing(container, gate, initial?.zoom);
+    gate.read(SCROLLOFF_KEY).then((result) => {
       scrolloff =
         Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
           ? result[SCROLLOFF_KEY]
           : DEFAULT_SCROLLOFF;
     });
-    chrome.storage.local.get(BOOKMARKS_SEARCH_SCOPE_KEY).then((result) => {
+    gate.read(BOOKMARKS_SEARCH_SCOPE_KEY).then((result) => {
       searchScope = result[BOOKMARKS_SEARCH_SCOPE_KEY] || DEFAULT_BOOKMARKS_SEARCH_SCOPE;
     });
-    chrome.storage.local.get(BOOKMARKS_REGEX_NARROW_KEY).then((result) => {
+    gate.read(BOOKMARKS_REGEX_NARROW_KEY).then((result) => {
       regexNarrow = result[BOOKMARKS_REGEX_NARROW_KEY] === true;
     });
-    chrome.storage.local.get(SHOW_PREVIEW_PATH_KEY).then((result) => {
+    gate.read(SHOW_PREVIEW_PATH_KEY).then((result) => {
       showPreviewPath = SHOW_PREVIEW_PATH_KEY in result ? !!result[SHOW_PREVIEW_PATH_KEY] : true;
     });
-    chrome.storage.local.get(FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY).then((result) => {
+    gate.read(FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY).then((result) => {
       if (FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY in result) {
         foldersOnlyPreviewBookmarks = result[FOLDERS_ONLY_PREVIEW_BOOKMARKS_KEY] !== false;
         if (!destroyed) renderFolderPreview();
       }
     });
-    chrome.storage.local.get(BULK_OPEN_CONFIRM_THRESHOLD_KEY).then((result) => {
+    gate.read(BULK_OPEN_CONFIRM_THRESHOLD_KEY).then((result) => {
       bulkOpenConfirmThreshold =
         Number.isFinite(result[BULK_OPEN_CONFIRM_THRESHOLD_KEY]) && result[BULK_OPEN_CONFIRM_THRESHOLD_KEY] > 0
           ? result[BULK_OPEN_CONFIRM_THRESHOLD_KEY]
           : DEFAULT_BULK_OPEN_CONFIRM_THRESHOLD;
     });
-    chrome.storage.local.get(BULK_DELETE_CONFIRM_THRESHOLD_KEY).then((result) => {
+    gate.read(BULK_DELETE_CONFIRM_THRESHOLD_KEY).then((result) => {
       bulkDeleteConfirmThreshold =
         Number.isFinite(result[BULK_DELETE_CONFIRM_THRESHOLD_KEY]) && result[BULK_DELETE_CONFIRM_THRESHOLD_KEY] > 0
           ? result[BULK_DELETE_CONFIRM_THRESHOLD_KEY]
           : DEFAULT_BULK_DELETE_CONFIRM_THRESHOLD;
     });
-    chrome.storage.local.get(OPEN_MODE_KEY).then((result) => {
+    gate.read(OPEN_MODE_KEY).then((result) => {
       openMode = result[OPEN_MODE_KEY] || DEFAULT_OPEN_MODE;
     });
-    chrome.storage.local.get(OPEN_MODE_FALLBACK_KEY).then((result) => {
+    gate.read(OPEN_MODE_FALLBACK_KEY).then((result) => {
       openModeFallback = result[OPEN_MODE_FALLBACK_KEY] || DEFAULT_OPEN_MODE_FALLBACK;
     });
-    chrome.storage.local.get(OPEN_MODE_FALLBACK_THRESHOLD_KEY).then((result) => {
+    gate.read(OPEN_MODE_FALLBACK_THRESHOLD_KEY).then((result) => {
       openModeFallbackThreshold =
         Number.isFinite(result[OPEN_MODE_FALLBACK_THRESHOLD_KEY]) && result[OPEN_MODE_FALLBACK_THRESHOLD_KEY] > 0
           ? result[OPEN_MODE_FALLBACK_THRESHOLD_KEY]
@@ -1866,7 +1938,7 @@ window.VimscopePicker = (function () {
       <div class="bm-detail" style="display:flex;align-items:center;gap:10px"><div style="flex:1 1 auto;min-width:0"><div class="bm-detail-text"></div><div class="vimscope-delete-notice" role="status" hidden></div></div></div>
     `
     );
-    donate = setUpDonate(keyTranslator, container.querySelector(".bm-detail"));
+    donate = setUpDonate(keyTranslator, container.querySelector(".bm-detail"), undefined, gate);
     const statusEl = container.querySelector(".status");
     // Placement mode's banner (Ctrl+D, its bare page-key alternative, or
     // tabs mode's B in its "folderPicker" setting):
@@ -5089,7 +5161,15 @@ window.VimscopePicker = (function () {
     }
 
     function load() {
+      // Sent along to open with (no "loading…", no round trip).
+      // A microtask, not now: after the overlay's shown and focused, as an
+      // answer would be, but before the page paints.
+      if (initial?.tree) {
+        gate.ready().then(() => loaded([{ tree: initial.tree }, bookmarkPage ? {} : initial.store || {}]));
+        return;
+      }
       Promise.all([
+        gate.ready(),
         new Promise((resolve) => chrome.runtime.sendMessage({ type: "vimscope:get_bookmarks" }, resolve)),
         // Ctrl+D placement mode always starts at the true root ("all the
         // folders you have," per the request) regardless of the
@@ -5098,25 +5178,28 @@ window.VimscopePicker = (function () {
         // chooser should begin. Skips the storage read entirely rather
         // than reading and then ignoring it.
         bookmarkPage ? Promise.resolve({}) : chrome.storage.local.get(START_FOLDER_KEY)
-      ]).then(([response, storageResult]) => {
-        if (destroyed) return;
-        const root = response?.tree?.[0];
-        if (!root) {
-          statusEl.textContent = "Vimscope — bookmarks — failed to load";
-          return;
-        }
-        const startFolderId = storageResult[START_FOLDER_KEY];
-        // A folder link clicked outside vimscope (blank.html?vimscope-link=…)
-        // opens at its folder — once.
-        const linkStart = !bookmarkPage && globalThis.__vimscopeLinkTarget;
-        if (linkStart) globalThis.__vimscopeLinkTarget = null;
-        folderStack =
-          (linkStart && resolveLinkPath(root, linkStart)) || (startFolderId && findFolderPath(root, startFolderId)) || [root];
-        cursor = 0;
-        snapshotOriginal(root);
-        render();
-        ready = true;
-      });
+      ]).then(([, response, storageResult]) => loaded([response, storageResult]));
+    }
+    function loaded([response, storageResult]) {
+      if (destroyed) return;
+      const root = response?.tree?.[0];
+      if (!root) {
+        statusEl.textContent = "Vimscope — bookmarks — failed to load";
+        gate.reveal();
+        return;
+      }
+      const startFolderId = storageResult[START_FOLDER_KEY];
+      // A folder link clicked outside vimscope (blank.html?vimscope-link=…)
+      // opens at its folder — once.
+      const linkStart = !bookmarkPage && globalThis.__vimscopeLinkTarget;
+      if (linkStart) globalThis.__vimscopeLinkTarget = null;
+      folderStack =
+        (linkStart && resolveLinkPath(root, linkStart)) || (startFolderId && findFolderPath(root, startFolderId)) || [root];
+      cursor = 0;
+      snapshotOriginal(root);
+      render();
+      gate.reveal();
+      ready = true;
     }
     // Loaded and taking keys (see isReady() below).
     let ready = false;
@@ -5177,6 +5260,10 @@ window.VimscopePicker = (function () {
     startInSearch,
     startInInsert,
     bookmarkPage,
+    // What background.js sent with vimscope:toggle to open already filled
+    // ({tabs, store} or {tree, store}; see its pickerInitial()), or
+    // undefined, and the picker asks for its rows itself.
+    initial,
     // (mode, { bookmarkPage }) → swaps this picker for a fresh one in
     // another mode, in the same container — supplied by the embedder
     // (overlay.js, popup.js), since only it owns the container and the
@@ -5192,7 +5279,7 @@ window.VimscopePicker = (function () {
     // regular bookmarks picker closed instead of opening fresh in
     // placement mode.
     if (mode === "bookmarks" || mode === "bookmark-page") {
-      return createBookmarksPicker({ container, windowId, onRequestClose, displayType, bookmarkPage });
+      return createBookmarksPicker({ container, windowId, onRequestClose, displayType, bookmarkPage, initial });
     }
 
     // The window this picker was actually launched from — captured once,
@@ -5206,6 +5293,7 @@ window.VimscopePicker = (function () {
     // path below already reads it fresh each time rather than caching it,
     // so reassigning it is enough to redirect all of that logic without
     // touching each call site individually.
+    const gate = createStartGate(container);
     const launchWindowId = windowId;
     // §4/§13's all-windows toggle (Ctrl-o/h) — deliberately session-only,
     // not persisted: every fresh picker open always starts single-window,
@@ -5216,7 +5304,7 @@ window.VimscopePicker = (function () {
     // flattened mix of real tabs and window-header pseudo-rows (see
     // isHeaderRow()) instead of tabs alone.
     let allWindowsView = false;
-    const keyTranslator = setUpKeyTranslator("tabs");
+    const keyTranslator = setUpKeyTranslator("tabs", gate);
     const K = (name) => boundKey(keyTranslator, name);
     const repeatGuard = makeRepeatGuard(globalThis.VimscopePickerKeymap);
     // " · u undoes" — or nothing, when that action's unbound.
@@ -5292,7 +5380,7 @@ window.VimscopePicker = (function () {
     const showRegexHint = regexHintTimer(() => {
       if (!destroyed) renderList();
     });
-    chrome.storage.local.get(TABS_REGEX_NARROW_KEY).then((result) => {
+    gate.read(TABS_REGEX_NARROW_KEY).then((result) => {
       regexNarrow = result[TABS_REGEX_NARROW_KEY] === true;
     });
     let pageTexts = null;
@@ -5378,13 +5466,13 @@ window.VimscopePicker = (function () {
     let tabHistoryList = null;
     let tabHistoryIndex = -1;
 
-    chrome.storage.local.get(KEEP_OPEN_KEY).then((result) => {
+    gate.read(KEEP_OPEN_KEY).then((result) => {
       keepOpenAfterActivate = !!result[KEEP_OPEN_KEY];
     });
-    chrome.storage.local.get(INSERT_JUMP_KEY).then((result) => {
+    gate.read(INSERT_JUMP_KEY).then((result) => {
       insertJumpAfter = { ...DEFAULT_INSERT_JUMP_AFTER, ...(result[INSERT_JUMP_KEY] || {}) };
     });
-    chrome.storage.local.get(INSERT_SUGGESTIONS_OPEN_KEY).then((result) => {
+    gate.read(INSERT_SUGGESTIONS_OPEN_KEY).then((result) => {
       insertSuggestionsOpenByDefault = !!result[INSERT_SUGGESTIONS_OPEN_KEY];
       // A picker opened straight into insert (startInInsert) can get there
       // before this loads — catch it up, unless Ctrl-p was already used.
@@ -5392,40 +5480,40 @@ window.VimscopePicker = (function () {
         toggleSuggestions();
       }
     });
-    chrome.storage.local.get(BULK_CLOSE_CONFIRM_THRESHOLD_KEY).then((result) => {
+    gate.read(BULK_CLOSE_CONFIRM_THRESHOLD_KEY).then((result) => {
       bulkCloseConfirmThreshold =
         Number.isFinite(result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY]) && result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY] > 0
           ? result[BULK_CLOSE_CONFIRM_THRESHOLD_KEY]
           : DEFAULT_BULK_CLOSE_CONFIRM_THRESHOLD;
     });
-    chrome.storage.local.get(RELATIVE_NUMBERS_KEY).then((result) => {
+    gate.read(RELATIVE_NUMBERS_KEY).then((result) => {
       relativeNumbersEnabled = !!result[RELATIVE_NUMBERS_KEY];
       renderList();
     });
-    chrome.storage.local.get(RELATIVE_NUMBER_COLOR_KEY).then((result) => {
+    gate.read(RELATIVE_NUMBER_COLOR_KEY).then((result) => {
       const color = result[RELATIVE_NUMBER_COLOR_KEY] || DEFAULT_RELATIVE_NUMBER_COLOR;
       container.style.setProperty("--vimscope-relative-number-color", color);
     });
-    chrome.storage.local.get(SELECTION_COLOR_KEY).then((result) => {
+    gate.read(SELECTION_COLOR_KEY).then((result) => {
       const color = result[SELECTION_COLOR_KEY] || DEFAULT_SELECTION_COLOR;
       container.style.setProperty("--vimscope-selection-color", color);
     });
-    chrome.storage.local.get(WIDTH_PERCENT_KEY).then((result) => {
+    gate.read(WIDTH_PERCENT_KEY).then((result) => {
       const pct =
         Number.isFinite(result[WIDTH_PERCENT_KEY]) && result[WIDTH_PERCENT_KEY] > 0
           ? result[WIDTH_PERCENT_KEY]
           : DEFAULT_WIDTH_PERCENT;
       container.style.setProperty("--vimscope-picker-width", `${pct}vw`);
     });
-    chrome.storage.local.get(HEIGHT_PERCENT_KEY).then((result) => {
+    gate.read(HEIGHT_PERCENT_KEY).then((result) => {
       const pct =
         Number.isFinite(result[HEIGHT_PERCENT_KEY]) && result[HEIGHT_PERCENT_KEY] > 0
           ? result[HEIGHT_PERCENT_KEY]
           : DEFAULT_HEIGHT_PERCENT;
       container.style.setProperty("--vimscope-picker-height", `${pct}vh`);
     });
-    const cleanupFontSizing = setUpFontSizing(container);
-    chrome.storage.local.get(SCROLLOFF_KEY).then((result) => {
+    const cleanupFontSizing = setUpFontSizing(container, gate, initial?.zoom);
+    gate.read(SCROLLOFF_KEY).then((result) => {
       scrolloff =
         Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
           ? result[SCROLLOFF_KEY]
@@ -5448,7 +5536,7 @@ window.VimscopePicker = (function () {
     // The bottom strip, like bookmarks mode's: the cursor row's full title
     // and URL (renderDetail()), and the Ko-fi button at its right end.
     const tabsDetailEl = container.querySelector(".tabs-detail .bm-detail-text");
-    donate = setUpDonate(keyTranslator, container.querySelector(".tabs-detail"));
+    donate = setUpDonate(keyTranslator, container.querySelector(".tabs-detail"), undefined, gate);
     const statusEl = container.querySelector(".status");
     const searchBarEl = container.querySelector(".search-bar");
     const searchPrefixEl = container.querySelector(".search-prefix");
@@ -6606,7 +6694,7 @@ window.VimscopePicker = (function () {
     //   prompt), several as a new folder named at the second Enter.
     const BOOKMARKS_BAR_ID = "1";
     let bookmarkTabsMode = "bookmarksBar";
-    chrome.storage.local.get(BOOKMARK_TABS_MODE_KEY).then((result) => {
+    gate.read(BOOKMARK_TABS_MODE_KEY).then((result) => {
       if (result[BOOKMARK_TABS_MODE_KEY] === "folderPicker") bookmarkTabsMode = "folderPicker";
     });
     let folderNameMode = false;
@@ -6821,7 +6909,7 @@ window.VimscopePicker = (function () {
     // options page's ask-for-a-name setting, in the folder-name bar first,
     // prefilled with that name.
     let sessionAskName = false;
-    chrome.storage.local.get(SESSION_BOOKMARK_ASK_NAME_KEY).then((result) => {
+    gate.read(SESSION_BOOKMARK_ASK_NAME_KEY).then((result) => {
       sessionAskName = !!result[SESSION_BOOKMARK_ASK_NAME_KEY];
     });
     let pendingZ = false;
@@ -8070,8 +8158,14 @@ window.VimscopePicker = (function () {
       }
     }
 
-    function initialLoad(startOnActive) {
-      fetchRows(() => {
+    function initialLoad(startOnActive, rows) {
+      const fetch = rows
+        ? (callback) => {
+            allTabs = rows;
+            callback();
+          }
+        : fetchRows;
+      fetch(() => {
         applySearch(committedQuery, committedKind);
         // findIndex(t => t.active) naturally skips header rows (they have
         // no .active field at all) and, since the launch window is always
@@ -8092,6 +8186,7 @@ window.VimscopePicker = (function () {
         // they're mutually exclusive by how each is triggered.
         if (startInInsert) enterInsert("i");
         else if (startInSearch) enterSearch("fuzzy");
+        gate.reveal();
         ready = true;
       });
     }
@@ -8099,7 +8194,17 @@ window.VimscopePicker = (function () {
     let ready = false;
 
     function load() {
-      chrome.storage.local.get(CURSOR_START_KEY).then((result) => {
+      // Sent along to open with (no "loading…", no round trip).
+      // A microtask, not now: after the overlay's shown and focused, as an
+      // answer would be, but before the page paints.
+      if (initial?.tabs) {
+        const result = initial.store || {};
+        gate.ready().then(() => {
+          if (!destroyed) initialLoad(CURSOR_START_KEY in result ? !!result[CURSOR_START_KEY] : true, initial.tabs);
+        });
+        return;
+      }
+      Promise.all([chrome.storage.local.get(CURSOR_START_KEY), gate.ready()]).then(([result]) => {
         if (destroyed) return;
         const startOnActive = CURSOR_START_KEY in result ? !!result[CURSOR_START_KEY] : true;
         initialLoad(startOnActive);
