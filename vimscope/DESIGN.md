@@ -1121,3 +1121,8 @@ User presses hotkey
   - Tests:
     - slowclose_test (5): 600 ms closes. The old code sent `[2],[2],[2]`.
     - holdkeys_test (10): a 500 ms open plus a 300 ms tab load, covering `/ext` → search "ext" narrowed to Extensions, `/ext Enter` → committed on Extensions, Backspace held, and the 3 s give-up. With the old code, the e menu took the `e`.
+- **Quick `x x x` then `u u u` put tabs back wrong, or not at all (2026-11-26, bug fix).**
+  - Cause: background handled each `close_tabs` side by side. Each read its tab's index before the others had gone, so the recorded indices were off. Each wrote its undo entry only after `chrome.tabs.remove` finished, so a `u` meanwhile popped an older entry, or none, and the late entry stayed on the stack.
+  - Fix: the onMessage listener runs the messages that change tabs and record undo (`close_tabs`, `close_window`, `finalize_pending_close`, `create_tab`, `update_tab_url`, `move_tab`, `bookmark_session`, `undo`, `redo`) one at a time, in arrival order (`IN_ORDER` / `inOrderChain`). Internal calls from custom commands go straight to `handleMessage`, so they can't wait on themselves.
+  - `close_tabs` also skips ids already gone, and sorts a batch by window and index so undo reopens each at its own index.
+  - Test: bg_xu_test (12). Removes take 400–700 ms, three closes 50 ms apart, three undos straight after, five rounds: all six tabs back in order. The old code returned `ok: false` for all three undos and left `abf`.

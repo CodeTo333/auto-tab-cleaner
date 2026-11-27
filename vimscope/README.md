@@ -118,6 +118,7 @@ This trades away `main`'s design (inject only on-demand, in the one tab you actu
 **Fixed — key presses lost on heavy pages.**
 - In tabs mode, a quick run of `x` on heavy tabs (YouTube) could close only one or two. The next `x` landed on a tab that was still closing. Closed tabs now leave the list the moment you press `x`, and the cursor moves to the next one.
 - Typing `/ext` on a page that's busy loading could send the `e` to the page (opening the `e` menu) before the picker had opened. From a picker key until the picker is open and loaded, every key you type is held, then played into it in order: `/ext` lands in its search, and Enter goes where you'd expect. If it doesn't open within 3 s, the hold gives up.
+- A quick `x x x` and then `u u u` could put a tab back in the wrong place, or bring back only two. Closes and undos now run one after another, in the order you pressed them, so each `u` brings back the right tab in its old spot.
 **Added — unloaded tabs in tabs mode.** A cached tab shows its real page's URL, not the placeholder's. The bottom strip says "cached, not loaded yet" or "asleep, reloads when you go to it" for the tab you're on. Three optional markers, each its own setting in Options next to the icon size, all off by default:
 - a tag before the title: **cached** (dashed) for a Cached placeholder that loads when you go to it, **asleep** (solid) for a tab unloaded by the browser or Memory-saving
 - a dimmer title

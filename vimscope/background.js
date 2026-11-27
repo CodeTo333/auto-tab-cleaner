@@ -1547,8 +1547,33 @@ async function bookmarkLinks(links, folderTitle) {
   return { ok: true, count: links.length, folder: folder.title || "bookmarks" };
 }
 
+// Messages that change tabs and record an undo entry run one at a time, in
+// the order they arrived. Run side by side, three quick x's on heavy tabs
+// (YouTube, slow to close) each read their tab's position before the
+// others had gone, so undo put them back in the wrong places; and their
+// undo entries were only written once the browser finished closing, so a
+// u pressed meanwhile undid something older, or nothing.
+const IN_ORDER = new Set([
+  "vimscope:close_tabs",
+  "vimscope:close_window",
+  "vimscope:finalize_pending_close",
+  "vimscope:create_tab",
+  "vimscope:update_tab_url",
+  "vimscope:move_tab",
+  "vimscope:bookmark_session",
+  "vimscope:undo",
+  "vimscope:redo"
+]);
+let inOrderChain = Promise.resolve();
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  handleMessage(message, sender).then(sendResponse);
+  let run;
+  if (IN_ORDER.has(message?.type)) {
+    run = inOrderChain.then(() => handleMessage(message, sender));
+    inOrderChain = run.catch(() => {});
+  } else {
+    run = handleMessage(message, sender);
+  }
+  run.then(sendResponse);
   return true;
 });
 
@@ -2090,11 +2115,20 @@ async function handleMessage(message, sender) {
       const tabIds = message.tabIds || [];
       if (!tabIds.length) return { ok: true };
       const tabsInfo = [];
+      const found = [];
       for (const id of tabIds) {
-        const tab = await chrome.tabs.get(id);
+        // Already gone (closed some other way meanwhile): nothing to close
+        // or bring back.
+        const tab = await chrome.tabs.get(id).catch(() => null);
+        if (!tab) continue;
+        found.push(id);
         tabsInfo.push({ url: tab.url, title: tab.title, index: tab.index, pinned: tab.pinned, windowId: tab.windowId });
       }
-      await chrome.tabs.remove(tabIds);
+      if (!found.length) return { ok: true };
+      // Left to right, so undo reopening them in this order puts each back
+      // at its own index.
+      tabsInfo.sort((a, b) => a.windowId - b.windowId || a.index - b.index);
+      await chrome.tabs.remove(found);
       await recordAction({ type: "materialize_tabs", tabs: tabsInfo });
       return { ok: true };
     }
