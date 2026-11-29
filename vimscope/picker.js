@@ -446,6 +446,26 @@ window.VimscopePicker = (function () {
       if (area === "local" && changes.vimscopePickerFirstDraw) firstDraw = changes.vimscopePickerFirstDraw.newValue === "together" ? "together" : "fast";
     });
   } catch {}
+  // The list's height changes after the first draw — the bottom strip
+  // grows once the Ko-fi corner and the title / URL lines are in, and the
+  // window can be resized — and a cursor row scrolled to the bottom edge
+  // before that ended up half under the strip, whatever the scrolloff.
+  // So whenever the list's height changes, the cursor is put back in view
+  // (scroll(): the picker's scrollActiveIntoView). → stop()
+  function keepCursorInViewOnResize(listEl, scroll) {
+    if (typeof ResizeObserver !== "function") return () => {};
+    let lastHeight = -1;
+    const observer = new ResizeObserver(() => {
+      const h = listEl.clientHeight;
+      if (h === lastHeight) return;
+      const first = lastHeight < 0;
+      lastHeight = h;
+      if (!first) scroll();
+    });
+    observer.observe(listEl);
+    return () => observer.disconnect();
+  }
+
   function createStartGate(container) {
     const waits = [];
     const together = firstDraw === "together";
@@ -475,6 +495,11 @@ window.VimscopePicker = (function () {
       // chrome.storage.local.get, waited for.
       read(keys) {
         return this.add(chrome.storage.local.get(keys));
+      },
+      // Everything read while it was built has arrived (no cap): what
+      // changes its layout — the Ko-fi corner, width, font — is in.
+      settled() {
+        return Promise.all(waits);
       },
       ready() {
         if (!together) return Promise.resolve();
@@ -1889,6 +1914,9 @@ window.VimscopePicker = (function () {
         Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
           ? result[SCROLLOFF_KEY]
           : DEFAULT_SCROLLOFF;
+      // Drawn already (Rows first): scrolled with the default, so again
+      // with yours.
+      if (!destroyed) scrollActiveIntoView();
     });
     gate.read(BOOKMARKS_SEARCH_SCOPE_KEY).then((result) => {
       searchScope = result[BOOKMARKS_SEARCH_SCOPE_KEY] || DEFAULT_BOOKMARKS_SEARCH_SCOPE;
@@ -1966,6 +1994,7 @@ window.VimscopePicker = (function () {
     const cmdPrefixEl = container.querySelector(".cmd-bar .search-prefix");
     const cmdInputEl = container.querySelector(".search-input");
     const listEl = container.querySelector(".bm-list");
+    const stopKeepingCursorInView = keepCursorInViewOnResize(listEl, () => !destroyed && scrollActiveIntoView());
     const layoutEl = container.querySelector(".bm-layout");
     const previewEl = container.querySelector(".bm-preview");
     const detailEl = container.querySelector(".bm-detail-text");
@@ -5217,6 +5246,11 @@ window.VimscopePicker = (function () {
       if (cmdMode === "search") onSearchCmdInput();
     });
     load();
+    // Rows first draws before the Ko-fi corner and the settings are in;
+    // once they are, the cursor's row goes back in view (the strip under
+    // the list grew, so a row scrolled to the bottom edge was half under
+    // it). keepCursorInViewOnResize() covers later changes.
+    gate.settled().then(() => !destroyed && scrollActiveIntoView());
 
     return {
       focus() {
@@ -5241,6 +5275,7 @@ window.VimscopePicker = (function () {
       },
       destroy() {
         destroyed = true;
+        stopKeepingCursorInView();
         if (keymapPanel) keymapPanel.close();
         keyTranslator.dispose();
         donate?.dispose();
@@ -5525,6 +5560,9 @@ window.VimscopePicker = (function () {
         Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
           ? result[SCROLLOFF_KEY]
           : DEFAULT_SCROLLOFF;
+      // Drawn already (Rows first): scrolled with the default, so again
+      // with yours.
+      if (!destroyed) scrollActiveIntoView();
     });
 
     setHTML(
@@ -5550,6 +5588,7 @@ window.VimscopePicker = (function () {
     const searchInputEl = container.querySelector(".search-input");
     const suggestionsPanelEl = container.querySelector(".suggestions-panel");
     const listEl = container.querySelector(".list");
+    const stopKeepingCursorInView = keepCursorInViewOnResize(listEl, () => !destroyed && scrollActiveIntoView());
     watchTabFavicons(listEl);
 
     // B's folder-name prompt (see startBookmarkTabs()) — a second bar
@@ -8310,6 +8349,9 @@ window.VimscopePicker = (function () {
     searchInputEl.addEventListener("input", onSearchInput);
     const cleanupLiveTabsRefresh = setUpLiveTabsRefresh(() => scheduleLiveRefresh(LIVE_REFRESH_DEBOUNCE_MS));
     load();
+    // As in bookmarks mode: once the Ko-fi corner and settings are in,
+    // the cursor's row back in view.
+    gate.settled().then(() => !destroyed && scrollActiveIntoView());
 
     return {
       focus() {
@@ -8342,6 +8384,7 @@ window.VimscopePicker = (function () {
       },
       destroy() {
         destroyed = true;
+        stopKeepingCursorInView();
         if (keymapPanel) keymapPanel.close();
         keyTranslator.dispose();
         donate?.dispose();
