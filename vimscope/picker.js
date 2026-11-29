@@ -6270,7 +6270,7 @@ window.VimscopePicker = (function () {
     // against the list with those tabs in it: j / k / gg after a run of u's
     // used to move over the old list and land somewhere unexpected once it
     // changed. u and Ctrl+r themselves go straight through. Never more
-    // than 3 s.
+    // than 1.5 s (the background answers every undo now, failures too).
     let historyPending = 0;
     let historyHeld = [];
     let historyHoldTimer = null;
@@ -6287,7 +6287,7 @@ window.VimscopePicker = (function () {
       historyHoldTimer = setTimeout(() => {
         historyPending = 0;
         releaseHistoryHeld();
-      }, 3000);
+      }, 1500);
     }
     function historyEnd() {
       historyPending = Math.max(0, historyPending - 1);

@@ -1307,13 +1307,9 @@ function windowCloseTabs(tabs) {
 // the given strategy.
 async function reopenTab(t, mode) {
   const url = unwrapLazyUrl(t.url);
-  const newTab = await chrome.tabs.create({
-    windowId: t.windowId,
-    index: t.index,
-    url: strategyUrl(url, t.title, mode),
-    pinned: t.pinned,
-    active: false
-  });
+  const opts = { url: strategyUrl(url, t.title, mode), pinned: t.pinned, active: false };
+  // Its window closed since: the current one, at the end.
+  const newTab = await chrome.tabs.create({ ...opts, windowId: t.windowId, index: t.index }).catch(() => chrome.tabs.create(opts));
   afterCreate(newTab.id, mode);
   return newTab;
 }
@@ -1634,16 +1630,23 @@ const IN_ORDER = new Set([
   "vimscope:undo",
   "vimscope:redo"
 ]);
+// One that hangs (a tab that never finishes closing) holds the next ones
+// up for IN_ORDER_MAX_MS at most, then they go ahead.
+const IN_ORDER_MAX_MS = 5000;
 let inOrderChain = Promise.resolve();
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   let run;
   if (IN_ORDER.has(message?.type)) {
     run = inOrderChain.then(() => handleMessage(message, sender));
-    inOrderChain = run.catch(() => {});
+    const capped = Promise.race([run, new Promise((resolve) => setTimeout(resolve, IN_ORDER_MAX_MS))]);
+    inOrderChain = capped.catch(() => {});
   } else {
     run = handleMessage(message, sender);
   }
-  run.then(sendResponse);
+  // Always an answer, a failure included: a handler that threw used to
+  // send none, and the picker, holding your keys until its undo was
+  // answered, froze for its whole wait.
+  run.then(sendResponse, (err) => sendResponse({ ok: false, error: String((err && err.message) || err) }));
   return true;
 });
 
@@ -2466,12 +2469,12 @@ async function handleMessage(message, sender) {
 
     case "vimscope:undo": {
       const r = await performUndo();
-      return { ok: !!r, restored: r ? r.restored : [] };
+      return { ok: !!r, restored: r ? r.restored : [], skipped: r ? r.skipped : 0 };
     }
 
     case "vimscope:redo": {
       const r = await performRedo();
-      return { ok: !!r, restored: r ? r.restored : [] };
+      return { ok: !!r, restored: r ? r.restored : [], skipped: r ? r.skipped : 0 };
     }
 
     default:
@@ -3034,7 +3037,7 @@ async function applyEntry(entry, direction) {
     }
 
     case "remove_tab_by_id": {
-      await chrome.tabs.remove(entry.tabId);
+      await chrome.tabs.remove(entry.tabId).catch(() => {}); // already closed: fine
       return { type: "materialize_tab", tab: entry.tab };
     }
 
@@ -3052,7 +3055,10 @@ async function applyEntry(entry, direction) {
     }
 
     case "remove_tabs_by_id": {
-      await chrome.tabs.remove(entry.tabIds);
+      // Only the ones still open (one already closed made it all fail).
+      const open = [];
+      for (const id of entry.tabIds) if (await chrome.tabs.get(id).then(() => true, () => false)) open.push(id);
+      if (open.length) await chrome.tabs.remove(open);
       return { type: "materialize_tabs", tabs: entry.tabs };
     }
 
@@ -3132,21 +3138,37 @@ async function applyEntry(entry, direction) {
   }
 }
 
-async function performUndo() {
-  const undoStack = await getStack(UNDO_KEY);
-  const entry = undoStack.pop();
-  if (!entry) return false;
-  await setStack(UNDO_KEY, undoStack);
-
-  const companion = await applyEntry(entry, "undo");
-  if (companion) {
-    const cap = await getUndoCap();
-    const redoStack = await getStack(REDO_KEY);
-    redoStack.push(companion);
-    trimStack(redoStack, cap);
-    await setStack(REDO_KEY, redoStack);
+// One undo (or redo): the newest entry. One that can't be done any more
+// — its tab or window has gone since (moved, then closed some other way) —
+// is dropped and the next one done instead, so u always does the next
+// thing it can. Before, such an entry threw: it was used up, nothing
+// happened, and the picker heard nothing back (see the onMessage listener).
+async function stepHistory(fromKey, toKey, direction) {
+  for (let skipped = 0; skipped < 20; skipped++) {
+    const from = await getStack(fromKey);
+    const entry = from.pop();
+    if (!entry) return skipped ? { restored: [], skipped } : false;
+    await setStack(fromKey, from);
+    let companion;
+    try {
+      companion = await applyEntry(entry, direction);
+    } catch (err) {
+      continue;
+    }
+    if (companion) {
+      const cap = await getUndoCap();
+      const to = await getStack(toKey);
+      to.push(companion);
+      trimStack(to, cap);
+      await setStack(toKey, to);
+    }
+    return { restored: restoredBy(companion), skipped };
   }
-  return { restored: restoredBy(companion) };
+  return { restored: [], skipped: 20 };
+}
+
+function performUndo() {
+  return stepHistory(UNDO_KEY, REDO_KEY, "undo");
 }
 
 // The tabs an undo / redo just brought back (its companion entry is the
@@ -3158,21 +3180,8 @@ function restoredBy(companion) {
   return [];
 }
 
-async function performRedo() {
-  const redoStack = await getStack(REDO_KEY);
-  const entry = redoStack.pop();
-  if (!entry) return false;
-  await setStack(REDO_KEY, redoStack);
-
-  const companion = await applyEntry(entry, "redo");
-  if (companion) {
-    const cap = await getUndoCap();
-    const undoStack = await getStack(UNDO_KEY);
-    undoStack.push(companion);
-    trimStack(undoStack, cap);
-    await setStack(UNDO_KEY, undoStack);
-  }
-  return { restored: restoredBy(companion) };
+function performRedo() {
+  return stepHistory(REDO_KEY, UNDO_KEY, "redo");
 }
 
 function delay(ms) {
