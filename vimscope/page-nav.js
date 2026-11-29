@@ -3439,12 +3439,16 @@
     return cls !== snap.cls && /\b(open|show|shown|visible|active|expanded)\b/i.test(snap.cls || "") && !/\b(open|show|shown|visible|active|expanded)\b/i.test(cls || "");
   }
 
-  // Out of a text box, for "Escape always leaves text boxes". The page
-  // isn't told about the blur (its blur / focusout handlers are what put
-  // the focus back, on some sites): stopped on window in the capture
-  // phase, before they're reached. And for a moment after, the page
-  // putting the focus back in that box is undone — unless it's you (a
-  // click, tap or key), which ends that.
+  // Out of a text box, for "Escape always leaves text boxes". First a
+  // plain blur that the page hears, so it can undo whatever focusing the
+  // box did: YouTube's search box dims the page and puts a layer over it
+  // while focused, and takes that away on blur. Leaving with the blur kept
+  // from the page left the dim up, with clicks, middle-clicks and f's
+  // hints for the videos all blocked by it. Then, for a moment, the page
+  // putting the focus back in that box (its blur / focusout handlers do
+  // that on some sites, claude.ai's prompt) is undone, this time with the
+  // blur stopped on window in the capture phase so those handlers aren't
+  // reached — unless it's you (a click, tap or key), which ends that.
   function leaveBox(el, host) {
     const hush = (e) => {
       if (e.target === el || e.target === host) {
@@ -3452,16 +3456,18 @@
         e.stopImmediatePropagation();
       }
     };
-    const leave = () => {
+    const blurBox = () => {
+      if (el && el.blur) el.blur();
+      if (host && host !== el && host.blur) host.blur();
+    };
+    const leaveQuietly = () => {
       for (const t of ["blur", "focusout"]) window.addEventListener(t, hush, true);
       try {
-        if (el && el.blur) el.blur();
-        if (host && host !== el && host.blur) host.blur();
+        blurBox();
       } finally {
         for (const t of ["blur", "focusout"]) window.removeEventListener(t, hush, true);
       }
     };
-    leave();
     const until = Date.now() + 300;
     const stop = () => {
       document.removeEventListener("focusin", back, true);
@@ -3469,13 +3475,16 @@
     };
     const back = (e) => {
       if (Date.now() > until) return stop();
-      if (e.target === host || e.target === el || (host && host.contains && host.contains(e.target))) setTimeout(leave, 0);
+      if (e.target === host || e.target === el || (host && host.contains && host.contains(e.target))) setTimeout(leaveQuietly, 0);
     };
     const mine = (e) => {
       if (e.isTrusted) stop();
     };
+    // Listening before the blur: a page that puts the focus back from
+    // inside its blur handler does it straight away.
     document.addEventListener("focusin", back, true);
     for (const t of ["pointerdown", "keydown", "touchstart"]) window.addEventListener(t, mine, true);
+    blurBox();
     setTimeout(stop, 350);
   }
 
