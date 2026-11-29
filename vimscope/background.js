@@ -1853,9 +1853,12 @@ async function handleMessage(message, sender) {
       return { ok: true };
     }
     // t — a new tab (whatever the New Tab page is) just right of this one.
+    // t (page keys): what Ctrl+G opens — blank.html's "go to" bar, placed
+    // as the new-tab position setting says, Ctrl+W going back to this tab
+    // — not the browser's own new tab.
     case "vimscope:new_tab": {
       if (!sender.tab) return { ok: false };
-      await chrome.tabs.create({ index: sender.tab.index + 1, windowId: sender.tab.windowId, active: true });
+      await openNewTabSearch(sender.tab, "goto");
       return { ok: true };
     }
     // yt

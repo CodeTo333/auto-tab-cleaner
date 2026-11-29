@@ -1159,4 +1159,5 @@ User presses hotkey
   - an `IN_ORDER` turn holds the queue for `IN_ORDER_MAX_MS` (5 s) at most;
   - the picker's undo key-hold cap is 1.5 s (was 3).
   Test: bg_undo_stuck_test (5). With the old code the broken undo was never answered.
+- **`t` opens Ctrl+G's page (2026-11-28).** Page-nav's `newTab` (`vimscope:new_tab`) now calls `openNewTabSearch(sender.tab, "goto")`: blank.html's go-to bar, placed by `vimscopeNewTabPosition`, with the opener and the Ctrl+W-goes-back entry. It used to open the browser's new tab. `:new-tab` (which can open several) is unchanged. Test: bg_newtab_test.
 
