@@ -459,6 +459,14 @@ So it's mostly joining those three together.
 - Whether `j`/`k` in an outlined block move on to the next block, as comment mode moves between comments.
 - "Visual block": if that means vim's `Ctrl+V`, selecting a rectangle of columns, it's a separate piece of work. text-cursor.js only selects by character and by line.
 
+## Later: a `c` mode for Brave Search
+
+Asked for on 2026-11-29. Nothing here is built yet. The goal: `c` on search.brave.com walks the search results, as it walks the comments on YouTube.
+
+- **How:** a third built-in site mode beside "youtube comments" and "reddit comments" (`PRESETS` in site-modes.js). Its sites are Brave Search's results pages, its items the results (news, videos and discussions included), and its label each result's title.
+- **Its actions:** open the result here, open it in a background tab, copy its link, and go to the next page of results.
+- **Check first:** the page's markup. A test browser only got Brave Search's bot check, so the selector has to be found on a real results page. Saved modes don't pick up new presets (`normalize()` only uses them when nothing has been saved), so people who've edited theirs need another way to get this one.
+
 ## Later: the `:` command line reaching other extensions and DevTools
 
 Notes for later, from a discussion on 2026-11-22. Nothing here is built yet. The goal: `:` commands that use another extension's features (say `:color-picker` for a color-dropper extension) or open DevTools (`:console`, `:selection-tool` for picking an element). Here is what Chrome allows, what doesn't work, and the routes that do.
