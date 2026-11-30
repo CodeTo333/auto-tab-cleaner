@@ -421,6 +421,22 @@ A cached placeholder (`lazy.html`) is always swapped for its real page, never re
   - When you close the `?` panel after changing anything (keys or settings), a note in the corner says how many changed and lists each one with its new value and what it was, for 5 seconds. It always sits at the bottom right of the window, not inside the picker. `q`, `Esc` or a click dismisses it sooner. Something changed and then changed back isn't listed.
   - Not included: the GitHub sign-in, repos and backups, how long deleted bookmarks stay restorable (it's checked against the backup schedule), the supporter key, and the settings that need a folder picked from your bookmarks (starting folder, `Ctrl+D`'s folder) or a list editor (timestamp labels' colours). Those stay on the options page.
 
+## Later: a mode for the page's scrollbars
+
+Asked for on 2026-11-29. Nothing here is built yet. The goal: a mode like `e` or `I` that steps through everything on the page that scrolls, so `j`/`k` (and `d`/`u`, `gg`/`G`) can be pointed at any of it without the mouse. The case that prompted it: a course page (`REE5305_UNIT_10 - Case Project (Part 2)_stu.pdf`, with "Download … | Alternative formats" above it) with a PDF embedded in it. There are two more scrollbars inside the page that `j`/`k` can't reach.
+
+**How it could work**
+- A key outlines every scrollable area, widest (the window) to innermost, each with a number. `j`/`k` move between them, the outline following. `l` goes to the next one inside, `h` out to the one around it. `Enter` picks it, `Esc` leaves things as they were.
+- After that, the page's scroll keys go to the picked area until another is picked or the page changes. A small tag says which one has them.
+- Today's rule (what contains your last click, else the document, else the largest scrollable element) stays the default.
+
+**Finding them, easiest first**
+1. **Areas in the page itself:** elements that overflow and scroll, open shadow roots included. No new permissions.
+2. **Areas inside frames**, other sites' included: the content scripts only run in the top frame now. They'd need a small scroll-only script in every frame (or injected when the mode opens, with `scripting.executeScript` and `allFrames`), which reports its areas and scrolls them on request through the background. The keys have to keep working while the focus is in a frame.
+3. **The browser's own PDF viewer**, if that's what the embed is: extensions can't run scripts inside it, so its scrollbar may not be reachable at all. Possible ways round it, none tried: give it the focus so its own keys work (and find a way to get the focus back), open the PDF in its own tab, or show it in a viewer of vimscope's own.
+
+**First thing to find out:** what the embed on that course page is. Which of 1–3 each of its two scrollbars falls under decides how much work this is.
+
 ## Later: the `:` command line reaching other extensions and DevTools
 
 Notes for later, from a discussion on 2026-11-22. Nothing here is built yet. The goal: `:` commands that use another extension's features (say `:color-picker` for a color-dropper extension) or open DevTools (`:console`, `:selection-tool` for picking an element). Here is what Chrome allows, what doesn't work, and the routes that do.
