@@ -437,6 +437,28 @@ Asked for on 2026-11-29. Nothing here is built yet. The goal: a mode like `e` or
 
 **First thing to find out:** what the embed on that course page is. Which of 1–3 each of its two scrollbars falls under decides how much work this is.
 
+## Later: link hints for text
+
+Asked for on 2026-11-29. Nothing here is built yet. The goal: a key like `f` that labels only the blocks of text on screen. Type a label and you're in that block, the way comment mode (`c`) puts you in a comment: `y` copies all of it, or visual mode picks out exactly the part you want.
+
+**How it could work**
+- The key (unbound so far, to be chosen) labels each block of text in view: headings, paragraphs, list items, quotes, code, table cells.
+- Typing a label outlines that block, with comment mode's keys for text: `y` copies it all, `i` puts a cursor in it, `v` / `V` start selecting by character / by line (`w`, `b`, `e`, `f`, `t`, `0`, `$`, `j`, `k`…), `y` copies the selection, `Esc` steps back out.
+- The text's own links and buttons don't get labels. `f` is still for those.
+
+**What's already there to build it from**
+- The labels: `f`'s, in page-nav.js (`startHints()`), with a new kind.
+- Which elements count as text: the `e` menu's (`isTextBlock()` in page-elements.js).
+- The cursor, visual modes and copying inside one block: text-cursor.js, which comment mode uses.
+
+So it's mostly joining those three together.
+
+**To decide**
+- The key.
+- Whether a block inside another (a paragraph in a quote) gets its own label, the outer one does, or both.
+- Whether `j`/`k` in an outlined block move on to the next block, as comment mode moves between comments.
+- "Visual block": if that means vim's `Ctrl+V`, selecting a rectangle of columns, it's a separate piece of work. text-cursor.js only selects by character and by line.
+
 ## Later: the `:` command line reaching other extensions and DevTools
 
 Notes for later, from a discussion on 2026-11-22. Nothing here is built yet. The goal: `:` commands that use another extension's features (say `:color-picker` for a color-dropper extension) or open DevTools (`:console`, `:selection-tool` for picking an element). Here is what Chrome allows, what doesn't work, and the routes that do.
