@@ -108,6 +108,7 @@
       { group: "Editing", name: "pasteAfter", label: "Paste after", key: "p" },
       { group: "Editing", name: "pasteBefore", label: "Paste before", key: "P" },
       { group: "Editing", name: "newFolder", label: "New folder", key: "i" },
+      { group: "Editing", name: "rename", label: "Rename the folder (or bookmark)", key: "r" },
       { group: "Links & tasks", name: "pasteLink", label: "Paste a link to the yanked folder: it shows that folder's contents, l goes in, h comes back out", key: "L" },
       { group: "Links & tasks", name: "toggleTask", label: "Make the folder a task (its steps get checkboxes), or a plain folder again", key: "T" },
       { group: "Links & tasks", name: "toggleDone", label: "Tick a task's step (or a task) off, or back on", key: "c" },

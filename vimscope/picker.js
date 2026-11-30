@@ -4337,6 +4337,38 @@ window.VimscopePicker = (function () {
       cmdInputEl.focus();
     }
 
+    // r: rename the cursor's folder or bookmark. Only a title changes, so it
+    // works in search results too. Staged like any edit: u undoes it, :w
+    // saves it. A task's checkbox isn't part of the name being typed.
+    let renameTarget = null;
+    function enterRenameMode() {
+      const node = currentChildren()[cursor];
+      if (!node) return;
+      if (folderStack[0].children.includes(node)) {
+        setStatusOverride("The top-level folders can't be renamed");
+        return;
+      }
+      visualModeActive = false;
+      renameTarget = node;
+      cmdMode = "rename";
+      cmdPrefixEl.textContent = "Rename:";
+      cmdInputEl.value = isTask(node) || tickedByHand(node) ? stripCheckbox(node.title || "") : node.title || "";
+      cmdBarEl.style.display = "flex";
+      cmdInputEl.focus();
+      cmdInputEl.select();
+    }
+    function renameNode(name) {
+      const node = renameTarget;
+      renameTarget = null;
+      if (!node || !name) return;
+      const old = node.title || "";
+      const bare = stripCheckbox(old);
+      const title = (isTask(node) || tickedByHand(node) ? old.slice(0, old.length - bare.length) : "") + name;
+      if (title === old) return;
+      stageTitles([{ node, title }]);
+      setStatusOverride(`Renamed to ${name} (:w saves)`);
+    }
+
     function exitCommandMode() {
       cmdBarEl.style.display = "none";
       bookmarksCompleter?.hide();
@@ -4488,6 +4520,7 @@ window.VimscopePicker = (function () {
         const mode = cmdMode;
         exitCommandMode();
         if (mode === "newFolder") createFolder(value);
+        else if (mode === "rename") renameNode(value);
         else if (mode === "renamePlacement") insertPlacement(value);
         else if (mode === "confirm") {
           const line = confirmLine;
@@ -4972,6 +5005,10 @@ window.VimscopePicker = (function () {
         case "i":
           event.preventDefault();
           enterNewFolderMode();
+          break;
+        case "r":
+          event.preventDefault();
+          enterRenameMode();
           break;
         case "L":
           event.preventDefault();
