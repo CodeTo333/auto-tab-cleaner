@@ -335,6 +335,94 @@
   window.addEventListener("wheel", cancelAnimations, { capture: true, passive: true });
   window.addEventListener("mousedown", cancelAnimations, true);
 
+  // Your scroll keys win over a page that's still settling. Scrolling by
+  // script doesn't count as you scrolling (the wheel does), so two things
+  // used to put the page back about half a second after a key:
+  //   - the browser, restoring the position it remembers (H, a reload) for
+  //     as long as the page is loading: told not to, from your first scroll
+  //     key until the page has loaded;
+  //   - the site's own script, scrolling to the top or to where you were
+  //     once it's ready: undone, before it's painted, if it comes within
+  //     SETTLE_HOLD_MS of your last scroll. Only while the page is settling
+  //     (not loaded, or SETTLE_MS since it did, or since Back / Forward
+  //     within a site), only a few times, and any other input of yours (a
+  //     key, click, wheel, touch) ends it, so nothing you asked for is undone.
+  const SETTLE_MS = 5000;
+  const SETTLE_HOLD_MS = 3000;
+  const SETTLE_MAX_UNDOS = 5;
+  let settleFrom = Date.now();
+  let settleUndos = 0;
+  let held = null; // { target, axis, at, href, size, when }: where your keys left it
+  let heldFrom = null; // where it was before your first scroll key here
+  const settling = () => document.readyState !== "complete" || Date.now() - settleFrom < SETTLE_MS;
+  const startSettling = () => {
+    settleFrom = Date.now();
+    settleUndos = 0;
+    held = heldFrom = null;
+  };
+  let restorationWas = null;
+  function allowRestoration() {
+    if (restorationWas === null) return;
+    try {
+      history.scrollRestoration = restorationWas;
+    } catch {}
+    restorationWas = null;
+  }
+  const scrollSize = (target, axis) => (axis === "y" ? target.scrollHeight : target.scrollWidth);
+  function beforeOwnScroll(target, axis) {
+    if (!settling()) return;
+    putBack(target, axis);
+    if (!heldFrom || heldFrom.target !== target || heldFrom.axis !== axis) heldFrom = { target, axis, at: target[scrollProp(axis)] };
+    if (document.readyState !== "complete" && restorationWas === null) {
+      try {
+        if (history.scrollRestoration === "auto") {
+          restorationWas = "auto";
+          history.scrollRestoration = "manual";
+        }
+      } catch {}
+    }
+  }
+  function afterOwnScroll(target, axis) {
+    held = settling() ? { target, axis, at: target[scrollProp(axis)], href: location.href, size: scrollSize(target, axis), when: Date.now() } : null;
+  }
+  // Undoes a jump away from where your keys left it. A page that only grew
+  // or shifted under you isn't one (the move is no bigger than the change
+  // in its size), unless it went exactly to where you started, or the top.
+  function putBack(target, axis) {
+    if (!held || held.target !== target || held.axis !== axis) return;
+    if (!settling() || Date.now() - held.when > SETTLE_HOLD_MS || location.href !== held.href || settleUndos >= SETTLE_MAX_UNDOS) return void (held = null);
+    const now = target[scrollProp(axis)];
+    if (Math.abs(now - held.at) < 8) return;
+    const home = now === 0 || (heldFrom && Math.abs(now - heldFrom.at) < 8);
+    if (!home && Math.abs(now - held.at) <= Math.abs(scrollSize(target, axis) - held.size) + 8) return;
+    settleUndos++;
+    target.scrollTo({ [axis === "y" ? "top" : "left"]: held.at, behavior: "instant" });
+  }
+  document.addEventListener(
+    "scroll",
+    (event) => {
+      if (!held) return;
+      const root = document.scrollingElement || document.documentElement;
+      if ((event.target === document ? root : event.target) === held.target) putBack(held.target, held.axis);
+    },
+    true
+  );
+  const letGo = (event) => {
+    if (!event.isTrusted) return;
+    held = null;
+    // Moved by hand: the place you started from is another one now.
+    if (event.type !== "keydown") heldFrom = null;
+  };
+  for (const type of ["keydown", "wheel", "touchstart", "mousedown"]) window.addEventListener(type, letGo, { capture: true, passive: true });
+  window.addEventListener("popstate", startSettling, true);
+  // Fires after every load too; only a page brought back whole starts over.
+  window.addEventListener("pageshow", (event) => event.persisted && startSettling());
+  window.addEventListener("load", () => {
+    settleFrom = Date.now();
+    setTimeout(allowRestoration, 1000);
+  });
+  window.addEventListener("pagehide", allowRestoration);
+
   // continuous: whether holding the key keeps scrolling past `distance`
   // (j/k/h/l/d/u); off for jumps to an edge (gg/G/zH/zL).
   function animateScroll(target, axis, distance, continuous) {
@@ -342,7 +430,12 @@
     const prop = scrollProp(axis);
     const sign = Math.sign(distance);
     const amount = Math.abs(distance);
-    if (!amount) return;
+    if (!amount) {
+      // gg already at the top: nothing to move, but that's where you want it.
+      beforeOwnScroll(target, axis);
+      afterOwnScroll(target, axis);
+      return;
+    }
     const duration = Math.max(100, 20 * Math.log(amount));
     const activationTime = ++keyTime;
     const generation = cancelGeneration;
@@ -377,8 +470,10 @@
       let delta = Math.ceil(amount * (elapsed / duration) * calibration);
       if (!keyStillDown()) delta = Math.max(0, Math.min(delta, amount - totalDelta));
       if (!delta) return;
+      beforeOwnScroll(target, axis);
       const before = target[prop];
       target.scrollBy({ [key]: sign * delta, behavior: "instant" });
+      afterOwnScroll(target, axis);
       // Stops once the element can't scroll any further.
       if (target[prop] === before) return;
       totalDelta += delta;
@@ -391,16 +486,20 @@
     if (smoothScroll && event.repeat) return;
     const target = findScrollTarget(axis);
     const amount = amountFn(target);
-    if (smoothScroll) animateScroll(target, axis, amount, true);
-    else target.scrollBy({ [axis === "y" ? "top" : "left"]: amount, behavior: "instant" });
+    if (smoothScroll) return animateScroll(target, axis, amount, true);
+    beforeOwnScroll(target, axis);
+    target.scrollBy({ [axis === "y" ? "top" : "left"]: amount, behavior: "instant" });
+    afterOwnScroll(target, axis);
   }
 
   function scrollToEdge(axis, toEnd, event) {
     const target = findScrollTarget(axis);
     const max = axis === "y" ? target.scrollHeight - target.clientHeight : target.scrollWidth - target.clientWidth;
     const destination = toEnd ? Math.max(0, max) : 0;
-    if (smoothScroll) animateScroll(target, axis, destination - target[scrollProp(axis)], false);
-    else target.scrollTo({ [axis === "y" ? "top" : "left"]: destination, behavior: "instant" });
+    if (smoothScroll) return animateScroll(target, axis, destination - target[scrollProp(axis)], false);
+    beforeOwnScroll(target, axis);
+    target.scrollTo({ [axis === "y" ? "top" : "left"]: destination, behavior: "instant" });
+    afterOwnScroll(target, axis);
   }
 
   // ---------------------------------------------------------------------
