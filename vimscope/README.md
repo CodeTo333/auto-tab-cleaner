@@ -467,6 +467,76 @@ Asked for on 2026-11-29. Nothing here is built yet. The goal: `c` on search.brav
 - **Its actions:** open the result here, open it in a background tab, copy its link, and go to the next page of results.
 - **Check first:** the page's markup. A test browser only got Brave Search's bot check, so the selector has to be found on a real results page. Saved modes don't pick up new presets (`normalize()` only uses them when nothing has been saved), so people who've edited theirs need another way to get this one.
 
+## Later: `f` before the page has loaded
+
+Asked for on 2026-11-29. Nothing here is built yet. The goal: press `f` on a page that's still loading and see labels for links and buttons that aren't there yet. Each one's text or icon flashes where it will be, with its key, so you can go before it exists.
+
+- **Knowing what's coming:** nothing can be read from a page that hasn't arrived, so vimscope would remember it from last time: for each page, each link's or button's text, icon, address, place and how to find it again. A page never visited has no ghosts, unless another of the same kind has (one YouTube watch page is laid out like the next, with different videos).
+- **Drawing them:** a ghost is drawn faintly at its old place, clearly different from a real hint, and turns into the real one when that loads.
+- **Picking one:** a remembered link can be opened straight away by its address. A button has to exist first, so the pick waits for it, shows that it's waiting, and is dropped on `Esc` or after a few seconds.
+- **What can go wrong:** the page changed, and the key now means something else. Links that are always there (menus, home, subscriptions) are safe. Feeds change every time, so theirs shouldn't be remembered. A waiting press only goes through if what appears matches what was shown.
+- **To decide:** how much to keep and for how long, and which sites never to remember (it records what pages you've been on and what was on them).
+- **Also:** today `f` only labels what's on screen. Whether ghosts cover what's further down is a separate choice.
+
+## Later: `:cache`
+
+Asked for on 2026-11-29. Nothing here is built yet. The goal: turn pages you already have open into vimscope's cached tabs, one or many at once.
+
+- **`:cache`** caches this tab. In tabs mode with a selection, it caches all of them, as `:load` and `:reload` already work (`ctx.selectedTabIds`), so one command covers both. `:cache-pages` could be a second name for it, and `:cache 2 4` takes tab numbers. `:load` is already the way back.
+- **How:** each tab goes to `lazy.html` with its address and title, as a cached folder's tabs do.
+- **Details to get right:**
+  - The tab you're on: placeholders load when you switch *to* them, so it stays cached until you leave and come back.
+  - The autoloader would load it again by itself. A tab you cached on purpose should be left alone until you open it.
+  - A page's scroll position, typed text and back history are lost or pushed back. Pages with unsaved input should be skipped or asked about, and `chrome://` pages, pinned tabs and playing media left out.
+  - `u` should put them back.
+
+## Later: projects in tabs mode
+
+Asked for on 2026-11-29. Nothing here is built yet. The goal: put tabs together under a name (a project or task) and sort tabs mode that way, so switching context is moving to another name.
+
+- **In the list:** each project is a header row with its name and count, its tabs under it, like the window headers in all-windows view. Tabs in no project come last, or first.
+- **On a header:** `dd` closes the whole project (one `u` brings it back), `B` bookmarks it as a folder with its name, `Space` selects it so any other command works on all of it, `yy`/`p` copy it, `W` would open it in its own window, `l` goes in, and `r` renames it.
+- **`{` and `}`** jump to the previous and next project. Both are free in tabs mode.
+- **Putting tabs in one:** select them and press a key, then type a name (completed from the ones there are). Pasting (`p`) under a header moves a tab into it.
+- **To decide:**
+  - Vimscope's own groups, or the browser's tab groups. The browser's show in the tab strip and survive a restart, but need the `tabGroups` permission and must be contiguous in one window. (Tab groups were declined on 2026-07-13. This is a different idea, so the choice is open again.)
+  - Vimscope's own have to be saved and matched back to tabs after a restart.
+  - Whether a project can span windows, and whether a tab can be in two.
+  - Whether it connects to bookmarks mode's tasks (`T`).
+
+## Later: going to a percentage of the page
+
+Asked for on 2026-11-29. Nothing here is built yet. The goal: `g`, a number, `Enter` goes to that far down the page. `g72 Enter` is 72%.
+
+- **As you type,** a mark at the right edge, by the scrollbar, shows where you'd land, and the number beside it. `Backspace` takes a digit off, decimals work (`g77.3`), `Enter` goes, `Esc` cancels. So: `g72`, see that it's too low, `Backspace` `7.3`, and the mark is at 77.3%. `Enter` goes there.
+- **`g0` is taken** (first tab, and `g$` last). Either percentages starting with 0 wait for the next key before that fires, or they can't start with 0. `gg` and `G` already cover 0% and 100%.
+- **Pages that grow** as you scroll: the percentage is of what's loaded so far.
+- **Which scrollbar:** the one `j`/`k` use, so it follows the scrollbar mode above once that exists.
+- **Set a mark first,** so `""` goes back.
+- **The other idea, if typing turns out slow:** labels down the right edge, like `f`'s, at 0%, 10%, 20%… `j` makes them finer (5%, 2%, 1%), `k` coarser (20%, 50%). Or picking 20% shows 20–30% in steps of 2, and `Enter` goes. Typing the number was preferred.
+
+## Later: fast mode (pages without their JavaScript)
+
+Asked for on 2026-11-29. Nothing here is built yet. The goal: a key, pressed on a slow or loading page, that loads it without its JavaScript or animations. The text, links, buttons, icons, images, GIFs and video players should be roughly where they'd normally be, and fast. Later, per-site choices let some scripts run.
+
+- **Pages whose HTML has the content** (articles, docs, search results, old Reddit): turn JavaScript off for the site and reload, with a stylesheet that stops animations. `chrome.contentSettings.javascript` does this per site (a new permission). It's the easy part, and may be most of the benefit.
+- **Pages built by JavaScript** (YouTube, Gmail, claude.ai): without it there's nothing there. The routes, none tried:
+  - a saved copy of how the page looked last time, shown at once and replaced when the real one is ready;
+  - letting only the site's own scripts run and blocking the rest (ads, analytics, trackers), which is often what's slow;
+  - a small reader per site that fetches its data and draws a plain version. Most work, best result, and it breaks when the site changes.
+- **Buttons:** a link works without JavaScript. Most buttons don't, whatever they look like, so pressing one would have to load the real page first.
+- **Media:** images and GIFs come from the HTML (lazy ones need their real address put in). A video player is a still with its size and place kept, and pressing it loads the real one.
+- **First step:** measure. Time a handful of sites normally, with third-party scripts blocked, and with no JavaScript at all, to see which route earns its keep.
+
+## Later: `Ctrl+[` as Escape
+
+Asked for on 2026-11-29. Nothing here is built yet. The goal: `Ctrl+[` does whatever `Esc` does, in every menu and mode, as in vim.
+
+- **Where:** Escape is handled in many places (both pickers, the `?` panel, `e`, hints, marks, timestamps, comment mode, the media menu, find, the `:` lines, insert mode, text boxes). Turning `Ctrl+[` into Escape once, where keys first arrive in global-hotkeys.js, covers those on a page. Vimscope's own pages (new tab, popup, settings) need it too.
+- **Text boxes:** it has to leave a box as Escape does, "Escape always leaves" included. A site sees a made-up Escape, which a few ignore.
+- **Details:** on layouts where `[` needs AltGr, go by the physical key; recording a key in the `?` panel should still be able to record it; a setting to turn it off.
+- Goes well with swapping Ctrl and Caps Lock, which the tutorial recommends.
+
 ## Later: the `:` command line reaching other extensions and DevTools
 
 Notes for later, from a discussion on 2026-11-22. Nothing here is built yet. The goal: `:` commands that use another extension's features (say `:color-picker` for a color-dropper extension) or open DevTools (`:console`, `:selection-tool` for picking an element). Here is what Chrome allows, what doesn't work, and the routes that do.
