@@ -834,7 +834,9 @@
     }
 
     // Every whitespace-separated word of the query has to appear somewhere
-    // in the row's label, group or current key (case-insensitive).
+    // in the row's label, group or current key (case-insensitive). Keys
+    // pressed one after another are shown with spaces ("> >", "g t") and
+    // found with or without them (">>", "gt").
     function applyQuery() {
       const words = ui.query.toLowerCase().split(/\s+/).filter(Boolean);
       ui.visible = [];
@@ -844,7 +846,7 @@
         const info = state ? SETS[set].show(state, action.name) : null;
         const shown = info ? `${info.text}${info.sharedWith ? ` shared ${info.sharedWith}` : ""}` : "";
         const where = ui.view === "all" ? ` ${SET_TAGS[set]} ${SETS[set].title}` : "";
-        const haystack = `${action.label} ${action.group} ${shown}${where}`.toLowerCase();
+        const haystack = `${action.label} ${action.group} ${shown} ${shown.replace(/\s+/g, "")}${where}`.toLowerCase();
         if (words.every((w) => haystack.includes(w))) ui.visible.push(i);
       });
       if (!ui.visible.includes(ui.cursor) && ui.visible.length) ui.cursor = ui.visible[0];
