@@ -1627,6 +1627,7 @@ const IN_ORDER = new Set([
   "vimscope:update_tab_url",
   "vimscope:move_tab",
   "vimscope:bookmark_session",
+  "vimscope:open_in_new_window",
   "vimscope:undo",
   "vimscope:redo"
 ]);
@@ -2029,24 +2030,42 @@ async function handleMessage(message, sender) {
     }
 
     case "vimscope:open_in_new_window": {
-      const entries = (message.entries || []).filter((e) => e.url);
-      if (!entries.length) return { ok: false };
+      // groups: one window each, the first one focused at the end.
+      const groups = (message.groups || [])
+        .map((g) => ({ entries: (g.entries || []).filter((e) => e.url), windowName: g.windowName }))
+        .filter((g) => g.entries.length);
+      if (!groups.length) return { ok: false };
       const mode = message.mode || "normal";
-      // The first tab is the one the new window lands on, so it always
-      // loads for real — a cached placeholder there would sit unloaded
-      // until you switched away and back.
-      const win = await chrome.windows.create({
-        url: entries.map((e, i) => (i === 0 ? e.url : strategyUrl(e.url, e.title, mode))),
-        focused: true
-      });
-      const created = await chrome.tabs.query({ windowId: win.id });
-      // The window's active tab loads regardless (and can't be discarded).
-      for (const tab of created) if (!tab.active) afterCreate(tab.id, mode);
-      if (message.windowName) {
-        const setting = await chrome.storage.local.get(NAME_FOLDER_WINDOWS_KEY);
-        if (setting[NAME_FOLDER_WINDOWS_KEY] !== false) await setWindowName(win.id, message.windowName);
+      const setting = await chrome.storage.local.get(NAME_FOLDER_WINDOWS_KEY);
+      const opened = [];
+      for (const { entries, windowName } of groups) {
+        // The first tab is the one the new window lands on, so it always
+        // loads for real — a cached placeholder there would sit unloaded
+        // until you switched away and back.
+        const win = await chrome.windows.create({
+          url: entries.map((e, i) => (i === 0 ? e.url : strategyUrl(e.url, e.title, mode))),
+          focused: !opened.length
+        });
+        const created = await chrome.tabs.query({ windowId: win.id });
+        // The window's active tab loads regardless (and can't be discarded).
+        for (const tab of created) if (!tab.active) afterCreate(tab.id, mode);
+        if (windowName && setting[NAME_FOLDER_WINDOWS_KEY] !== false) await setWindowName(win.id, windowName);
+        opened.push(win.id);
       }
-      return { ok: true, windowId: win.id };
+      // Some window managers focus every new window regardless.
+      if (opened.length > 1) await chrome.windows.update(opened[0], { focused: true }).catch(() => {});
+      // Z: and the window it was pressed in closes, now that they're open
+      // (the last window going would quit the browser). u brings it back.
+      if (message.closeWindowId != null) {
+        const old = await chrome.windows.get(message.closeWindowId, { populate: true }).catch(() => null);
+        if (old) {
+          const tabs = windowCloseTabs(old.tabs);
+          const name = (await getWindowNames())[String(old.id)];
+          await closeWindowQuietly(old.id);
+          await recordAction({ type: "window_close", tabs, name });
+        }
+      }
+      return { ok: true, windowId: opened[0], windowIds: opened };
     }
 
     // Tabs mode's b / Ctrl+B / ZZ / ZX — bookmark every tab in one window
@@ -2068,6 +2087,10 @@ async function handleMessage(message, sender) {
       const ownPrefix = chrome.runtime.getURL("");
       const worthKeeping = (url) =>
         url && url !== "about:blank" && !/^(chrome|brave|edge):\/\/newtab\/?$/i.test(url) && !url.startsWith(ownPrefix);
+      // The window you're in is Window 1, as in all-windows view. A window's
+      // name is kept in its folder's, for W to give back.
+      windows.sort((a, b) => (b.id === windowId) - (a.id === windowId));
+      const names = await getWindowNames();
       const perWindow = windows
         .map((w) => ({
           id: w.id,
@@ -2089,7 +2112,7 @@ async function handleMessage(message, sender) {
         folderTitle = folder.title;
         for (const [i, w] of perWindow.entries()) {
           const target =
-            perWindow.length > 1 ? (await chrome.bookmarks.create({ parentId: folder.id, title: `Window ${i + 1}` })).id : folder.id;
+            perWindow.length > 1 ? (await chrome.bookmarks.create({ parentId: folder.id, title: `Window ${i + 1}${names[String(w.id)] ? ` — ${names[String(w.id)]}` : ""}` })).id : folder.id;
           for (const t of w.tabs) {
             await chrome.bookmarks.create({ parentId: target, title: t.title || t.url, url: t.url });
             count++;

@@ -1193,6 +1193,20 @@ window.VimscopePicker = (function () {
     return title.startsWith(TASK_OPEN) || title.startsWith(TASK_DONE) ? title.slice(TASK_OPEN.length) : title;
   }
 
+  // Tabs bookmarked from several windows are kept in a subfolder per window,
+  // "Window 2" or "Window 2 — its name" (B, Ctrl+B; background.js's
+  // bookmark_session writes the same), and W opens each as a window again.
+  const WINDOW_FOLDER = /^Window \d+(?: — (.*))?$/;
+  function windowFolderTitle(number, name) {
+    return `Window ${number}${name ? ` — ${name}` : ""}`;
+  }
+  function isWindowFolder(node) {
+    return !!(node && node.children && WINDOW_FOLDER.test(node.title || ""));
+  }
+  function windowFolderName(node) {
+    return (WINDOW_FOLDER.exec(node.title || "") || [])[1] || "";
+  }
+
   function isTask(node) {
     return !!(node && node.children && node.title && (node.title.startsWith(TASK_OPEN) || node.title.startsWith(TASK_DONE)));
   }
@@ -1677,7 +1691,14 @@ window.VimscopePicker = (function () {
       : placingFolder
         ? {
             title: bookmarkPage.folderTitle || "New folder",
-            children: placementPages.map(newPlacementBookmark),
+            children: bookmarkPage.windows
+              ? bookmarkPage.windows.map((w) => ({
+                  title: w.title,
+                  children: w.pages.map(newPlacementBookmark),
+                  __pendingCreate: true,
+                  __tempId: "pending:" + ++pendingTempCounter
+                }))
+              : placementPages.map(newPlacementBookmark),
             __pendingCreate: true,
             __tempId: "pending:" + ++pendingTempCounter
           }
@@ -3256,19 +3277,54 @@ window.VimscopePicker = (function () {
     // same large-open confirmation, confirmed by a second W instead. Then
     // the same save-aware close.
     let pendingNewWindowConfirm = null;
+    let pendingNewWindowCloses = false;
     let pendingNewWindowConfirmTimer = null;
-    function openInNewWindow() {
+
+    // What W opens, one group per window: [{ entries, windowName }]. A
+    // "Window N" folder is a window of its own, named as it was; so is each
+    // one directly inside a folder. Everything else shares one window,
+    // named after the folder when W was on just that (single; options
+    // page, default on).
+    function newWindowGroups(nodes, single) {
+      const windows = [];
+      const rest = [];
+      for (const node of nodes) {
+        if (isWindowFolder(node)) windows.push(node);
+        else if (node.children && node.children.some(isWindowFolder)) {
+          for (const child of node.children) (isWindowFolder(child) ? windows : rest).push(child);
+        } else rest.push(node);
+      }
+      const groups = windows.map((node) => ({ entries: collectBookmarkEntries(node), windowName: windowFolderName(node) }));
+      groups.push({ entries: rest.flatMap(collectBookmarkEntries), windowName: single && nodes[0].children ? nodes[0].title || "" : "" });
+      return groups.filter((g) => g.entries.length);
+    }
+
+    // Z: closeThis — the window you're in closes once they're open. Edits
+    // are saved first (it's the picker's own window going), and it won't
+    // while deletes are unsaved.
+    function openInNewWindow(closeThis = false) {
       const children = currentChildren();
       const selected = children.filter((n) => selectedNodes.has(n));
       const target = selected.length ? BULK_OPEN_SELECTION : children[cursor];
       if (!target) return;
-      const entries = selected.length ? selected.flatMap(collectBookmarkEntries) : collectBookmarkEntries(target);
-      if (!entries.length) return;
-      if (entries.length > bulkOpenConfirmThreshold && pendingNewWindowConfirm !== target) {
+      const groups = newWindowGroups(selected.length ? selected : [target], !selected.length);
+      const count = groups.reduce((n, g) => n + g.entries.length, 0);
+      if (!count) return;
+      if (closeThis) {
+        if (bookmarkPage) return;
+        if (saveInFlight) return void saveInFlight.then(() => !destroyed && openInNewWindow(true));
+        const deletes = computeSaveOps().filter((op) => op.kind === "delete").length;
+        if (deletes) {
+          setStatusOverride(`${deletes} unsaved deletion${deletes === 1 ? "" : "s"}: :w to save or u to undo, before closing this window`);
+          return;
+        }
+      }
+      if (count > bulkOpenConfirmThreshold && (pendingNewWindowConfirm !== target || pendingNewWindowCloses !== closeThis)) {
         pendingNewWindowConfirm = target;
-        const again = K("openInNewWindow");
+        pendingNewWindowCloses = closeThis;
+        const again = K(closeThis ? "openAndCloseWindow" : "openInNewWindow");
         setStatusOverride(
-          `This will open ${entries.length} tabs in a new window — press ${again} again to confirm, or any other key to cancel`
+          `This will open ${count} tabs in ${groups.length === 1 ? "a new window" : `${groups.length} new windows`}${closeThis ? " and close this one" : ""} — press ${again} again to confirm, or any other key to cancel`
         );
         clearTimeout(pendingNewWindowConfirmTimer);
         pendingNewWindowConfirmTimer = setTimeout(() => {
@@ -3281,10 +3337,16 @@ window.VimscopePicker = (function () {
       clearTimeout(pendingNewWindowConfirmTimer);
       pendingNewWindowConfirm = null;
       selected.forEach((n) => selectedNodes.delete(n));
-      const mode = entries.length >= openModeFallbackThreshold ? openModeFallback : openMode;
-      // A folder's window is named after it (options page, default on).
-      const windowName = !selected.length && target.children ? target.title || "" : "";
-      chrome.runtime.sendMessage({ type: "vimscope:open_in_new_window", entries, mode, windowName }, () => {
+      // By the total: two windows of five are ten tabs at once all the same.
+      const mode = count >= openModeFallbackThreshold ? openModeFallback : openMode;
+      if (closeThis) {
+        const go = () => chrome.runtime.sendMessage({ type: "vimscope:open_in_new_window", groups, mode, closeWindowId: windowId });
+        if (!computeSaveOps().length) go();
+        // Anything that couldn't be saved is still there afterwards: stay.
+        else saveChanges(() => !destroyed && !computeSaveOps().length && go());
+        return;
+      }
+      chrome.runtime.sendMessage({ type: "vimscope:open_in_new_window", groups, mode }, () => {
         if (destroyed) return;
         render();
         requestClose();
@@ -4783,7 +4845,7 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingBulkOpenConfirmTimer);
       }
       // ...and for W's (openInNewWindow()), confirmed by a repeat W.
-      if (event.key !== "W" && pendingNewWindowConfirm) {
+      if (event.key !== (pendingNewWindowCloses ? "Z" : "W") && pendingNewWindowConfirm) {
         pendingNewWindowConfirm = null;
         clearTimeout(pendingNewWindowConfirmTimer);
         updateStatus(); // drop the "press W again" line even if nothing redraws
@@ -5074,6 +5136,10 @@ window.VimscopePicker = (function () {
         case "W":
           event.preventDefault();
           openInNewWindow();
+          break;
+        case "Z":
+          event.preventDefault();
+          openInNewWindow(true);
           break;
         case "F":
           event.preventDefault();
@@ -6861,6 +6927,17 @@ window.VimscopePicker = (function () {
     // ask-for-a-name setting on).
     let folderNameSubmit = null;
 
+    // Tabs from more than one window, a group per window: [{ title, tabs }],
+    // numbered and named as all-windows view shows them. null: one window.
+    function windowGroupsOf(targets) {
+      const ids = [...new Set(targets.map((t) => t.windowId))];
+      if (ids.length < 2) return null;
+      const headers = allTabs.filter(isHeaderRow);
+      return headers
+        .map((h, i) => ({ title: windowFolderTitle(i + 1, h.windowName), tabs: targets.filter((t) => t.windowId === h.windowId) }))
+        .filter((g) => g.tabs.length);
+    }
+
     function startBookmarkTabs() {
       const targets = getActionTargets().filter((t) => t.url);
       if (!targets.length) return;
@@ -6869,7 +6946,13 @@ window.VimscopePicker = (function () {
       if (bookmarkTabsMode === "folderPicker" && onOpenMode) {
         const pages = targets.map((t) => ({ title: t.title || t.url, url: t.url }));
         const bookmarkPage =
-          pages.length === 1 ? pages[0] : { pages, folderTitle: `Tabs ${new Date().toLocaleDateString()}` };
+          pages.length === 1
+            ? pages[0]
+            : {
+                pages,
+                folderTitle: `Tabs ${new Date().toLocaleDateString()}`,
+                windows: windowGroupsOf(targets)?.map((g) => ({ title: g.title, pages: g.tabs.map((t) => ({ title: t.title || t.url, url: t.url })) }))
+              };
         finalizeAndClose(() => onOpenMode("bookmark-page", { bookmarkPage }));
         return;
       }
@@ -6882,8 +6965,9 @@ window.VimscopePicker = (function () {
       folderNameInputEl.value = "";
       // The bar sits over the status line (same as every other prompt
       // here), so what's about to happen goes in the placeholder instead.
-      folderNameInputEl.placeholder = `${targets.length} tab${
-        targets.length === 1 ? "" : "s"
+      const groups = windowGroupsOf(targets);
+      folderNameInputEl.placeholder = `${targets.length} tab${targets.length === 1 ? "" : "s"}${
+        groups ? ` from ${groups.length} windows` : ""
       } → new folder at the end of the Bookmarks bar · Enter saves · Esc cancels`;
       folderNameBarEl.style.display = "flex";
       folderNameInputEl.focus();
@@ -7140,17 +7224,17 @@ window.VimscopePicker = (function () {
     // top-level create, so Chrome appends it at the end.
     function bookmarkTabs(targets, folderName) {
       const pages = targets.map((t) => ({ title: t.title || t.url, url: t.url }));
+      const groups = windowGroupsOf(targets) || [{ tabs: targets }];
       const ops = folderName
         ? [
             { kind: "create", tempId: "pending:folder", parentId: BOOKMARKS_BAR_ID, title: folderName },
-            ...pages.map((p, i) => ({
-              kind: "create",
-              tempId: `pending:${i}`,
-              parentId: "pending:folder",
-              index: i,
-              title: p.title,
-              url: p.url
-            }))
+            ...groups.flatMap((g, w) => {
+              const parentId = g.title ? `pending:window${w}` : "pending:folder";
+              const folder = g.title ? [{ kind: "create", tempId: parentId, parentId: "pending:folder", index: w, title: g.title }] : [];
+              return folder.concat(
+                g.tabs.map((t, i) => ({ kind: "create", tempId: `pending:${w}-${i}`, parentId, index: i, title: t.title || t.url, url: t.url }))
+              );
+            })
           ]
         : [{ kind: "create", tempId: "pending:0", parentId: BOOKMARKS_BAR_ID, title: pages[0].title, url: pages[0].url }];
       chrome.runtime.sendMessage({ type: "vimscope:apply_bookmark_ops", ops }, (response) => {
@@ -7167,7 +7251,7 @@ window.VimscopePicker = (function () {
         statusEl.textContent = error
           ? `Vimscope — bookmarking failed: ${error}`
           : folderName
-            ? `Vimscope — bookmarked ${pages.length} tab${pages.length === 1 ? "" : "s"} into "${folderName}" on the Bookmarks bar`
+            ? `Vimscope — bookmarked ${pages.length} tab${pages.length === 1 ? "" : "s"} into "${folderName}"${groups.length > 1 ? ` (${groups.length} windows)` : ""} on the Bookmarks bar`
             : `Vimscope — bookmarked "${pages[0].title}" on the Bookmarks bar`;
       });
     }

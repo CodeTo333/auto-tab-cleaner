@@ -97,6 +97,7 @@
       { group: "Moving", name: "pageUp", label: "Move up 10 rows", key: "Ctrl+U" },
       { group: "Moving", name: "descend", label: "Open a bookmark / enter a folder", key: "l" },
       { group: "Moving", name: "openInNewWindow", label: "Open in a new window (a folder's bookmarks, the selection, or one bookmark)", key: "W" },
+      { group: "Moving", name: "openAndCloseWindow", label: "Open in a new window and close the one you're in (u in tabs mode brings it back)", key: "Z" },
       { group: "Moving", name: "ascend", label: "Up to the parent folder", key: "h" },
       { group: "Moving", name: "jumpHints", label: "Jump hints: label every row, type one to open/enter it", key: "w" },
       { group: "Moving", name: "historyBack", label: "Back through jump history", key: "o" },
