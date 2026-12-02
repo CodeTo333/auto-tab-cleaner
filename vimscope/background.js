@@ -59,39 +59,117 @@ const TAB_HISTORY_KEY = "vimscopeTabHistory";
 const TAB_HISTORY_LIMIT_KEY = "vimscopeTabHistoryLimit";
 const DEFAULT_TAB_HISTORY_LIMIT = 100;
 
-chrome.tabs.onActivated.addListener(async (activeInfo) => {
-  const [sessionResult, localResult] = await Promise.all([
-    chrome.storage.session.get(TAB_HISTORY_KEY),
-    chrome.storage.local.get(TAB_HISTORY_LIMIT_KEY)
-  ]);
-  const limit =
-    Number.isFinite(localResult[TAB_HISTORY_LIMIT_KEY]) && localResult[TAB_HISTORY_LIMIT_KEY] > 0
-      ? localResult[TAB_HISTORY_LIMIT_KEY]
-      : DEFAULT_TAB_HISTORY_LIMIT;
-  const history = sessionResult[TAB_HISTORY_KEY] || {};
-  const winKey = String(activeInfo.windowId);
-  const list = history[winKey] || [];
-  // Skip a duplicate consecutive entry — onActivated can occasionally
-  // re-fire for the same tab with nothing in between, which isn't a real
-  // "visited somewhere else and came back" revisit.
-  if (list.length && list[list.length - 1].tabId === activeInfo.tabId) return;
-  list.push({ tabId: activeInfo.tabId, timestamp: Date.now() });
-  if (list.length > limit) list.splice(0, list.length - limit);
-  history[winKey] = list;
-  await chrome.storage.session.set({ [TAB_HISTORY_KEY]: history });
+// Where the page's Ctrl+O / Ctrl+I (stepTabHistory()) have got to in each
+// window's log: window → index. None: at its end, on the newest.
+const TAB_HISTORY_POS_KEY = "vimscopeTabHistoryPos";
+// One change to the log at a time: two quick activations each read it
+// before the other had written, and one was lost.
+let tabHistoryChain = Promise.resolve();
+function inTabHistory(fn) {
+  const run = tabHistoryChain.then(fn);
+  tabHistoryChain = run.catch(() => {});
+  return run;
+}
+// The tab stepTabHistory() is switching to: going back or forward isn't a
+// new place in the log.
+let tabHistoryTarget = null;
+
+async function loadTabHistory(windowId) {
+  const r = await chrome.storage.session.get([TAB_HISTORY_KEY, TAB_HISTORY_POS_KEY]);
+  const history = r[TAB_HISTORY_KEY] || {};
+  const positions = r[TAB_HISTORY_POS_KEY] || {};
+  const list = history[String(windowId)] || [];
+  const at = positions[String(windowId)];
+  return { history, positions, list, pos: Number.isInteger(at) && at >= 0 && at < list.length ? at : list.length - 1 };
+}
+
+chrome.tabs.onActivated.addListener((activeInfo) => {
+  if (tabHistoryTarget === activeInfo.tabId) return;
+  return inTabHistory(async () => {
+    const localResult = await chrome.storage.local.get(TAB_HISTORY_LIMIT_KEY);
+    const limit =
+      Number.isFinite(localResult[TAB_HISTORY_LIMIT_KEY]) && localResult[TAB_HISTORY_LIMIT_KEY] > 0
+        ? localResult[TAB_HISTORY_LIMIT_KEY]
+        : DEFAULT_TAB_HISTORY_LIMIT;
+    const winKey = String(activeInfo.windowId);
+    const { history, positions, list, pos } = await loadTabHistory(activeInfo.windowId);
+    // Gone back with Ctrl+O, then off somewhere else: the tab it was from is
+    // logged first, so going back from here returns to it (as vim's jumplist).
+    const from = list[pos];
+    if (from && pos < list.length - 1 && from.tabId !== activeInfo.tabId && list[list.length - 1].tabId !== from.tabId) {
+      list.push({ tabId: from.tabId, timestamp: Date.now() });
+    }
+    // Skip a duplicate consecutive entry — onActivated can occasionally
+    // re-fire for the same tab with nothing in between, which isn't a real
+    // "visited somewhere else and came back" revisit.
+    if (!list.length || list[list.length - 1].tabId !== activeInfo.tabId) list.push({ tabId: activeInfo.tabId, timestamp: Date.now() });
+    if (list.length > limit) list.splice(0, list.length - limit);
+    history[winKey] = list;
+    delete positions[winKey];
+    await chrome.storage.session.set({ [TAB_HISTORY_KEY]: history, [TAB_HISTORY_POS_KEY]: positions });
+  });
 });
+
+// The tab a window is on when there's no log for it yet (the browser or
+// vimscope just started) was never switched to: it starts the log.
+inTabHistory(async () => {
+  const r = await chrome.storage.session.get(TAB_HISTORY_KEY);
+  const history = r[TAB_HISTORY_KEY] || {};
+  let added = false;
+  for (const tab of await chrome.tabs.query({ active: true })) {
+    if (history[String(tab.windowId)]?.length) continue;
+    history[String(tab.windowId)] = [{ tabId: tab.id, timestamp: Date.now() }];
+    added = true;
+  }
+  if (added) await chrome.storage.session.set({ [TAB_HISTORY_KEY]: history });
+}).catch(() => {});
+
+// Ctrl+O / Ctrl+I on a page: back (-1) or forward (1) through the window's
+// log, what tabs mode's o / O walk. Tabs closed or moved to another window
+// since are passed over. → false at the end of it.
+function stepTabHistory(tab, dir, count) {
+  return inTabHistory(async () => {
+    const { positions, list, pos } = await loadTabHistory(tab.windowId);
+    const [active] = await chrome.tabs.query({ windowId: tab.windowId, active: true });
+    const open = new Set((await chrome.tabs.query({ windowId: tab.windowId })).map((t) => t.id));
+    let here = active ? active.id : tab.id;
+    let found = null;
+    let i = pos;
+    for (let left = Math.max(1, count); left; left--) {
+      do i += dir;
+      while (i >= 0 && i < list.length && (!open.has(list[i].tabId) || list[i].tabId === here));
+      if (i < 0 || i >= list.length) break;
+      found = i;
+      here = list[i].tabId;
+    }
+    if (found === null || here === (active && active.id)) return false;
+    positions[String(tab.windowId)] = found;
+    await chrome.storage.session.set({ [TAB_HISTORY_POS_KEY]: positions });
+    tabHistoryTarget = here;
+    try {
+      await chrome.tabs.update(here, { active: true });
+    } finally {
+      // onActivated is delivered by now, or within a moment of it.
+      const mine = here;
+      setTimeout(() => tabHistoryTarget === mine && (tabHistoryTarget = null), 150);
+    }
+    return true;
+  });
+}
 
 // Cleans up a closed window's history entry — without this, a long browsing
 // session that opens/closes many windows over time would leave this object
 // growing forever in storage.
 chrome.windows.onRemoved.addListener(async (windowId) => {
   await setWindowName(windowId, "");
-  const result = await chrome.storage.session.get(TAB_HISTORY_KEY);
-  const history = result[TAB_HISTORY_KEY] || {};
-  const winKey = String(windowId);
-  if (!(winKey in history)) return;
-  delete history[winKey];
-  await chrome.storage.session.set({ [TAB_HISTORY_KEY]: history });
+  await inTabHistory(async () => {
+    const { history, positions } = await loadTabHistory(windowId);
+    const winKey = String(windowId);
+    if (!(winKey in history)) return;
+    delete history[winKey];
+    delete positions[winKey];
+    await chrome.storage.session.set({ [TAB_HISTORY_KEY]: history, [TAB_HISTORY_POS_KEY]: positions });
+  });
 });
 
 // Live zoom-correction relay (picker.js's setUpFontSizing()): content
@@ -1908,6 +1986,10 @@ async function handleMessage(message, sender) {
     }
     // ^ — the tab this window had active before this one, from the same
     // per-window activation log tabs mode's o/O walks (TAB_HISTORY_KEY).
+    case "vimscope:tab_history": {
+      if (!sender.tab) return { ok: false };
+      return { ok: await stepTabHistory(sender.tab, message.dir < 0 ? -1 : 1, Number(message.count) || 1) };
+    }
     case "vimscope:previous_tab": {
       if (!sender.tab) return { ok: false };
       const result = await chrome.storage.session.get(TAB_HISTORY_KEY);

@@ -98,6 +98,8 @@
     { group: "Tabs", name: "firstTabBare", label: "Go to the first tab (bare key — can be turned off in settings)", key: "0" },
     { group: "Tabs", name: "lastTabBare", label: "Go to the last tab (bare key — can be turned off in settings)", key: "$" },
     { group: "Tabs", name: "previousTab", label: "Go to the previously visited tab", key: "^" },
+    { group: "Tabs", name: "tabHistoryBack", label: "Back through the tabs you've been on (3 first: three back)", key: "Ctrl+O" },
+    { group: "Tabs", name: "tabHistoryForward", label: "Forward again through the tabs you've been on", key: "Ctrl+I" },
     { group: "Tabs", name: "newTab", label: "Open a new tab (on the go-to bar, as Ctrl+G)", key: "t" },
     { group: "Tabs", name: "duplicateTab", label: "Duplicate this tab", key: "y t" },
     { group: "Tabs", name: "closeTab", label: "Close this tab", key: "x" },

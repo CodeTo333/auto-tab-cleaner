@@ -1177,6 +1177,12 @@
     return chrome.runtime.sendMessage(message).catch(() => null);
   }
 
+  // Ctrl+O / Ctrl+I: the tabs you've been on, as o / O in tabs mode.
+  async function tabHistory(dir, count) {
+    const r = await send({ type: "vimscope:tab_history", dir, count });
+    if (r && !r.ok) showHud(dir < 0 ? "No earlier tab" : "No later tab");
+  }
+
   // p/P: a URL opens as-is, anything else is searched for — the same rule
   // as tabs mode's insert field (picker.js's parseInsertInput()).
   async function openClipboard(newTab) {
@@ -1859,6 +1865,8 @@
     firstTabBare: () => send({ type: "vimscope:select_tab_index", index: 0 }),
     lastTabBare: () => send({ type: "vimscope:select_tab_index", index: -1 }),
     previousTab: () => send({ type: "vimscope:previous_tab" }),
+    tabHistoryBack: (n) => tabHistory(-1, n),
+    tabHistoryForward: (n) => tabHistory(1, n),
     newTab: () => send({ type: "vimscope:new_tab" }),
     duplicateTab: () => send({ type: "vimscope:duplicate_tab" }),
     closeTab: (n) => send({ type: "vimscope:close_current_tab", count: n }),
