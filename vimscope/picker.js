@@ -3768,7 +3768,7 @@ window.VimscopePicker = (function () {
     // the live tree. setBuffer distinguishes dd/d-motions (which load the
     // cut into the buffer so a following p/P repurposes the same removal as
     // a move — vim's own register semantics) from x (an immediate delete
-    // that doesn't touch the buffer at all, same as tabs-mode's x/dd split).
+    // that left the buffer alone; x and D load it too now, at request).
     function deleteRange(startIdx, endIdx, setBuffer) {
       const children = currentChildren();
       if (!children.length) return;
@@ -3992,11 +3992,11 @@ window.VimscopePicker = (function () {
       cutTargets(getActionTargets(), true);
     }
 
-    // x — immediate delete, no buffer (doesn't touch whatever's already
-    // yanked/cut, matching tabs-mode's x exactly). Selection-aware like
+    // x — deletes, and what it deleted can be pasted, as vim's x (at
+    // request; it used to leave the buffer alone). Selection-aware like
     // dd/yy: acts on the whole bulk selection when non-empty.
     function stageDeleteX() {
-      cutTargets(getActionTargets(), false);
+      cutTargets(getActionTargets(), true);
     }
 
     function cutRange(startIdx, endIdx) {
@@ -4004,8 +4004,8 @@ window.VimscopePicker = (function () {
     }
 
     // D — closes the cursor row through the end of the current folder,
-    // inclusive, matching tabs-mode's own D exactly: an immediate delete (no
-    // buffer, like x — not a cut, so nothing here can be pasted back) of a
+    // inclusive, matching tabs-mode's own D exactly: an immediate delete (like
+    // x, it can be pasted back) of a
     // fixed range rather than a bare/selection-aware target set. Doesn't
     // take a count, same as tabs mode's D.
     //
@@ -4034,7 +4034,7 @@ window.VimscopePicker = (function () {
       if (pendingBulkDeleteConfirm) {
         clearTimeout(pendingBulkDeleteConfirmTimer);
         pendingBulkDeleteConfirm = false;
-        deleteRange(cursor, children.length - 1, false);
+        deleteRange(cursor, children.length - 1, true);
         return;
       }
       const count = children.slice(cursor).reduce((sum, n) => sum + collectBookmarkUrls(n).length, 0);
@@ -4050,7 +4050,7 @@ window.VimscopePicker = (function () {
         }, CHORD_TIMEOUT_MS * 3);
         return;
       }
-      deleteRange(cursor, children.length - 1, false);
+      deleteRange(cursor, children.length - 1, true);
     }
 
     // Flashes the same yellow .row.flash CSS tabs-mode's own yank feedback
@@ -5469,6 +5469,7 @@ window.VimscopePicker = (function () {
     let visibleTabs = [];
     // Tabs asked to close that the browser may still list — kept out of
     // every list until it's done (see closeTargets()).
+    let closedBuffer = null; // what x last closed, for p (see pasteClosed())
     const closingIds = new Set();
     let cursor = 0;
     let pendingG = false;
@@ -5982,7 +5983,11 @@ window.VimscopePicker = (function () {
         filterLabel += regexNarrow ? ` — only matches shown (${K("toggleRegexNarrow")} shows all)` : ` — ${K("toggleRegexNarrow")} shows only matches`;
       }
       const selectionLabel = selectedIds.size > 0 ? ` — ${selectedIds.size} selected` : "";
-      const bufferLabel = buffer ? ` — buffer: ${buffer.kind} (${buffer.items.length})` : "";
+      const bufferLabel = closedBuffer
+        ? ` — buffer: closed (${closedBuffer.before.length + closedBuffer.after.length})`
+        : buffer
+          ? ` — buffer: ${buffer.kind} (${buffer.items.length})`
+          : "";
       const pendingLabel = pendingCloseTabId != null ? ` — pending close (pick a replacement, or ${K("pasteAfter")}/${K("pasteBefore")} to move)` : "";
       const pendingCloseAllLabel = pendingBulkCloseConfirm
         ? ` — press ${K("closeToEnd")} again to close ${pendingBulkCloseConfirmCount} tabs, or any other key to cancel`
@@ -6891,6 +6896,7 @@ window.VimscopePicker = (function () {
     // tabs into the buffer (duplicate-on-paste semantics, §5).
     function yankTargets(targets) {
       if (!targets.length) return;
+      closedBuffer = null;
       buffer = {
         kind: "yank",
         items: targets.map((t) => ({ tabId: t.id, url: t.url, title: t.title }))
@@ -7272,6 +7278,7 @@ window.VimscopePicker = (function () {
       // implementation notes.
       const activeTarget = targets.find((t) => t.active && t.windowId === launchWindowId);
       recordCut();
+      closedBuffer = null;
       buffer = {
         kind: "cut",
         items: targets.map((t) => ({ tabId: t.id, url: t.url, title: t.title })),
@@ -7308,6 +7315,11 @@ window.VimscopePicker = (function () {
       if (activeTarget) recordCut();
       if (otherTargets.length) recordBackground();
       clearSelection();
+      const item = (t) => ({ url: t.url, title: t.title });
+      const at = targets.indexOf(activeTarget);
+      closedBuffer = otherTargets.length
+        ? { before: targets.slice(0, Math.max(0, at)).map(item), after: targets.slice(at + 1).map(item), activeId: activeTarget ? activeTarget.id : null }
+        : null;
 
       if (activeTarget) {
         buffer = {
@@ -7508,7 +7520,40 @@ window.VimscopePicker = (function () {
       }
     }
 
+    // What x (or D) last closed, for p / P to open again: { before, after,
+    // activeId }, the tabs on either side of your own tab when that was
+    // among them (it's only pending, in the cut buffer, and p keeps it).
+    // Newer than `buffer`, which a later dd or yy makes the one again. Kept
+    // apart from it so an earlier dd still closes its tabs when you leave.
+    async function pasteClosed(placement) {
+      const { before, after, activeId } = closedBuffer;
+      const cursorRow = visibleTabs[cursor];
+      const target = cursorRow && !isHeaderRow(cursorRow) ? cursorRow : null;
+      const targetWindowId = cursorRow ? cursorRow.windowId : windowId;
+      // Your own tab stays put or goes to the cursor, as any pasted cut.
+      const pending = activeId != null && buffer?.kind === "cut" && !buffer.pasted && buffer.items.some((i) => i.tabId === activeId);
+      closedBuffer = { before: [], after: [...before, ...after], activeId: null };
+      let index = target ? (placement === "before" ? target.index : target.index + 1) : undefined;
+      let created = [];
+      if (pending) {
+        if (target?.id === activeId) markPasted([activeId], false);
+        else {
+          await moveSequence([activeId], target?.id ?? null, placement, targetWindowId);
+          markPasted([activeId], true);
+        }
+        const { tabs } = await new Promise((resolve) => chrome.runtime.sendMessage({ type: "vimscope:get_tabs", windowId: targetWindowId }, resolve));
+        const own = tabs.find((t) => t.id === activeId);
+        index = own ? own.index : index;
+        created = await createSequence(before, index, targetWindowId);
+        created = created.concat(await createSequence(after, index === undefined ? undefined : index + before.length + 1, targetWindowId));
+      } else created = await createSequence([...before, ...after], index, targetWindowId);
+      if (destroyed) return;
+      if (created.length) recordBackground();
+      refresh({ preferTabId: created[0] ?? null });
+    }
+
     function handlePaste(placement) {
+      if (closedBuffer) return void pasteClosed(placement);
       if (!buffer || !buffer.items.length) return;
       const cursorRow = visibleTabs[cursor];
       // Pasting directly onto a window header: no real tab to anchor
