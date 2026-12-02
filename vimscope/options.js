@@ -513,6 +513,10 @@ pageNavBareTabJumpsCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [pageNavKeymap.BARE_TAB_JUMPS_KEY]: pageNavBareTabJumpsCheckbox.checked });
 });
 
+const moveTabWrapBox = document.getElementById("move-tab-wrap");
+chrome.storage.local.get("vimscopeMoveTabWrap").then((r) => (moveTabWrapBox.checked = r.vimscopeMoveTabWrap !== false));
+moveTabWrapBox.addEventListener("change", () => chrome.storage.local.set({ vimscopeMoveTabWrap: moveTabWrapBox.checked }));
+
 chrome.storage.local
   .get([
     pageNavKeymap.ENABLED_KEY,

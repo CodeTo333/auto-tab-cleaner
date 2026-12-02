@@ -1867,6 +1867,8 @@
     previousTab: () => send({ type: "vimscope:previous_tab" }),
     tabHistoryBack: (n) => tabHistory(-1, n),
     tabHistoryForward: (n) => tabHistory(1, n),
+    moveTabLeft: (n) => send({ type: "vimscope:shift_tab", offset: -n }),
+    moveTabRight: (n) => send({ type: "vimscope:shift_tab", offset: n }),
     newTab: () => send({ type: "vimscope:new_tab" }),
     duplicateTab: () => send({ type: "vimscope:duplicate_tab" }),
     closeTab: (n) => send({ type: "vimscope:close_current_tab", count: n }),

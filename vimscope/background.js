@@ -1704,6 +1704,7 @@ const IN_ORDER = new Set([
   "vimscope:create_tab",
   "vimscope:update_tab_url",
   "vimscope:move_tab",
+  "vimscope:shift_tab",
   "vimscope:bookmark_session",
   "vimscope:open_in_new_window",
   "vimscope:undo",
@@ -1986,6 +1987,20 @@ async function handleMessage(message, sender) {
     }
     // ^ — the tab this window had active before this one, from the same
     // per-window activation log tabs mode's o/O walks (TAB_HISTORY_KEY).
+    // << / >>: round the ends (past the last is first) unless that's turned
+    // off (vimscopeMoveTabWrap), among the pinned tabs or the rest,
+    // whichever it's one of.
+    case "vimscope:shift_tab": {
+      if (!sender.tab) return { ok: false };
+      const tab = await chrome.tabs.get(sender.tab.id);
+      const row = (await chrome.tabs.query({ windowId: tab.windowId, pinned: tab.pinned })).map((t) => t.index);
+      const start = Math.min(...row);
+      const to = tab.index - start + (Math.trunc(Number(message.offset)) || 0);
+      const { vimscopeMoveTabWrap: wrap } = await chrome.storage.local.get("vimscopeMoveTabWrap");
+      const index = start + (wrap === false ? Math.max(0, Math.min(row.length - 1, to)) : ((to % row.length) + row.length) % row.length);
+      if (index !== tab.index) await chrome.tabs.move(tab.id, { index });
+      return { ok: true };
+    }
     case "vimscope:tab_history": {
       if (!sender.tab) return { ok: false };
       return { ok: await stepTabHistory(sender.tab, message.dir < 0 ? -1 : 1, Number(message.count) || 1) };

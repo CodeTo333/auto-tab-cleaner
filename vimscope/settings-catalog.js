@@ -267,6 +267,7 @@
       }
     },
     { id: "bareTabJumps", type: "bool", key: "vimscopePageNavBareTabJumps", def: true, label: "Bare 0 / $ also go to the first / last tab" },
+    { id: "moveTabWrap", type: "bool", key: "vimscopeMoveTabWrap", def: true, label: "<< / >> go round the ends (past the last tab is the first)" },
     { id: "visualScrolloff", type: "number", key: "vimscopeVisualScrolloff", def: 0, min: 0, max: 999, label: "Visual mode scrolloff (lines; 999 keeps the line centred)" },
     { id: "textLineNumbers", type: "choice", key: "vimscopeTextLineNumbers", def: "off", options: LINE_NUMBER_CHOICES, label: "Line numbers in a comment's cursor / visual mode" },
     { id: "findAcrossLines", type: "bool", key: "vimscopeTextFindAcrossLines", def: false, label: "There, f / t / F / T go on to the next lines" },
