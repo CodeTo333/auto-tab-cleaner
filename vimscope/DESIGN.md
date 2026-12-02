@@ -1171,4 +1171,6 @@ User presses hotkey
 - **x fills the paste buffer; Enter with cut tabs; backwards find (2026-12-01, at request).**
   - Tabs mode `x` / `D`: `closedBuffer` ({before, after, activeId}) holds what was closed and `p` / `P` open it again (`pasteClosed()`, as often as pressed). It's apart from `buffer`, so an earlier dd's tabs still close on leaving, and newer than it until the next dd or yy. With your own tab among them, that one is the pending cut as before and p keeps it, the others going back around it. Bookmarks mode `x` / `D` load the cut buffer as dd does.
   - `Enter` / `l` on a tab with others cut (V … dd): `finalize_pending_close` and `activate_tab` carry `closeTabIds`, closed by the background with the switch, one undo for all. Before, with the launch tab among them, its page was closed first and never got to close the rest; and a cut tab you went to could be closed after. The tab you go to stays, cut or not.
+  - `\` (`findBack`): `s` backwards. Starts at the last match above the bottom of the screen; `n` goes on up and `N` down (`find.backward`). First on `>`, which had to wait for a possible `>>`; moved to an unused key at request so nothing waits.
+  - Tests (real extension, real keys): 25.
 

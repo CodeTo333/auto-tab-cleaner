@@ -1441,6 +1441,18 @@
     return lo < ranges.length ? lo : 0;
   }
 
+  // Backwards: the last match whose top is above the bottom of the viewport.
+  function lastMatchInView(ranges) {
+    let lo = 0;
+    let hi = ranges.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ranges[mid].getBoundingClientRect().top < innerHeight) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 ? lo - 1 : Math.max(0, ranges.length - 1);
+  }
+
   function paintFind() {
     if (findCount) findCount.textContent = find && find.ranges.length ? `${find.index + 1}/${find.ranges.length}` : find && find.query ? "0/0" : "";
     if (!highlightsSupported()) return;
@@ -1486,13 +1498,13 @@
   // the viewport, so the page doesn't jump back to the top.
   function runFind(query) {
     if (!query) {
-      find = { query: "", ranges: [], index: 0 };
+      find = { query: "", ranges: [], index: 0, backward: findBackward };
       paintFind();
       return;
     }
     const ranges = collectFindRanges(query);
-    const index = firstMatchInView(ranges);
-    find = { query, ranges, index };
+    const index = findBackward ? lastMatchInView(ranges) : firstMatchInView(ranges);
+    find = { query, ranges, index, backward: findBackward };
     paintFind();
     if (ranges.length) scrollToRange(ranges[index]);
   }
@@ -1505,10 +1517,14 @@
     selection.addRange(range.cloneRange());
   }
 
-  function startFind() {
+  // backward (\): from the bottom of what's on screen, up. n then goes on
+  // up and N down, as vim's ? search.
+  let findBackward = false;
+  function startFind(backward = false) {
     ensureFindBar();
     promptSubmit = null;
-    findPrefix.textContent = "find:";
+    findBackward = backward;
+    findPrefix.textContent = backward ? "find back:" : "find:";
     findHost.style.display = "block";
     findBarOpen = true;
     findInput.value = "";
@@ -1611,6 +1627,7 @@
       showHud(`No find query — press ${bindingOf("find")} to find`);
       return;
     }
+    if (find.backward) direction = -direction;
     // The page changed underneath (matches removed or re-rendered): look
     // again before stepping.
     if (!find.ranges.length || find.ranges.some((r) => !r.startContainer.isConnected)) {
@@ -1888,6 +1905,7 @@
     openClipboard: () => openClipboard(false),
     openClipboardNewTab: () => openClipboard(true),
     find: () => startFind(),
+    findBack: () => startFind(true),
     findNext: (n) => stepFind(1, n),
     findPrev: (n) => stepFind(-1, n),
     visualMode: () => startVisual(false),
