@@ -1716,7 +1716,7 @@ const IN_ORDER_MAX_MS = 5000;
 let inOrderChain = Promise.resolve();
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   let run;
-  if (IN_ORDER.has(message?.type)) {
+  if (IN_ORDER.has(message?.type) || message?.closeTabIds?.length) {
     run = inOrderChain.then(() => handleMessage(message, sender));
     const capped = Promise.race([run, new Promise((resolve) => setTimeout(resolve, IN_ORDER_MAX_MS))]);
     inOrderChain = capped.catch(() => {});
@@ -2296,6 +2296,7 @@ async function handleMessage(message, sender) {
     case "vimscope:activate_tab": {
       await chrome.tabs.update(message.tabId, { active: true });
       await chrome.windows.update(message.windowId, { focused: true });
+      if (message.closeTabIds?.length) await handleMessage({ type: "vimscope:close_tabs", tabIds: message.closeTabIds }, sender);
       if (message.reopen) await reopenPicker(message.mode, message.displayType);
       return { ok: true };
     }
@@ -2367,18 +2368,9 @@ async function handleMessage(message, sender) {
         // self-toggling in that case.
         forceReopen = true;
       }
-      const closingTab = await chrome.tabs.get(message.closeTabId);
-      await chrome.tabs.remove(message.closeTabId);
-      await recordAction({
-        type: "materialize_tab",
-        tab: {
-          url: closingTab.url,
-          title: closingTab.title,
-          index: closingTab.index,
-          pinned: closingTab.pinned,
-          windowId: closingTab.windowId
-        }
-      });
+      // With it, the rest of the cut tabs (closeTabIds): the picker can't
+      // close them itself once its own page has gone. One undo for all.
+      await handleMessage({ type: "vimscope:close_tabs", tabIds: [message.closeTabId, ...(message.closeTabIds || [])] }, sender);
       // startInInsert only for the empty-list-fallback path (forceReopen):
       // landing on a fresh blank tab, the user almost always wants to type
       // a URL immediately rather than stare at a single-row list first, so

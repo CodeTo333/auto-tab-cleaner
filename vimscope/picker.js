@@ -6718,6 +6718,17 @@ window.VimscopePicker = (function () {
         return;
       }
 
+      // The cut tabs still in the buffer, but this one and (skip) the one
+      // the message closes itself: they close along with the switch, in the
+      // background, in one go. This page may be one of them, or be gone
+      // before it could ask. A cut tab you go to is kept.
+      const takeCut = (skip) => {
+        if (buffer?.kind !== "cut" || buffer.pasted) return [];
+        const ids = buffer.items.map((i) => i.tabId).filter((id) => id !== target.id && id !== skip);
+        buffer = null;
+        return ids;
+      };
+
       // A pending-close tab can only ever be resolved by picking a
       // replacement from its OWN window (launchWindowId) — the whole
       // point is that a window always needs exactly one active tab
@@ -6747,6 +6758,7 @@ window.VimscopePicker = (function () {
               {
                 type: "vimscope:finalize_pending_close",
                 closeTabId: closingId,
+                closeTabIds: takeCut(closingId),
                 windowId: launchWindowId,
                 replacementTabId: null,
                 reopen: keepOpenAfterActivate,
@@ -6755,7 +6767,6 @@ window.VimscopePicker = (function () {
               },
               () => {
                 pendingCloseTabId = null;
-                removeFromBuffer(closingId);
                 finalizeAndClose();
               }
             );
@@ -6772,6 +6783,7 @@ window.VimscopePicker = (function () {
           {
             type: "vimscope:finalize_pending_close",
             closeTabId: closingId,
+            closeTabIds: takeCut(closingId),
             windowId: launchWindowId,
             replacementTabId: target.id,
             reopen: keepOpenAfterActivate,
@@ -6780,7 +6792,6 @@ window.VimscopePicker = (function () {
           },
           () => {
             pendingCloseTabId = null;
-            removeFromBuffer(closingId);
             finalizeAndClose();
           }
         );
@@ -6792,15 +6803,12 @@ window.VimscopePicker = (function () {
           type: "vimscope:activate_tab",
           tabId: target.id,
           windowId: target.windowId,
+          closeTabIds: takeCut(),
           reopen: keepOpenAfterActivate,
           mode,
           displayType
         },
-        () => {
-          // Navigated TO a tab that was sitting in the cut buffer — keep it, don't delete it.
-          if (buffer?.kind === "cut") removeFromBuffer(target.id);
-          finalizeAndClose();
-        }
+        () => finalizeAndClose()
       );
     }
 
