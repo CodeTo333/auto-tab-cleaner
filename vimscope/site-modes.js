@@ -62,10 +62,13 @@
 
   // Best guesses at each site's markup as of late 2026 — sites change
   // theirs, so these are ordinary modes you can edit or delete.
+  // The tutorial's practice video page, wherever it's hosted: built like
+  // YouTube's comments, so the same mode works on it.
+  const PRACTICE_PAGE = "*/*vimscope-watch.html";
   const PRESETS = [
     {
       name: "youtube comments",
-      sites: "youtube.com/watch\nyoutube.com/shorts\nyoutube.com/post",
+      sites: "youtube.com/watch\nyoutube.com/shorts\nyoutube.com/post\n" + PRACTICE_PAGE,
       key: "c",
       items: "ytd-comment-view-model, ytd-comment-renderer",
       label: "#author-text, #content-text",
@@ -141,6 +144,9 @@
     const preset = PRESETS.find((p) => p.name === m.name);
     if (!preset) return m;
     const out = { ...m };
+    if (m.name === "youtube comments" && typeof m.sites === "string" && m.sites.includes("youtube.com/watch") && !m.sites.includes(PRACTICE_PAGE)) {
+      out.sites = m.sites.replace(/\s*$/, "\n") + PRACTICE_PAGE;
+    }
     if (m.name === "reddit comments" && OLD_REDDIT_ITEMS.includes(m.items)) out.items = preset.items;
     // No thread set (an older saved copy, or one saved blank): the preset's.
     if (!m.thread && preset.thread) out.thread = preset.thread;
