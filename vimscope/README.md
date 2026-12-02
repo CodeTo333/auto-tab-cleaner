@@ -537,6 +537,15 @@ Asked for on 2026-11-29. Nothing here is built yet. The goal: `Ctrl+[` does what
 - **Details:** on layouts where `[` needs AltGr, go by the physical key; recording a key in the `?` panel should still be able to record it; a setting to turn it off.
 - Goes well with swapping Ctrl and Caps Lock, which the tutorial recommends.
 
+## Later: windows that come back on the tab you were on
+
+Asked for on 2026-11-30. Nothing here is built yet. The goal: bookmarking windows (`B` across windows, `b`, `Ctrl+B`, `ZZ`, `ZX`) also remembers which tab you were on in each, so `W` / `Z` bring every window back on that tab, right where you left off.
+
+- **Where to keep it:** a bookmark only has a title and an address. The choices are a mark in the window folder's title ("Window 2 — Research (on 3)"), which survives backups, moves between computers and can be seen and edited, but goes stale if the bookmarks are reordered; or the bookmark's own id in vimscope's storage, which follows it around but is lost on another computer. The first bookmark in the folder could also simply be the one you were on, which loses the order.
+- **Opening:** that tab is the window's active one and loads for real. The rest follow the bulk-open strategy (today it's always the first).
+- **The window in front:** which of the windows you were in, too. Today it's Window 1.
+- **While there:** pinned tabs could come back pinned, and the place on the page could be kept (marks already do this).
+
 ## Later: the `:` command line reaching other extensions and DevTools
 
 Notes for later, from a discussion on 2026-11-22. Nothing here is built yet. The goal: `:` commands that use another extension's features (say `:color-picker` for a color-dropper extension) or open DevTools (`:console`, `:selection-tool` for picking an element). Here is what Chrome allows, what doesn't work, and the routes that do.
