@@ -594,3 +594,30 @@ Notes for this route:
 2. **`:selection-tool` as vimscope's own picker.** No banner and no install; reuses the `e` list's highlighting.
 3. **The native-messaging helper** (`os-key`, `:console`, real `:selection-tool`, other extensions' shortcuts). The most powerful, but it needs an install step, a fixed allowed key list, and X11.
 4. **`chrome.debugger`.** Only if real DevTools-protocol element picking is wanted without the helper, and the banner is acceptable.
+
+## Later: previews of the tab under the cursor in tabs mode
+
+Asked for on 2026-12-06. Nothing here is built yet. The goal: as the cursor moves onto a row in tabs mode, a picture of that tab's page shows next to the list, so you can tell similar tabs apart without opening them.
+
+**How:** most likely by taking screenshots of tabs. The background takes a small screenshot of a tab with `chrome.tabs.captureVisibleTab` while you're on it, keeps it, and tabs mode shows the one for the row under the cursor.
+
+**Chrome Web Store:** this should be allowed. `captureVisibleTab` needs access to the page, which Vimscope already has (`<all_urls>` in `host_permissions`), so no new permission is asked for and nothing new shows when you install or update. Extensions that screenshot tabs are allowed on the store, as long as:
+
+- the feature fits what Vimscope says it's for (tab management, which previews do);
+- the store listing's privacy section and the privacy policy say that screenshots of pages are taken, that they stay on your computer, and that they're never sent anywhere;
+- they really are never sent anywhere (not to the GitHub backup either), and they're used for nothing but the previews.
+
+The `chrome.debugger` way (below) would be harder: that permission gets a closer review and a warning when you install, so it's best avoided.
+
+Problems we expect:
+
+- **The browser's own hover preview can't be reused.** Chrome and Brave show a picture when you hover a tab in the tab strip (the "hover card"), but extensions can't trigger it, read its picture or show it somewhere else. There's no API for it, so Vimscope has to make its own pictures.
+- **Only the tab you're looking at can be photographed.** `chrome.tabs.captureVisibleTab` takes a picture of the active tab in a window, and nothing else. So the likely plan is to take a picture of each tab while you're on it (when you switch tabs or after it loads), keep it, and show that picture later. A tab you've never looked at since the browser started has no picture.
+- **Pictures go out of date.** A preview shows the page as it was the last time you were on it, not as it is now. Rows should probably show how old the picture is.
+- **Some tabs can't have pictures at all.** Discarded tabs and Vimscope's `lazy.html` placeholder tabs (including cached tabs) aren't drawn, so there's nothing to photograph. Browser pages (`chrome://`, `brave://`), the Web Store and other extensions' pages refuse to be captured. They'd need a fallback: the title, address and icon bigger, or a short bit of the page's text for loaded tabs.
+- **Limits on how often.** The browser only allows about two `captureVisibleTab` calls a second, so pictures have to be taken when you've stopped on a tab, not on every switch while you're moving through them.
+- **The other way in has a banner.** `chrome.debugger` can screenshot a tab that isn't showing, but while it's attached the browser shows a "Vimscope started debugging this browser" bar. Background tabs may also not be drawn even then. The same trade-off as in the DevTools section above.
+- **Memory.** A picture for each of hundreds of tabs is a lot. Keep them small (a few hundred pixels wide, JPEG), keep only the newest few hundred, and drop a tab's picture when it closes.
+- **Privacy.** The pictures can show bank pages, email and so on. Keep them in memory or `chrome.storage.session` only, never in `chrome.storage.local`, settings files, configs or the GitHub backup. Pages in incognito windows shouldn't be photographed at all unless Vimscope is allowed there and you turn it on.
+- **Room on screen.** Tabs mode needs space for the picture next to the list without hiding the rows. On a narrow window it may have to go above or below, or be turned off. This should be a setting, off or on, like the other tabs mode settings.
+- **Speed.** Holding `j` moves through rows fast. The picture should only change once the cursor stops for a moment (say 100 ms), so drawing them doesn't slow moving down.
