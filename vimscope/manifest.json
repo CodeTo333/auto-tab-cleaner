@@ -47,7 +47,7 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "settings-catalog.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "download-list.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "page-sections.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"],
+      "js": ["ctrl-bracket.js", "custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "settings-catalog.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "download-list.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "page-sections.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"],
       "run_at": "document_start"
     }
   ],

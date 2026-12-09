@@ -528,13 +528,13 @@ Asked for on 2026-11-29. Nothing here is built yet. The goal: a key, pressed on 
 - **Media:** images and GIFs come from the HTML (lazy ones need their real address put in). A video player is a still with its size and place kept, and pressing it loads the real one.
 - **First step:** measure. Time a handful of sites normally, with third-party scripts blocked, and with no JavaScript at all, to see which route earns its keep.
 
-## Later: `Ctrl+[` as Escape
+## `Ctrl+[` as Escape
 
-Asked for on 2026-11-29. Nothing here is built yet. The goal: `Ctrl+[` does whatever `Esc` does, in every menu and mode, as in vim.
+Asked for on 2026-11-29, built on 2026-12-02. `Ctrl+[` does whatever `Esc` does, in every menu and mode, as in vim: both pickers and their searches, the `?` panel, hints, find, comment mode, the media menu, marks, timestamps, the `:` lines, and leaving a text box.
 
-- **Where:** Escape is handled in many places (both pickers, the `?` panel, `e`, hints, marks, timestamps, comment mode, the media menu, find, the `:` lines, insert mode, text boxes). Turning `Ctrl+[` into Escape once, where keys first arrive in global-hotkeys.js, covers those on a page. Vimscope's own pages (new tab, popup, settings) need it too.
-- **Text boxes:** it has to leave a box as Escape does, "Escape always leaves" included. A site sees a made-up Escape, which a few ignore.
-- **Details:** on layouts where `[` needs AltGr, go by the physical key; recording a key in the `?` panel should still be able to record it; a setting to turn it off.
+- **How:** `ctrl-bracket.js` loads before every other Vimscope script (first content script, and first on Vimscope's own pages: new tab, popup, settings, key bindings, recently deleted). It catches the key first and makes the event read as Escape to Vimscope's listeners only. The web page itself still sees a plain `Ctrl+[`.
+- **Layouts:** it goes by the `[` key or the physical key next to `P` (`BracketLeft`), so layouts where `[` needs AltGr work too.
+- **Not done:** a setting to turn it off, and recording `Ctrl+[` itself as a key in the `?` panel (it reads as Esc there, which cancels recording).
 - Goes well with swapping Ctrl and Caps Lock, which the tutorial recommends.
 
 ## Later: windows that come back on the tab you were on
