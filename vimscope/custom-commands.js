@@ -66,6 +66,7 @@
     { group: "Bookmarks", name: "bookmark-all-windows", args: "", help: "Bookmark every tab in every window (like Ctrl+B)" },
     { group: "Bookmarks", name: "save-and-restart", args: "", help: "Bookmark this window's tabs, close it, open a fresh one (like ZZ)" },
     { group: "Bookmarks", name: "save-and-close", args: "", help: "Bookmark this window's tabs, then close it (like ZX)" },
+    { group: "Settings", name: "config", args: "[config]", help: "Switch to another config (a whole set of settings and keys): kotus-defaults, vimscope-defaults, my-config, or one of your own (Options → Configs). No name: says which one is in use" },
     { group: "Settings", name: "set", args: "<setting> [value]", help: "Change a vimscope setting: on / off / toggle, one of its choices, a number or a colour (set escape-always-leaves on, set marks-line-numbers relative); no value flips it or steps to its next choice" },
     { group: "Page", name: "send-site-key", args: "<keys>", help: "Send keys to the page itself, as if typed there: <Esc>, <Enter>, <Tab>, <C-a> (Ctrl+A), <S-Tab>, or a letter, Shift+N… — several in a row too" },
     { group: "Page", name: "press-key", args: "<keys>", help: "Send keys to the page itself, as if typed there — a site's own shortcut vimscope has taken (press-key c: YouTube's captions). Shift+N, Ctrl+ArrowLeft, Space, Enter… several in a row too" },
@@ -369,6 +370,7 @@
     "[tabs]": "optional: tab numbers — 3, -1 for the last, a range like 2-5; none: this tab (or tabs mode's selection)",
     "<keys>": "keys to send: <Esc>, <C-a>, c, Shift+N, Ctrl+ArrowLeft, Space, Enter… (several, space-separated)",
     "<setting> [value]": "a setting, then on / off / toggle or one of its choices",
+    "[config]": "a config: kotus-defaults, vimscope-defaults, my-config, or one of yours",
     "<ms>": "milliseconds to wait (up to 10000)"
   };
   // Ranked against what's typed, as names are.
@@ -380,6 +382,28 @@
       .map((x) => ({ name: x.c.name, detail: x.c.detail || "", kind }));
   }
 
+  // The configs for :config's Tab list, from storage (configs.js's
+  // vimscopeConfigs), so completing needs no round trip. slug: the name
+  // as typed ("Kotu's Defaults" → kotus-defaults).
+  const configSlug = (name) => String(name).toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  let configState = null;
+  try {
+    const load = (v) => (configState = v || {});
+    chrome.storage.local.get("vimscopeConfigs").then((r) => load(r.vimscopeConfigs), () => {});
+    chrome.storage.onChanged.addListener((ch, area) => area === "local" && ch.vimscopeConfigs && load(ch.vimscopeConfigs.newValue));
+  } catch (err) {}
+  function configList() {
+    const st = configState || {};
+    const active = st.active || "mine";
+    const rows = [
+      { id: "kotu", name: "Kotu's Defaults", label: "recommended" },
+      { id: "default", name: "Vimscope defaults", label: "" },
+      { id: "mine", name: "My config", label: "" },
+      ...(Array.isArray(st.named) ? st.named : []).map((c) => ({ id: c.id, name: c.name, label: c.label || "" }))
+    ];
+    return rows.map((c) => ({ ...c, slug: configSlug(c.name), active: c.id === active }));
+  }
+
   function argCompletions(segment, offset) {
     const m = /^(\S+)(\s+)(.*)$/s.exec(segment);
     const step = m && STEPS.find((x) => x.name === m[1]);
@@ -387,6 +411,13 @@
     const argsText = m[3];
     const argStart = offset + m[1].length + m[2].length;
     const VS = globalThis.VimscopeSettings;
+    // config: the configs, yours and the built-in ones (configList, kept
+    // from storage), the one in use marked.
+    if (step.name === "config") {
+      if (/\s/.test(argsText.trim())) return { start: offset + segment.length, items: [] };
+      const list = configList().map((c) => ({ name: c.slug, detail: (c.active ? "in use · " : "") + c.name + (c.label ? " — " + c.label : "") }));
+      return { start: argStart, items: rankChoices(argsText.trim(), list) };
+    }
     // set: the setting, then its value.
     if (step.name === "set" && VS) {
       const sm = /^(\S*)(?:(\s+)(.*))?$/s.exec(argsText);
@@ -705,6 +736,7 @@
     load,
     nameError,
     resolveLine,
+    configSlug,
     completions,
     matchRank,
     createCompleter,

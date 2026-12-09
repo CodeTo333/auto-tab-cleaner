@@ -208,7 +208,10 @@
   function isEditable(el) {
     if (!el) return false;
     const tag = el.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    // Not a checkbox, radio or button: nothing's typed there, and a box
+    // ticked with f (which leaves it focused) used to stop every key.
+    if (tag === "INPUT") return !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/i.test(el.type || "");
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
     if (el.isContentEditable) return true;
     return false;
   }

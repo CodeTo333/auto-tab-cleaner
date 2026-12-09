@@ -108,6 +108,24 @@
     button:hover {
       background: #45475a;
     }
+    /* Configs */
+    #configs { margin: 14px 0 18px; padding: 12px 14px; border: 1px solid #45475a; border-radius: 8px; background: #181825; }
+    #configs h2 { margin: 0 0 4px; font-size: 16px; }
+    #config-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; }
+    #config-select { font: inherit; color: #cdd6f4; background: #313244; border: 1px solid #45475a; border-radius: 4px; padding: 3px 6px; min-width: 16em; }
+    #config-badges .badge { font-size: 0.75em; font-weight: bold; padding: 0 6px; border-radius: 4px; background: #45475a; margin-right: 4px; }
+    #config-badges .badge.rec { background: #f9e2af; color: #11111b; }
+    #config-badges .badge.on { background: #a6e3a1; color: #11111b; }
+    #config-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    #brand-box.locked { opacity: 0.55; }
+    #brand-box:not(.locked) .lock { display: none; }
+    #brand-box h3 { margin: 18px 0 4px; }
+    #supporter-show-card-row.locked { opacity: 0.55; }
+    #supporter-show-card-row:not(.locked) .lock { display: none; }
+    #brand-fx .row > span:first-child { width: 15em; flex: none; }
+    #brand-fx .row input[type="range"] { flex: 1; max-width: 18em; }
+    #brand-fx .row output { width: 3.5em; text-align: right; }
+    #brand-fx .row button { padding: 0 6px; }
     #supporter-always-hide-row.locked {
       opacity: 0.5;
       cursor: not-allowed;
@@ -275,6 +293,24 @@
     Import reads a <code>vimscope-config.json</code> (saved here, or from your GitHub backup) and overwrites your
     settings and keybindings with what it has.
   </p>
+
+  <section id="configs">
+    <h2>Configs</h2>
+    <p class="hint" style="margin-left: 0">
+      Whole sets of settings and keybindings to switch between. What you change saves into the one in use; on a built-in
+      one it becomes a new config of yours ("… (edited)"), so nothing is lost. The GitHub backup and supporter key aren't
+      part of any config.
+    </p>
+    <div id="config-pick">
+      <select id="config-select" aria-label="Config"></select>
+      <span id="config-badges"></span>
+      <span id="config-actions"></span>
+    </div>
+    <p id="config-label" class="hint" style="margin-left: 0"></p>
+    <button type="button" id="config-save-as">Save the settings in use as a new config…</button>
+    <span class="status" id="config-status"></span>
+    <p class="hint" style="margin-left: 0">From anywhere: <code>:config</code> and Tab lists them; <code>:config kotus-defaults</code> switches.</p>
+  </section>
 
   <label>
     <input type="checkbox" id="keep-open" />
@@ -1522,8 +1558,29 @@
   <script src="ctrl-bracket.js"></script><script src="page-nav-keymap.js"></script>
   <script src="picker-keymap.js"></script>
   <script src="github-sync.js"></script>
+  <script src="options-configs.js"></script>
   <script src="options.js"></script>
   <script src="options-github.js"></script>
   <script src="supporter.js" data-settings></script>
+  <!-- Vimscope's page keys here too, as on any website (j k d u gg G, f to
+       tick a box or open a section, and the rest): the same scripts the
+       manifest puts on web pages, which can't reach extension pages. -->
+  <script src="custom-commands.js"></script>
+  <script src="picker.js"></script>
+  <script src="overlay.js"></script>
+  <script src="site-match.js"></script>
+  <script src="settings-catalog.js"></script>
+  <script src="keys-panel.js"></script>
+  <script src="vomnibar.js"></script>
+  <script src="page-elements.js"></script>
+  <script src="download-list.js"></script>
+  <script src="site-modes.js"></script>
+  <script src="media-menu.js"></script>
+  <script src="marks-list.js"></script>
+  <script src="video-stamps.js"></script>
+  <script src="page-sections.js"></script>
+  <script src="text-cursor.js"></script>
+  <script src="page-nav.js"></script>
+  <script src="global-hotkeys.js"></script>
 </body>
 </html>

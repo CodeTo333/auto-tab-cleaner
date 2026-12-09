@@ -632,3 +632,40 @@ Problems we expect:
 
 Checked on 2026-12-03: open a big folder and press `o` straight away, and tabs mode does add the rest of the tabs as they're made; it just looked stuck at first. It used to wait until the tabs stopped changing (which could be seconds); now it catches up every 500 ms while they're coming. That's a setting: Options → **Tabs mode: refresh at most every (ms)**, or `vimscopeLiveRefreshMs` in the `?` settings list (100 to 10000).
 
+## Settings files and configs
+
+To get to the settings page from anywhere: `g o` on a page, or `:settings` (on a page, in tabs mode or in bookmarks mode). If it's already open, it goes to that tab. `g o` can be rebound on the keybindings page.
+
+### "Save settings to a file…" has everything
+
+Options → **Save settings to a file…** saves every setting and every keybinding to `vimscope-config.json`; **Import settings…** puts them back. The same file is what the GitHub backup commits and what a config holds.
+
+- **Keybindings:** all of them, every mode's every action (tabs, bookmarks, marks, stamps, the page keys), whether you changed it or not. A new key action is in the file as soon as it exists; nothing to add.
+- **Settings:** every key in `SETTING_KEYS` in `github-sync.js`, plus anything in the `?` panel's settings list (`settings-catalog.js`), which is added automatically.
+- **Never in the file:** the GitHub sign-in, the supporter key, and state that isn't a setting (undo history, marks, stamps, the tutor's progress).
+
+**Adding a setting?** Put its storage key in `SETTING_KEYS` in `github-sync.js` (or add it to `settings-catalog.js`, which covers it). Then run:
+
+```
+node tools/check-settings.js
+```
+
+It finds every storage key the settings pages use (options page, the `?` settings list, the keybindings page) and fails, naming them, if one isn't in the file. A key that isn't a setting goes in its `NOT_SETTINGS` list instead.
+
+### Configs
+
+Whole sets of settings and keybindings to switch between: Options → **Configs** (a dropdown), or `:config` from anywhere.
+
+- **Kotu's Defaults** (built in, recommended): the settings Kotu uses. The suggested way to start: use it, then change whichever settings and keys you'd like; your changes become your own config ("Kotu's Defaults (edited)") and the original stays as it is. It's the file `kotu-defaults.json`; edit it, or replace it with a "Save settings to a file…" export, to change what it has.
+- **Vimscope defaults** (built in): every setting and key as Vimscope comes.
+- **My config:** your own; what you had before using configs.
+- **Your named ones:** as many as you like. "Save the settings in use as a new config…" makes one, with a name and a description; pick it in the dropdown to rename, re-describe or delete it.
+
+What you change (on the options page, in the `?` panel, by `:set` or an import) saves into the config in use. On a built-in one it becomes a new config of yours, "Kotu's Defaults (edited)", so nothing is lost. Switching saves the settings in use into the one you're leaving first. The GitHub backup and supporter key are never part of a config.
+
+`:config` says which is in use; `:config ` then Tab lists them all (`kotus-defaults`, `vimscope-defaults`, `my-config`, yours, named in lowercase with dashes); `:config kotus-defaults` switches. The start of a name is enough (`:config kotu`).
+
+### Keys on the settings pages
+
+The options page and the keybindings page have Vimscope's page keys, as on any website: `j` `k` `d` `u` `gg` `G` to move, `f` to tick a box, press a button, open a dropdown or follow a link, and the rest of your page keys. On the keybindings page, `f` onto a key box starts recording it, and while a box has focus your keys go to it, not to Vimscope. (Content scripts can't reach extension pages, so these pages load the same scripts themselves.)
+

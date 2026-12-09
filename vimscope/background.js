@@ -13,6 +13,8 @@ importScripts("settings-catalog.js");
 importScripts("picker-keymap.js");
 importScripts("page-nav-keymap.js");
 importScripts("github-sync.js");
+// configs.js: whole sets of settings to switch between (Options → Configs).
+importScripts("configs.js");
 importScripts("supporter.js");
 
 const PICKER_WIDTH = 760;
@@ -1775,6 +1777,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 async function handleMessage(message, sender) {
   switch (message?.type) {
+    // Options → Configs (configs.js). Only from Vimscope's own pages.
+    case "vimscope:configs": {
+      if (!sender || !String(sender.url || "").startsWith(chrome.runtime.getURL(""))) return { ok: false, error: "only from Vimscope's own pages" };
+      return globalThis.VimscopeConfigs.handle(message);
+    }
+
     // Experimental (branch: vimscope-content-script-experiment): fired by
     // global-hotkeys.js's persistent bare "/" and "o" listener. Resolves
     // the tab/window straight from the message sender — this is the exact
@@ -3352,6 +3360,26 @@ async function runStep(step, ctx) {
       }
       return;
     }
+    case "config": {
+      // :config [name] — Options → Configs from anywhere (configs.js).
+      const CF = globalThis.VimscopeConfigs;
+      const r = await CF.handle({ op: "list" });
+      if (!a) {
+        ctx.notes.push(`Config in use: ${r.configs.find((c) => c.active).name}`);
+        return;
+      }
+      const want = CC.configSlug(a);
+      const c = r.configs.find((x) => CC.configSlug(x.name) === want) || r.configs.find((x) => CC.configSlug(x.name).startsWith(want));
+      if (!c) throw new Error(`no config "${a}" (Tab lists them)`);
+      if (c.active) {
+        ctx.notes.push(`${c.name} is already in use`);
+        return;
+      }
+      const u = await CF.handle({ op: "use", id: c.id });
+      if (!u.ok) throw new Error(u.error);
+      ctx.notes.push(`Config: ${c.name}`);
+      return;
+    }
     case "set": {
       // :set <setting> [value] — the same reading and writing as the
       // options page and the ? panel (settings-catalog.js).
@@ -3708,6 +3736,7 @@ async function openPopupWindow(mode, windowId, startInSearch, startInInsert, boo
 // GitHub backup schedules: alarms, on-change waits, catching up a missed
 // midnight.
 globalThis.VimscopeGithubSync?.initBackground();
+globalThis.VimscopeConfigs?.initBackground();
 
 // The saved supporter key (supporter.js; options page) checked again here,
 // at startup and whenever it changes: pages only read its stored tier, so

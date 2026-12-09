@@ -70,13 +70,23 @@
     "vimscopeFontMaxSize", "vimscopeSelectionColor", "vimscopeRelativeNumbers", "vimscopeFaviconSize", "vimscopeRelativeNumberColor", "vimscopeScrolloff",
     "vimscopeJumpHintPosition", "vimscopeJumpHintPercent", "vimscopeNtpOverrideEnabled",
     "vimscopeGlobalKeyTabs", "vimscopeGlobalKeySearch", "vimscopeGlobalKeyBookmarks", "vimscopeGlobalKeyBookmarkPage", "vimscopeGlobalKeyNewTab", "vimscopeGlobalKeyNewTabTabs", "vimscopeGlobalKeyNewTabSearch", "vimscopeGlobalKeyNewTabBookmarks", "vimscopeNewTabPosition",
-    "vimscopePageNavEnabled", "vimscopePageNavScrollStep", "vimscopePageNavSmoothScroll", "vimscopePageNavHintChars",
+    "vimscopePageNavEnabled", "vimscopePageNavScrollStep", "vimscopePageNavSmoothScroll", "vimscopePageNavHintChars", "vimscopeStickyHintChars", "vimscopeHintsHideWhileMoving", "vimscopeHintsHideSites", "vimscopeHintsReturnMs", "vimscopeMarksPreviewDefault", "vimscopeStickyShiftPick", "vimscopeHintShiftPick", "vimscopeHintStyle", "vimscopeHintModes", "vimscopeHintColor", "vimscopeHintColorNewTab", "vimscopeHintColorText", "vimscopeHintColorScroll",
     "vimscopePageNavBareTabJumps", "vimscopeVisualScrolloff", "vimscopeTextLineNumbers", "vimscopeTextFindAcrossLines",
     "vimscopeSiteList", "vimscopeSiteListRaw", "vimscopeSiteListMode",
     "vimscopeElementsDefaultDock", "vimscopeElementsRememberDock", "vimscopeElementsAutoFit", "vimscopeElementsPreviews", "vimscopeElementsKinds",
     "vimscopeSiteModes", "vimscopeCustomCommands", "vimscopeMediaMenuOrder", "vimscopeMediaMenuChoiceOrder",
+    // Added 2026-12-03 (they were missing, so files and configs skipped them):
+    "vimscopeLiveRefreshMs", "vimscopeMoveTabWrap", "vimscopeSkipPageTransitions", "vimscopePickerFirstDraw",
+    "vimscopeUndoCachedSitesOn", "vimscopeUndoCachedSites", "vimscopeUndoLoadLimitOn", "vimscopeUndoLoadLimit", "vimscopeUndoCursorToRestored",
     RETENTION_DAYS_KEY, SYNC_KEYS.config, SYNC_KEYS.bookmarks
   ];
+  // SETTING_KEYS, and whatever the ? panel's settings list has that isn't
+  // in it (where that's loaded): a setting added there is in the file even
+  // if it's forgotten here. tools/check-settings.js checks this list.
+  const settingKeys = () => {
+    const extra = (globalThis.VimscopeSettings && globalThis.VimscopeSettings.STORAGE_KEYS) || [];
+    return [...new Set([...SETTING_KEYS, ...extra.filter((k) => typeof k === "string" && k.startsWith("vimscope"))])];
+  };
   const PICKER_KEYMAP_KEY = "vimscopePickerKeymap";
   const PAGE_KEYMAP_KEY = "vimscopePageNavKeymap";
   const LEGACY_ALL_WINDOWS_KEY = "vimscopeAllWindowsToggleKey";
@@ -114,7 +124,7 @@
     }
     if (NK) keybindings.page = NK.resolveKeymap(all[PAGE_KEYMAP_KEY]);
     const settings = {};
-    for (const key of SETTING_KEYS) if (all[key] !== undefined) settings[key] = all[key];
+    for (const key of settingKeys()) if (all[key] !== undefined) settings[key] = all[key];
     const version = globalThis.chrome?.runtime?.getManifest?.()?.version || "";
     return { format: FORMAT, formatVersion: FORMAT_VERSION, vimscopeVersion: version, keybindings, settings: sortKeys(settings) };
   }
@@ -195,7 +205,7 @@
 
     const settings = file.settings && typeof file.settings === "object" ? file.settings : {};
     for (const [key, value] of Object.entries(settings)) {
-      if (!SETTING_KEYS.includes(key)) {
+      if (!settingKeys().includes(key)) {
         report.skipped.push(key);
         continue;
       }
@@ -662,6 +672,7 @@
     SCHEDULES,
     DEFAULT_SYNC,
     SETTING_KEYS,
+    settingKeys,
     CONFIG_FILE,
     syncOptions,
     scheduleDays,
