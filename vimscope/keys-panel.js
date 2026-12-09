@@ -931,10 +931,10 @@
         setTitle(set.title);
         helpEl.textContent =
           ui.set === "settings" || (cur && cur.set === "settings")
-            ? `j/k move · / search · Enter/l change · r default${ui.set === "settings" ? "" : ` · ${dot}`} · h other lists · q/Esc close`
+            ? `j/k move · / search · Enter/l change · r default · yy copy${ui.set === "settings" ? "" : ` · ${dot}`} · h other lists · q/Esc close`
             : set.record === "external"
               ? `j/k move · / search · Enter open the browser's shortcuts page · ${dot} · h other keys · q/Esc close`
-              : `j/k move · / search · Enter rebind · Backspace unbind · r reset · ${dot} · h other keys · q/Esc close`;
+              : `j/k move · / search · Enter rebind · Backspace unbind · r reset · yy copy · ${dot} · h other keys · q/Esc close`;
       }
       const loaded = all ? !!ui.allStates : !!ui.state;
       const shown = new Set(ui.visible);
@@ -1418,10 +1418,59 @@
       runMove(resolveMove(event));
     }
 
+    // yy: the row the cursor's on — what it does and its key (or a
+    // setting and its value) — to the clipboard, e.g. "Tabs mode · Close
+    // the tab: x". A lone y waits for the second.
+    async function copyRow() {
+      const entry = currentEntry();
+      if (!entry) {
+        ui.notice = "Nothing here to copy.";
+        return paint();
+      }
+      const label = entry.row.querySelector(".label").textContent.trim();
+      const keyText = entry.row.querySelector(".key").textContent.trim();
+      const value = keyText && keyText !== "…" ? keyText : "unbound";
+      const where = entry.set === "settings" ? "Setting" : SETS[entry.set] ? SETS[entry.set].title : "";
+      const text = `${where ? where + " · " : ""}${label}: ${value}`;
+      let copied = true;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        // Pages that refuse the clipboard API: the old way, from inside
+        // the key press.
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.style.cssText = "position:fixed;opacity:0";
+        document.documentElement.append(area);
+        area.select();
+        copied = document.execCommand("copy");
+        area.remove();
+      }
+      // A yellow flash on the row, as yy elsewhere.
+      entry.row.style.transition = "background 0.6s";
+      entry.row.style.background = "rgba(249,226,175,0.35)";
+      setTimeout(() => (entry.row.style.background = ""), 350);
+      ui.notice = copied ? `Copied: ${text}` : "Couldn't copy (the page blocks the clipboard).";
+      paint();
+    }
+
     function handleKey(event) {
       event.preventDefault();
       event.stopPropagation();
       if (ui.closed || ["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+      // yy (not while typing a search, a setting or recording a key).
+      if (ui.view !== "menu" && !ui.editing && !ui.searching && !ui.recording) {
+        const isY = event.key === "y" && !event.ctrlKey && !event.altKey && !event.metaKey;
+        if (isY && ui.yPending) {
+          ui.yPending = false;
+          return copyRow();
+        }
+        ui.yPending = isY;
+        if (isY) {
+          ui.notice = "y — y again copies this row (what it does and its key)";
+          return paint();
+        }
+      }
       if (ui.view === "menu") return handleMenuKey(event);
       if (ui.editing) return handleEditKey(event);
       if (ui.searching) return handleSearchKey(event);
