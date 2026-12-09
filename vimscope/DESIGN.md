@@ -1173,4 +1173,4 @@ User presses hotkey
   - `Enter` / `l` on a tab with others cut (V … dd): `finalize_pending_close` and `activate_tab` carry `closeTabIds`, closed by the background with the switch, one undo for all. Before, with the launch tab among them, its page was closed first and never got to close the rest; and a cut tab you went to could be closed after. The tab you go to stays, cut or not.
   - `\` (`findBack`): `s` backwards. Starts at the last match above the bottom of the screen; `n` goes on up and `N` down (`find.backward`). First on `>`, which had to wait for a possible `>>`; moved to an unused key at request so nothing waits.
   - Tests (real extension, real keys): 25.
-
+- **Logo (2026-12-01, at request).** The top-left of the six in Kotu's `~/Downloads/vimscopeLogos/525d1bc1-….png`: the crosshair V. Cut from the sheet at its tile's edges (109,69)–(515,462), the corners made transparent (radius 86, the tile's own), centred on a square, and saved as `images/icon16/32/48/128.png` (manifest `icons` and `action.default_icon`) plus `images/logo-512.png` for the web. The sheet itself isn't in the repo.
