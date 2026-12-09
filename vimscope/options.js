@@ -96,6 +96,9 @@ const fontSizeConstantCheckbox = document.getElementById("font-size-constant");
 const fontSizeLegacyCheckbox = document.getElementById("font-size-legacy");
 const cursorStartCheckbox = document.getElementById("cursor-start-active");
 const scrolloffInput = document.getElementById("scrolloff");
+const LIVE_REFRESH_KEY = "vimscopeLiveRefreshMs";
+const DEFAULT_LIVE_REFRESH_MS = 500;
+const liveRefreshInput = document.getElementById("live-refresh-ms");
 const undoCapInput = document.getElementById("undo-cap");
 const bulkOpenConfirmThresholdInput = document.getElementById("bulk-open-confirm-threshold");
 const tabHistoryLimitInput = document.getElementById("tab-history-limit");
@@ -124,6 +127,7 @@ chrome.storage.local
     FONT_LEGACY_KEY,
     CURSOR_START_KEY,
     SCROLLOFF_KEY,
+    LIVE_REFRESH_KEY,
     UNDO_CAP_KEY,
     BULK_OPEN_CONFIRM_THRESHOLD_KEY,
     TAB_HISTORY_LIMIT_KEY,
@@ -159,6 +163,7 @@ chrome.storage.local
       Number.isFinite(result[SCROLLOFF_KEY]) && result[SCROLLOFF_KEY] >= 0
         ? result[SCROLLOFF_KEY]
         : DEFAULT_SCROLLOFF;
+    liveRefreshInput.value = Number.isFinite(result[LIVE_REFRESH_KEY]) ? result[LIVE_REFRESH_KEY] : DEFAULT_LIVE_REFRESH_MS;
     undoCapInput.value = Number.isFinite(result[UNDO_CAP_KEY]) ? result[UNDO_CAP_KEY] : DEFAULT_UNDO_CAP;
     bulkOpenConfirmThresholdInput.value = Number.isFinite(result[BULK_OPEN_CONFIRM_THRESHOLD_KEY])
       ? result[BULK_OPEN_CONFIRM_THRESHOLD_KEY]
@@ -400,6 +405,13 @@ undoCapInput.addEventListener("change", () => {
     undoCapInput.value = DEFAULT_UNDO_CAP;
     chrome.storage.local.set({ [UNDO_CAP_KEY]: DEFAULT_UNDO_CAP });
   }
+});
+
+liveRefreshInput.addEventListener("change", () => {
+  const n = parseInt(liveRefreshInput.value, 10);
+  const v = Number.isFinite(n) ? Math.max(100, Math.min(10000, n)) : DEFAULT_LIVE_REFRESH_MS;
+  liveRefreshInput.value = v;
+  chrome.storage.local.set({ [LIVE_REFRESH_KEY]: v });
 });
 
 scrolloffInput.addEventListener("change", () => {

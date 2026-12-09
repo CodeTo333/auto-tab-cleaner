@@ -912,6 +912,15 @@
     starts a new count. The tab a reopened window lands on always loads.
   </p>
   <label>
+    <span>Tabs mode: refresh at most every (ms):</span>
+    <input type="number" id="live-refresh-ms" min="100" max="10000" step="50" />
+  </label>
+  <p class="hint">
+    While tabs are opening, closing or loading (a big folder opening, say), the list in tabs
+    mode catches up this often. Default 500. Lower is quicker to show new tabs but does more
+    work while they're coming; 100 to 10000.
+  </p>
+  <label>
     <input type="checkbox" id="undo-cursor-to-restored" />
     <span>After <code>u</code> brings a tab back, put the cursor on it</span>
   </label>

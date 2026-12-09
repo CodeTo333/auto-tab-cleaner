@@ -6,7 +6,24 @@ window.VimscopePicker = (function () {
   // signals into one refresh(); LIVE_REFRESH_RETRY_MS is how often it
   // rechecks while deferred because the user is actively typing in the
   // search/insert bar.
-  const LIVE_REFRESH_DEBOUNCE_MS = 350;
+  // How often tabs mode refreshes while tabs keep changing (a folder
+  // opening): Options, vimscopeLiveRefreshMs. Each refresh waits this long
+  // after the first change, not after the last (it used to be the last,
+  // so a folder opening showed nothing new for seconds).
+  const LIVE_REFRESH_KEY = "vimscopeLiveRefreshMs";
+  const LIVE_REFRESH_DEBOUNCE_MS = 500;
+  let liveRefreshMs = LIVE_REFRESH_DEBOUNCE_MS;
+  try {
+    chrome.storage.local.get(LIVE_REFRESH_KEY).then((r) => {
+      const n = r[LIVE_REFRESH_KEY];
+      if (Number.isFinite(n) && n >= 100) liveRefreshMs = n;
+    }, () => {});
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !changes[LIVE_REFRESH_KEY]) return;
+      const n = changes[LIVE_REFRESH_KEY].newValue;
+      liveRefreshMs = Number.isFinite(n) && n >= 100 ? n : LIVE_REFRESH_DEBOUNCE_MS;
+    });
+  } catch (err) {}
   const LIVE_REFRESH_RETRY_MS = 1000;
   const KEEP_OPEN_KEY = "vimscopeKeepOpenAfterActivate";
   const RELATIVE_NUMBERS_KEY = "vimscopeRelativeNumbers";
@@ -3283,7 +3300,31 @@ window.VimscopePicker = (function () {
     // delete warns instead of silently discarding it. Shared by both Enter
     // and l on a bookmark row (descend()), since both call this directly.
     function openBookmark(url) {
-      chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: true }, () => requestClose());
+      openThen((close) => {
+        chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: true });
+        close();
+      });
+    }
+
+    // Opening something (Enter / l on a bookmark or folder, W) closes
+    // bookmarks mode. With changes not saved yet (a cut and paste, a
+    // rename, a delete), it asks first: Save, Discard or Keep editing,
+    // rather than saving them behind your back. Either way what opens is
+    // what the folder shows now. open(close) does the opening, then calls
+    // close(): Save saves first; Discard closes without saving.
+    function openThen(open) {
+      if (saveInFlight) {
+        saveInFlight.then(() => !destroyed && openThen(open));
+        return;
+      }
+      const ops = computeSaveOps();
+      // (Only bookkeeping, nothing you changed: saved quietly on close.)
+      if (!ops.some((op) => !op.settle)) return open(() => requestClose());
+      openSaveDialog(ops, (action) => {
+        if (action === "save") saveChanges(() => !destroyed && open(() => onRequestClose()));
+        else if (action === "discard") open(() => onRequestClose());
+        else render();
+      });
     }
 
     function collectBookmarkUrls(node) {
@@ -3344,31 +3385,13 @@ window.VimscopePicker = (function () {
     function openEntries(entries) {
       if (!entries.length) return;
       const mode = entries.length >= openModeFallbackThreshold ? openModeFallback : openMode;
-      Promise.all(
-        entries.map(
-          (entry) =>
-            new Promise((resolve) => {
-              chrome.runtime.sendMessage(
-                {
-                  type: "vimscope:create_tab",
-                  url: entry.url,
-                  title: entry.title,
-                  windowId,
-                  active: false,
-                  mode
-                },
-                resolve
-              );
-            })
-        )
-      ).then(() => {
-        // The picker itself may have been torn down (e.g. the user closed
-        // it some other way) while these tabs were still being created —
-        // same guard used after the :w save round-trip, for the same
-        // reason: nothing left here to safely render()/requestClose() on.
-        if (destroyed) return;
+      // Asked for in order, and bookmarks mode closes at once: it doesn't
+      // wait for the tabs to load (or even to be made).
+      openThen((close) => {
+        for (const entry of entries)
+          chrome.runtime.sendMessage({ type: "vimscope:create_tab", url: entry.url, title: entry.title, windowId, active: false, mode });
         render();
-        requestClose();
+        close();
       });
     }
 
@@ -3451,10 +3474,10 @@ window.VimscopePicker = (function () {
         else saveChanges(() => !destroyed && !computeSaveOps().length && go());
         return;
       }
-      chrome.runtime.sendMessage({ type: "vimscope:open_in_new_window", groups, mode }, () => {
-        if (destroyed) return;
+      openThen((close) => {
+        chrome.runtime.sendMessage({ type: "vimscope:open_in_new_window", groups, mode });
         render();
-        requestClose();
+        close();
       });
     }
 
@@ -3742,15 +3765,20 @@ window.VimscopePicker = (function () {
       originalIndexOf = new Map();
       originalIds = new Set();
       originalTitleOf = new Map();
-      const walk = (node) => {
+      // The parent is the folder it's in now, not its own parentId: a node
+      // moved by a paste still carries its old folder's id there, and after
+      // a :w that made the saved move look unsaved again (Enter then asked
+      // to save what was already saved).
+      const walk = (node, parent) => {
         if (node.id != null) {
           originalIds.add(node.id);
           originalTitleOf.set(node.id, node.title || "");
-          if (node.parentId != null) originalParentOf.set(node.id, node.parentId);
+          const parentId = parent && parent.id != null ? parent.id : node.parentId;
+          if (parentId != null) originalParentOf.set(node.id, parentId);
         }
         (node.children || []).forEach((child, index) => {
           if (child.id != null) originalIndexOf.set(child.id, index);
-          walk(child);
+          walk(child, node);
         });
       };
       // Only walk root's children, not root itself — computeSaveOps()'s own
@@ -3766,7 +3794,7 @@ window.VimscopePicker = (function () {
       // Chrome always rejects ("Can't modify the root bookmark folders").
       (root.children || []).forEach((child, index) => {
         if (child.id != null) originalIndexOf.set(child.id, index);
-        walk(child);
+        walk(child, root);
       });
     }
 
@@ -4429,16 +4457,18 @@ window.VimscopePicker = (function () {
         const deletedIds = new Set(ops.filter((op) => op.kind === "delete").map((op) => op.id));
         if (buffer.nodes.some((n) => deletedIds.has(n.id))) buffer = null;
       }
-      function walk(node) {
+      function walk(node, parent) {
         if (node.__pendingCreate && createdIds[node.__tempId] != null) {
           node.id = createdIds[node.__tempId];
           delete node.__pendingCreate;
           delete node.__tempId;
         }
-        (node.children || []).forEach(walk);
+        // Saved where it is now.
+        if (parent && parent.id != null && node.id != null) node.parentId = parent.id;
+        (node.children || []).forEach((child) => walk(child, node));
       }
       const root = folderStack[0];
-      (root.children || []).forEach(walk);
+      (root.children || []).forEach((child) => walk(child, root));
       snapshotOriginal(root);
     }
 
@@ -4755,7 +4785,9 @@ window.VimscopePicker = (function () {
     // focused), so every key arrives through handleKey/handleGlobalKeydown
     // whichever embedder this is, with no native button activation to
     // double up with.
-    function openSaveDialog(ops) {
+    // then(action): what happens after (opening a bookmark or folder: see
+    // openThen()); without it, the quit dialog's own close.
+    function openSaveDialog(ops, then) {
       const count = (kind) => ops.filter((op) => op.kind === kind && !op.settle).length;
       const parts = [
         [count("create"), "added"],
@@ -4775,7 +4807,7 @@ window.VimscopePicker = (function () {
         "background: #1e1e2e; border: 1px solid #45475a; border-radius: 8px; padding: 18px 22px; " +
         "min-width: 280px; max-width: 80%; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); text-align: center;";
       const title = document.createElement("div");
-      title.textContent = "Save your bookmark changes?";
+      title.textContent = then ? "Save your bookmark changes before opening?" : "Save your bookmark changes?";
       title.style.cssText = "font-weight: bold; color: #cdd6f4; margin-bottom: 6px;";
       const detail = document.createElement("div");
       detail.textContent = `Unsaved: ${parts.join(", ")}`;
@@ -4808,7 +4840,7 @@ window.VimscopePicker = (function () {
       box.append(title, detail, row, hint);
       el.append(box);
       container.append(el);
-      saveDialog = { el, buttons, index: 0 };
+      saveDialog = { el, buttons, index: 0, then };
       paintSaveDialog();
     }
 
@@ -4825,8 +4857,10 @@ window.VimscopePicker = (function () {
 
     function resolveSaveDialog(action) {
       if (!saveDialog) return;
+      const then = saveDialog.then;
       saveDialog.el.remove();
       saveDialog = null;
+      if (then) return then(action);
       if (action === "save") saveChanges(() => onRequestClose());
       else if (action === "discard") onRequestClose();
       else render();
@@ -6432,6 +6466,19 @@ window.VimscopePicker = (function () {
     // seq (refresh()'s): an answer to an older refresh than the latest is
     // dropped — after several quick u's they can come back out of order,
     // and an older one would put back a list from before the last undo.
+    // Tabs just pasted from a copy (p / P after y): tab id → the copied
+    // row. Until the new tab has its own name and icon, its row shows the
+    // copy's; then it's forgotten.
+    const pastedLooks = new Map();
+    function withPastedLook(t) {
+      const look = !isHeaderRow(t) && pastedLooks.get(t.id);
+      if (!look) return t;
+      if (!t.loading && t.title && t.favIconUrl) {
+        pastedLooks.delete(t.id);
+        return t;
+      }
+      return { ...t, title: (!t.loading && t.title) || look.title, favIconUrl: t.favIconUrl || look.favIconUrl, target: t.target || look.target };
+    }
     function fetchRows(callback, seq) {
       const message = allWindowsView ? { type: "vimscope:get_tabs", allWindows: true } : { type: "vimscope:get_tabs", windowId };
       chrome.runtime.sendMessage(message, (response) => {
@@ -6440,7 +6487,10 @@ window.VimscopePicker = (function () {
         allTabs = allWindowsView
           ? buildAllWindowsRows(response?.windowIds || [], response?.tabsByWindow || {}, response?.windowNames || {})
           : response?.tabs || [];
+        if (undoWatch) allTabs = hideUnanswered(allTabs);
+        if (standIns.length) allTabs = withStandIns(allTabs);
         if (closingIds.size) allTabs = allTabs.filter((t) => isHeaderRow(t) || !closingIds.has(t.id));
+        if (pastedLooks.size) allTabs = allTabs.map(withPastedLook);
         if (tutorGoal && tutorGoal.disguise) allTabs = allTabs.map((t) => (isHeaderRow(t) ? t : tutorDisguise(t)));
         callback();
       });
@@ -6483,12 +6533,18 @@ window.VimscopePicker = (function () {
         // The tab the cursor's on when the answer comes, not when it was
         // asked for: j / k pressed in between (after a u) used to be
         // undone by the answer, putting the cursor back where it was.
-        const preferTabId =
+        const was = visibleTabs[cursor];
+        let preferTabId =
           "preferTabId" in opts
             ? opts.preferTabId
-            : visibleTabs[cursor] && !isHeaderRow(visibleTabs[cursor])
-              ? visibleTabs[cursor].id
+            : was && !isHeaderRow(was)
+              ? was.id
               : null;
+        // On a stand-in that's now a real tab: that tab.
+        if (preferTabId != null && preferTabId < 0 && was && !visibleTabs.some((t) => t.id === preferTabId)) {
+          const real = visibleTabs.find((t) => !isHeaderRow(t) && t.id >= 0 && rowUrl(t) === rowUrl(was));
+          if (real) preferTabId = real.id;
+        }
         const liveIds = new Set(allTabs.filter((t) => !isHeaderRow(t)).map((t) => t.id));
         for (const id of selectedIds) {
           if (!liveIds.has(id)) selectedIds.delete(id);
@@ -6534,7 +6590,12 @@ window.VimscopePicker = (function () {
     // vimscopeUndoCursorToRestored, read as u is pressed (well before its
     // answer), so every answer sees it at once and in order.
     let cursorToRestored = false;
-    function historyStart() {
+    chrome.storage.local.get("vimscopeUndoCursorToRestored").then(
+      (r) => (cursorToRestored = r.vimscopeUndoCursorToRestored === true),
+      () => {}
+    );
+    function historyStart(hold = true) {
+      if (!hold) return;
       chrome.storage.local.get("vimscopeUndoCursorToRestored").then(
         (r) => (cursorToRestored = r.vimscopeUndoCursorToRestored === true),
         () => {}
@@ -6583,9 +6644,12 @@ window.VimscopePicker = (function () {
     // disrupt an in-progress insert — so this just waits for a moment when
     // neither is happening instead of never refreshing at all.
     let liveRefreshTimer = null;
-    function scheduleLiveRefresh(delay) {
+    // live: a "tabs changed" signal: one already waiting isn't pushed back.
+    function scheduleLiveRefresh(delay, live = false) {
+      if (live && liveRefreshTimer) return;
       clearTimeout(liveRefreshTimer);
       liveRefreshTimer = setTimeout(() => {
+        liveRefreshTimer = null;
         if (destroyed) return;
         // visualModeActive: an automatic external refresh mid-drag would
         // cut the Shift-V block short (refresh() itself ends it — see its
@@ -7056,7 +7120,7 @@ window.VimscopePicker = (function () {
       closedBuffer = null;
       buffer = {
         kind: "yank",
-        items: targets.map((t) => ({ tabId: t.id, url: t.url, title: t.title }))
+        items: targets.map((t) => ({ tabId: t.id, url: t.url, title: t.title, favIconUrl: t.favIconUrl, target: t.target }))
       };
       // Blank line between each URL, not a single newline — matches
       // bookmarks-mode's own yank; more useful for the actual common case of
@@ -7470,7 +7534,7 @@ window.VimscopePicker = (function () {
       // real (the background's undo). Recorded in that order, so u
       // reopens the closed ones first.
       if (activeTarget) recordCut();
-      if (otherTargets.length) recordBackground();
+      if (otherTargets.length) recordBackground(closedRows(otherTargets));
       clearSelection();
       const item = (t) => ({ url: t.url, title: t.title });
       const at = targets.indexOf(activeTarget);
@@ -7508,10 +7572,14 @@ window.VimscopePicker = (function () {
     function dropClosing() {
       if (!closingIds.size) return;
       const keep = (t) => isHeaderRow(t) || !closingIds.has(t.id);
+      // The cursor's row, if it isn't one of them (x on a selection made
+      // elsewhere): it stays on that row, wherever the closed ones were.
+      const here = visibleTabs[cursor];
       allTabs = allTabs.filter(keep);
       visibleTabs = visibleTabs.filter(keep);
       for (const id of closingIds) selectedIds.delete(id);
-      cursor = Math.max(0, Math.min(cursor, visibleTabs.length - 1));
+      const stay = here && keep(here) ? visibleTabs.indexOf(here) : -1;
+      cursor = stay >= 0 ? stay : Math.max(0, Math.min(cursor, visibleTabs.length - 1));
     }
 
     // The .filter(!isHeaderRow) below is a deliberate simplification, not
@@ -7723,7 +7791,11 @@ window.VimscopePicker = (function () {
 
       if (buffer.kind === "yank") {
         const index = target ? (placement === "before" ? target.index : target.index + 1) : undefined;
-        createSequence(buffer.items, index, targetWindowId).then((createdIds) => {
+        const items = buffer.items;
+        createSequence(items, index, targetWindowId).then((createdIds) => {
+          // A copy: its row shows the original's name and icon at once,
+          // not a blank row until the new tab has loaded.
+          createdIds.forEach((id, i) => items[i] && pastedLooks.set(id, items[i]));
           recordBackground(); // new tabs: the background's to undo
           refresh({ preferTabId: createdIds[0] ?? null });
         });
@@ -7798,9 +7870,91 @@ window.VimscopePicker = (function () {
       }
       localRedo = [];
     }
-    function recordBackground() {
-      localUndo.push({ kind: "background" });
+    function recordBackground(closed) {
+      localUndo.push(closed ? { kind: "background", closed } : { kind: "background" });
       localRedo = [];
+    }
+
+    // u and Ctrl+r after x: the rows come back (or go) the moment the key
+    // is pressed, not when the browser's done reopening (or closing) the
+    // tabs. x keeps the rows it closed and the row each came after; u puts
+    // stand-ins for them there (ids below 0) until the real list comes,
+    // and Ctrl+r takes them (or the tabs u brought back) out at once.
+    let standInSeq = 0;
+    let standIns = []; // { row, prevId, windowId, token }
+    // While a u is on its way, a tab that wasn't there when it was pressed
+    // is (almost surely) one it's bringing back, still without its address
+    // or title: hidden behind its stand-in till the answer says which.
+    let undoWatch = null; // { pending, base: Set of ids, answered: Set }
+    const hideUnanswered = (rows) =>
+      undoWatch ? rows.filter((t) => isHeaderRow(t) || t.id < 0 || undoWatch.base.has(t.id) || undoWatch.answered.has(t.id)) : rows;
+    function closedRows(targets) {
+      const ids = new Set(targets.map((t) => t.id));
+      const out = [];
+      let prev = null;
+      for (const row of allTabs) {
+        if (isHeaderRow(row)) {
+          prev = null;
+          continue;
+        }
+        if (ids.has(row.id)) out.push({ row: { ...row, active: false }, prevId: prev, windowId: row.windowId });
+        else prev = row.id;
+      }
+      return out;
+    }
+    const rowUrl = (t) => t.target || t.url;
+    // Puts the stand-ins still waiting into a list of rows (a fresh one
+    // from the browser too, until their tabs are in it).
+    function withStandIns(rows) {
+      if (!standIns.length) return rows;
+      const out = rows.slice();
+      for (const s of standIns) {
+        if (out.some((t) => t.id === s.row.id)) continue;
+        let at = s.prevId != null ? out.findIndex((t) => !isHeaderRow(t) && t.id === s.prevId) : -1;
+        if (at < 0 && s.prevId == null) {
+          const header = out.findIndex((t) => isHeaderRow(t) && t.windowId === s.windowId);
+          at = header; // -1: the very start
+        } else if (at < 0) at = out.length - 1;
+        // Its tab already back, in its place: that, not both.
+        const there = out[at + 1];
+        if (there && !isHeaderRow(there) && there.id >= 0 && rowUrl(there) === rowUrl(s.row)) {
+          // Not loaded yet: the old title and icon till it is.
+          if (!pastedLooks.has(there.id)) pastedLooks.set(there.id, { title: s.row.title, favIconUrl: s.row.favIconUrl });
+          continue;
+        }
+        out.splice(at + 1, 0, s.row);
+      }
+      return out;
+    }
+    function relist(keepRow) {
+      applySearch(committedQuery, committedKind);
+      const i = keepRow ? visibleTabs.indexOf(keepRow) : -1;
+      cursor = i >= 0 ? i : Math.max(0, Math.min(cursor, visibleTabs.length - 1));
+      renderList();
+    }
+    function showRestoring(entry) {
+      if (!undoWatch) undoWatch = { pending: 0, base: new Set(allTabs.filter((t) => !isHeaderRow(t) && t.id >= 0).map((t) => t.id)), answered: new Set() };
+      undoWatch.pending++;
+      const token = {};
+      entry.token = token;
+      const here = visibleTabs[cursor];
+      standIns = standIns.concat(entry.closed.map((c) => ({ row: { ...c.row, id: -++standInSeq, standIn: true }, prevId: c.prevId, windowId: c.windowId, token })));
+      allTabs = withStandIns(allTabs);
+      relist(here);
+      if (cursorToRestored) {
+        const first = visibleTabs.findIndex((t) => t.standIn && standIns.some((s) => s.token === token && s.row.id === t.id));
+        if (first >= 0) cursor = first;
+        renderList();
+      }
+    }
+    function showClosingAgain(entry) {
+      // The tabs u brought back, or (not back yet) their stand-ins.
+      const ids = entry.restoredIds || standIns.filter((s) => s.token === entry.token).map((s) => s.row.id);
+      standIns = standIns.filter((s) => s.token !== entry.token);
+      entry.redoing = true;
+      for (const id of ids) closingIds.add(id);
+      dropClosing();
+      renderList();
     }
     // What a cut tab's fate is: in the buffer and not yet pasted.
     const pendingCutIds = () => new Set(buffer?.kind === "cut" && !buffer.pasted ? buffer.items.map((i) => i.tabId) : []);
@@ -7834,22 +7988,47 @@ window.VimscopePicker = (function () {
         if (entry.moved) backgroundUndo();
         return;
       }
+      if (entry && entry.closed) {
+        const redoEntry = { kind: "background", closed: entry.closed };
+        localRedo.push(redoEntry);
+        showRestoring(redoEntry);
+        backgroundUndo(redoEntry);
+        return;
+      }
       if (entry) localRedo.push({ kind: "background" });
       backgroundUndo();
     }
 
     // Both: the cursor goes to a tab they brought back if that option's on
     // (vimscopeUndoCursorToRestored), else stays on its tab.
-    function afterHistory(response) {
+    function afterHistory(response, held = true) {
       const restored = (response && response.restored) || [];
-      historyEnd();
+      if (held) historyEnd();
       refresh(cursorToRestored && restored.length ? { preferAnyOf: restored } : {});
     }
 
-    function backgroundUndo() {
-      historyStart();
+    // shown: the redo entry whose rows are already on screen (stand-ins);
+    // then other keys needn't wait for the answer.
+    function backgroundUndo(shown) {
+      historyStart(!shown);
       chrome.runtime.sendMessage({ type: "vimscope:undo" }, (response) => {
-        afterHistory(response);
+        if (shown) {
+          shown.restoredIds = (response && response.restored) || [];
+          if (undoWatch) {
+            for (const id of shown.restoredIds) undoWatch.answered.add(id);
+            if (--undoWatch.pending <= 0) undoWatch = null;
+          }
+          // Back, but not loaded yet: the old title and icon till they are
+          // (reopened left to right, the order x closed them in).
+          shown.restoredIds.forEach((id, i) => {
+            const c = shown.closed[i];
+            if (c && !pastedLooks.has(id)) pastedLooks.set(id, { title: c.row.title, favIconUrl: c.row.favIconUrl });
+          });
+          standIns = standIns.filter((s) => s.token !== shown.token);
+          // Ctrl+r already pressed: they're closing again.
+          if (shown.redoing) for (const id of shown.restoredIds) closingIds.add(id);
+        }
+        afterHistory(response, !shown);
         // A just-recreated tab's title/favicon aren't populated until its page
         // finishes loading; a short follow-up refresh picks them up without
         // requiring a second manual undo press to "see" it.
@@ -7872,14 +8051,26 @@ window.VimscopePicker = (function () {
         if (entry.moved) backgroundRedo();
         return;
       }
+      if (entry && entry.closed) {
+        localUndo.push({ kind: "background", closed: entry.closed });
+        showClosingAgain(entry);
+        backgroundRedo(entry);
+        return;
+      }
       if (entry) localUndo.push({ kind: "background" });
       backgroundRedo();
     }
 
-    function backgroundRedo() {
-      historyStart();
+    function backgroundRedo(shown) {
+      historyStart(!shown);
       chrome.runtime.sendMessage({ type: "vimscope:redo" }, (response) => {
-        afterHistory(response);
+        if (shown) {
+          // Closed now (or, not back from u yet when it was pressed, never
+          // shown): the list from here on is the browser's.
+          for (const id of shown.restoredIds || []) closingIds.delete(id);
+          for (const id of [...closingIds]) if (id < 0) closingIds.delete(id);
+        }
+        afterHistory(response, !shown);
         setTimeout(() => {
           if (!destroyed) refresh();
         }, 400);
@@ -8670,11 +8861,11 @@ window.VimscopePicker = (function () {
     searchInputEl.addEventListener("keydown", handleSearchInputKey);
     folderNameInputEl.addEventListener("keydown", handleFolderNameKey);
     searchInputEl.addEventListener("input", onSearchInput);
+    const cleanupLiveTabsRefresh = setUpLiveTabsRefresh(() => scheduleLiveRefresh(liveRefreshMs, true));
     // The tutor's marks changed (undo done: the junk tabs now want Ctrl+R):
     // fetched again, for a disguise that came or went.
     const onTutorMarks = () => !destroyed && refresh();
     tutorGoalListeners.add(onTutorMarks);
-    const cleanupLiveTabsRefresh = setUpLiveTabsRefresh(() => scheduleLiveRefresh(LIVE_REFRESH_DEBOUNCE_MS));
     load();
     // As in bookmarks mode: once the Ko-fi corner and settings are in,
     // the cursor's row back in view.

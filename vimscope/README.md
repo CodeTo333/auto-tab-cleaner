@@ -595,6 +595,13 @@ Notes for this route:
 3. **The native-messaging helper** (`os-key`, `:console`, real `:selection-tool`, other extensions' shortcuts). The most powerful, but it needs an install step, a fixed allowed key list, and X11.
 4. **`chrome.debugger`.** Only if real DevTools-protocol element picking is wanted without the helper, and the banner is acceptable.
 
+## Later: `u` instant in a tabs mode you've just opened
+
+Asked for on 2026-12-03. Maybe; not decided. Today `u` and `Ctrl+R` change the rows the moment you press them, but only for tabs closed in the same tabs mode. That tabs mode remembers the rows it closed. In a tabs mode you've just opened, the first `u` still waits for the browser to reopen the tab before its row shows.
+
+- **How:** the background's undo history already keeps each closed tab's address, title and place. Keeping the icon too, and letting tabs mode read the next entry before it asks for the undo, would let it show the row straight away.
+- **The catch:** that means keeping more of every closed tab (icons can be large `data:` images) for as long as it can be undone, which is a lot of memory with a long undo history. It might be enough to keep the newest few, or to leave out the icons.
+
 ## Later: previews of the tab under the cursor in tabs mode
 
 Asked for on 2026-12-06. Nothing here is built yet. The goal: as the cursor moves onto a row in tabs mode, a picture of that tab's page shows next to the list, so you can tell similar tabs apart without opening them.
@@ -621,3 +628,7 @@ Problems we expect:
 - **Privacy.** The pictures can show bank pages, email and so on. Keep them in memory or `chrome.storage.session` only, never in `chrome.storage.local`, settings files, configs or the GitHub backup. Pages in incognito windows shouldn't be photographed at all unless Vimscope is allowed there and you turn it on.
 - **Room on screen.** Tabs mode needs space for the picture next to the list without hiding the rows. On a narrow window it may have to go above or below, or be turned off. This should be a setting, off or on, like the other tabs mode settings.
 - **Speed.** Holding `j` moves through rows fast. The picture should only change once the cursor stops for a moment (say 100 ms), so drawing them doesn't slow moving down.
+## Tabs mode while a folder opens (not a bug)
+
+Checked on 2026-12-03: open a big folder and press `o` straight away, and tabs mode does add the rest of the tabs as they're made; it just looked stuck at first. It used to wait until the tabs stopped changing (which could be seconds); now it catches up every 500 ms while they're coming. That's a setting: Options → **Tabs mode: refresh at most every (ms)**, or `vimscopeLiveRefreshMs` in the `?` settings list (100 to 10000).
+

@@ -155,6 +155,7 @@
     { id: "undoCachedSites", type: "text", key: "vimscopeUndoCachedSites", def: "youtube.com", label: "…these sites (commas or spaces)" },
     { id: "undoLoadLimitOn", type: "bool", key: "vimscopeUndoLoadLimitOn", def: false, label: "Undoing several tabs in a row: load only the first few" },
     { id: "undoLoadLimit", type: "number", key: "vimscopeUndoLoadLimit", def: 4, min: 0, max: 1000, label: "…this many, then the rest come back Cached" },
+    { id: "liveRefreshMs", type: "number", key: "vimscopeLiveRefreshMs", def: 500, min: 100, max: 10000, unit: "ms", label: "Tabs mode: refresh at most this often while tabs are changing" },
     { id: "undoCursorToRestored", type: "bool", key: "vimscopeUndoCursorToRestored", def: false, label: "After u brings a tab back, put the cursor on it" },
     {
       id: "bookmarkTabsMode",

@@ -205,12 +205,17 @@ chrome.tabs.onZoomChange.addListener((zoomChangeInfo) => {
 // a row (status, favIconUrl, title, audible...).
 const liveTabsPorts = new Set();
 let tabsChangedBroadcastTimer = null;
-const TABS_CHANGED_BROADCAST_DEBOUNCE_MS = 250;
+// Not pushed back by each new event (it was: a folder opening fired them
+// non-stop, and nothing was sent till it was done): sent this long after
+// the first, then again after the next. Tabs mode paces its refreshes
+// itself (vimscopeLiveRefreshMs).
+const TABS_CHANGED_BROADCAST_DEBOUNCE_MS = 100;
 const LIVE_TAB_EVENTS = ["onCreated", "onRemoved", "onUpdated", "onMoved", "onAttached", "onDetached", "onActivated"];
 
 function scheduleTabsChangedBroadcast() {
-  clearTimeout(tabsChangedBroadcastTimer);
+  if (tabsChangedBroadcastTimer) return;
   tabsChangedBroadcastTimer = setTimeout(() => {
+    tabsChangedBroadcastTimer = null;
     for (const port of liveTabsPorts) {
       try {
         port.postMessage({ type: "vimscope:tabs_changed" });
@@ -2865,13 +2870,18 @@ async function ensureClipboardDocument() {
 }
 
 function serializeTab(tab) {
+  // A tab just made has only its pendingUrl for a moment.
+  const url = tab.url || tab.pendingUrl || "";
   return {
     id: tab.id,
     windowId: tab.windowId,
     index: tab.index,
     title: tab.title,
-    url: tab.url,
+    url,
     favIconUrl: tab.favIconUrl,
+    // Still loading (a tab just pasted from a copy: tabs mode shows the
+    // copy's name and icon until its own are in).
+    loading: tab.status === "loading",
     active: tab.active,
     pinned: tab.pinned,
     // Whether the tab is producing sound right now (Chrome's own tab strip
@@ -2884,8 +2894,8 @@ function serializeTab(tab) {
     // Not loaded: "cached" — a lazy.html placeholder (its real page is in
     // target, below); "asleep" — discarded by the browser or vimscope's
     // memory-saving modes; "" — loaded.
-    load: (tab.url || "").startsWith(LAZY_TAB_URL_PREFIX) ? "cached" : tab.discarded || tab.status === "unloaded" ? "asleep" : "",
-    target: (tab.url || "").startsWith(LAZY_TAB_URL_PREFIX) ? unwrapLazyUrl(tab.url) : ""
+    load: url.startsWith(LAZY_TAB_URL_PREFIX) ? "cached" : tab.discarded || tab.status === "unloaded" ? "asleep" : "",
+    target: url.startsWith(LAZY_TAB_URL_PREFIX) ? unwrapLazyUrl(url) : ""
   };
 }
 
