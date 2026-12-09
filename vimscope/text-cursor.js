@@ -6,8 +6,9 @@
   // cursor (drawn as a block), moves that can't wander out of the text,
   // and line selections that shrink again on the way back up.
   //
-  // Three modes, as vim's: normal (just the cursor), visual (v, by
-  // character) and visual line (V). v / V start selecting from wherever
+  // Four modes, as vim's: normal (just the cursor), visual (v, by
+  // character), visual line (V) and visual block (Ctrl+V: a rectangle —
+  // the same columns, by where they're drawn, on every line between). v / V start selecting from wherever
   // the cursor is — backwards too; the same key again, or Esc, goes back
   // to normal; Esc in normal leaves.
   //
@@ -17,7 +18,9 @@
   //   f t F T    to the next / previous character you type on this line
   //              (t: just before it); ; or . again, , the other way.
   //              opts.findAcrossLines() true: on through the whole text
-  //   y          copy (a yellow flash), back to normal
+  //   y          copy (a yellow flash), back to normal; a block copies
+  //              each line's part on a line of its own
+  //   Y          (in normal) copy all of the text
   //   q          as Esc
   //
   // Line numbers beside the text (opts.lineNumbers(): "off", "number",
@@ -88,10 +91,13 @@
       "position: fixed; pointer-events: none; background: rgba(249, 226, 175, 0.6); outline: 1px solid #f9e2af; border-radius: 1px; mix-blend-mode: multiply;";
     const gutter = document.createElement("div");
     gutter.style.cssText = "position: fixed; left: 0; top: 0; pointer-events: none;";
-    shadow.append(gutter, flashLayer, block);
+    // Visual block's rectangle: drawn here, since a page selection can
+    // only be one run of text.
+    const blockLayer = document.createElement("div");
+    shadow.append(gutter, blockLayer, flashLayer, block);
     document.documentElement.append(host);
 
-    // mode: "normal" | "char" | "line"
+    // mode: "normal" | "char" | "line" | "block"
     const startMode = ["normal", "char", "line"].includes(opts.mode) ? opts.mode : opts.line ? "line" : "char";
     const s = { anchor: 0, cursor: 0, mode: startMode, goalX: null, count: "", pendingG: false, closed: false, frame: 0, pendingFind: null, lastFind: null, numbered: "" };
 
@@ -167,6 +173,7 @@
       if (!root.isConnected) return close();
       const r = viewRect(s.cursor);
       paintNumbers(root.getBoundingClientRect());
+      paintBlock();
       Object.assign(block.style, {
         left: `${r.left}px`,
         top: `${r.top}px`,
@@ -176,8 +183,63 @@
       s.frame = requestAnimationFrame(placeBlock);
     }
 
+    // Visual block: per line between the two ends, the characters drawn
+    // between their two sides. → [[charIndex, ...], ...]
+    function blockLines() {
+      const a = lay.chars[s.anchor];
+      const c = lay.chars[s.cursor];
+      const left = Math.min(a.x, c.x);
+      const right = Math.max(a.x + a.w, c.x + c.w);
+      const out = [];
+      for (let l = Math.min(a.line, c.line); l <= Math.max(a.line, c.line); l++) {
+        const line = lay.lines[l];
+        const row = [];
+        for (let j = line.start; j <= line.end; j++) {
+          const mid = lay.chars[j].x + lay.chars[j].w / 2;
+          if (mid >= left && mid <= right) row.push(j);
+        }
+        out.push(row);
+      }
+      return out;
+    }
+    function blockRects() {
+      const base = root.getBoundingClientRect();
+      return blockLines()
+        .filter((row) => row.length)
+        .map((row) => {
+          const f = lay.chars[row[0]];
+          const l = lay.chars[row[row.length - 1]];
+          return { left: base.left + f.x, top: base.top + lay.lines[f.line].y, width: l.x + l.w - f.x, height: lay.lines[f.line].h };
+        });
+    }
+    let blockKey = "";
+    function paintBlock() {
+      if (s.mode !== "block") {
+        if (blockKey) {
+          blockLayer.replaceChildren();
+          blockKey = "";
+        }
+        return;
+      }
+      const base = root.getBoundingClientRect();
+      const key = `${s.anchor}|${s.cursor}|${base.left}|${base.top}`;
+      if (key === blockKey) return;
+      blockKey = key;
+      blockLayer.replaceChildren(
+        ...blockRects().map((r) => {
+          const d = document.createElement("div");
+          d.style.cssText = `position: fixed; left: ${r.left}px; top: ${r.top}px; width: ${r.width}px; height: ${r.height}px; background: rgba(137, 180, 250, 0.4);`;
+          return d;
+        })
+      );
+    }
+
     function select() {
       const sel = window.getSelection();
+      if (s.mode === "block") {
+        sel.removeAllRanges();
+        return;
+      }
       if (s.mode === "normal") {
         s.anchor = s.cursor;
         sel.removeAllRanges();
@@ -216,16 +278,16 @@
     }
 
     function hud() {
-      if (s.mode === "normal") opts.hud("-- CURSOR -- in this one (hjkl w b e 0 $ · f t F T ; , · v / V select · Esc / q leave)");
-      else opts.hud(`${s.mode === "line" ? "-- VISUAL LINE --" : "-- VISUAL --"} (hjkl w b e f t · y copies · o other end · Esc / q back to the cursor)`);
+      if (s.mode === "normal") opts.hud("-- CURSOR -- in this one (hjkl w b e 0 $ · f t F T ; , · v / V / Ctrl+V select · Y copies it all · Esc / q leave)");
+      else opts.hud(`${s.mode === "line" ? "-- VISUAL LINE --" : s.mode === "block" ? "-- VISUAL BLOCK --" : "-- VISUAL --"} (hjkl w b e f t · y copies · o other end · Esc / q back to the cursor)`);
     }
 
     // What was copied, flashed yellow.
-    function flash() {
+    function flash(rects) {
       const sel = window.getSelection();
-      if (!sel.rangeCount) return;
+      if (!rects && !sel.rangeCount) return;
       flashLayer.replaceChildren();
-      for (const r of sel.getRangeAt(0).getClientRects()) {
+      for (const r of rects || sel.getRangeAt(0).getClientRects()) {
         if (!r.width) continue;
         const d = document.createElement("div");
         d.style.cssText = `position: fixed; left: ${r.left}px; top: ${r.top}px; width: ${r.width}px; height: ${r.height}px; background: rgba(249, 226, 175, 0.75); transition: opacity 0.35s;`;
@@ -348,6 +410,14 @@
         select();
         return hud();
       }
+      // Ctrl+V (or Ctrl+Q, as vim on systems where Ctrl+V pastes): visual
+      // block, on and off.
+      if (event.ctrlKey && !event.altKey && !event.metaKey && (k === "v" || k === "V" || k === "q" || k === "Q")) {
+        if (s.mode === "normal") s.anchor = s.cursor;
+        s.mode = s.mode === "block" ? "normal" : "block";
+        select();
+        return hud();
+      }
       if (event.ctrlKey || event.altKey || event.metaKey) return;
       if (/^[0-9]$/.test(k) && (s.count || k !== "0")) {
         s.count += k;
@@ -402,14 +472,26 @@
         if (s.mode === "normal") s.anchor = s.cursor;
         s.mode = s.mode === next ? "normal" : next;
         hud();
+      } else if (k === "Y" && s.mode === "normal") {
+        const text = (root.innerText || root.textContent || "").trim();
+        flash([root.getBoundingClientRect()]);
+        if (text) opts.copyText(text);
+        return;
       } else if (k === "y") {
         if (s.mode === "normal") return;
-        const text = window.getSelection().toString();
-        flash();
+        let text;
+        if (s.mode === "block") {
+          text = blockLines().map((row) => row.map((j) => lay.chars[j].ch).join("").trimEnd()).join("\n");
+          flash(blockRects());
+        } else {
+          text = window.getSelection().toString();
+          flash();
+        }
         if (text) opts.copyText(text);
         // Back to normal, on the start of what was copied (as vim).
         let start = Math.min(s.anchor, s.cursor);
         if (s.mode === "line") start = lay.lines[lay.chars[start].line].start;
+        if (s.mode === "block") start = blockLines().find((row) => row.length)?.[0] ?? start;
         s.mode = "normal";
         s.cursor = start;
         select();
