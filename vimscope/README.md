@@ -669,6 +669,76 @@ Noted on 2026-12-08. To tell whether a box on the page can scroll (for `f`'s lab
 
 **Better, if it can be done:** tell from the box's styles and sizes alone (`overflow` set to `auto` / `scroll`, more inside than it shows), and only nudge when that can't decide; or nudge only the box you're about to scroll, never every box while labelling. To check: which sites lock a scrollable-looking box so that only the nudge gets it right, and whether those cases matter for labels at all.
 
+## Later: a history mode for editing your search history
+
+Noted on 2026-12-08. A picker mode like tabs mode and bookmarks mode, but for your history: the searches you've made and the pages you've visited, to look through and clean up.
+
+- **What it lists.** Two views, switched with `Tab`. Searches: what you typed into Google, Brave Search, DuckDuckGo, YouTube and the like, read from the search page's address (`?q=…`), one row per search, newest first. Pages: every page in your history, as `S` searches it now.
+- **Same keys as the other modes.** `j` / `k`, `gg` / `G`, counts, `/` fuzzy search and `>` regex, `Space` / `V` / `Ctrl-a` to select, `dd` / `x` / `D` to delete, `u` / `Ctrl-r` undo / redo, and `Enter` to open (a search runs again; a page opens). Deleting is staged like bookmarks mode: nothing is removed until `:w`, and `:q` warns first.
+- **Grouping.** `zc` / `zo` fold rows by day or by site, so a whole day or every `reddit.com` page can be deleted in one go.
+- **Search everywhere it shows up.** Deleting a search removes its result pages from history (which is what makes it stop appearing in the address bar's suggestions), not just one row.
+
+Things to check before building it:
+
+- **The browser's API can only delete.** `chrome.history` can delete a page, or everything between two times, but can't change a title or a visit's time, so "editing" means deleting and nothing else.
+- **The address bar keeps its own memory.** Brave and Chrome also remember what you typed in the address bar separately from history, and extensions can't reach that. A search deleted here might still be suggested until the browser forgets it; check how much deleting the history entries alone clears.
+- **Undo after `:w`.** Once deleted, a page can't be put back with its real visit times. `chrome.history.addUrl` brings it back as a visit now. Either say so, or keep undo for before `:w` only.
+- **Size.** History can be hundreds of thousands of rows. It needs the same virtual list as the element browser, and searches should load in pages rather than all at once.
+- **Privacy.** History never goes to the GitHub backup, and it should hide under streamer mode (below).
+
+## To fix: `j` in visual line and visual block mode changing numbers on the page
+
+Noted on 2026-12-08. In visual line mode (`V`) and visual block mode, `j` should only move the highlight down a line. Instead, once the highlight reaches some numbers on the page, `j` changes them. On YouTube, the view count changes when the highlight is over it, and other numbers on the page go down by one with each `j`.
+
+To look into:
+
+- Whether `j` is getting through to the page as well as moving the highlight. Some element there (a counter, or something focused under the highlight) may be treating it as "down" or "decrease".
+- Whether the highlight lands on or focuses that element, so the page's own keys for it take over.
+- Reproduce on a YouTube video page and on a plain test page with numbers in the text, in both modes. Check `k` and the other movement keys too.
+
+## To fix: link hints for blocks of text, and blocks of text in `e`
+
+Noted on 2026-12-08. Two problems with blocks of text:
+
+- **Link hints for blocks of text are buggy.** Labelling blocks of text with hints (your own hint mode that includes text, then picking a block to put the text cursor in it) needs to be gone through and fixed.
+  - **The block sometimes starts after a `:`.** Example, a search result snippet:
+
+    > April 24, 2026 - How to register a new domain: In the Cloudflare dashboard, go to the Register domains page. Go to Register domains ↗
+
+    Picking it with a label, the text cursor can only move through and select one sentence: "In the Cloudflare dashboard, go to the Register domains page". It starts after the colon and stops at the period. The date, "How to register a new domain:" and "Go to Register domains ↗" are all left out. They're probably in separate elements (a date span, a bold heading, a link) that don't count as part of the block, so it ends up as just the plain text between them. The block should be the whole snippet.
+- **`e` misses some blocks of text.** The element browser's blocks of text don't pick up everything on some pages. In the Claude chat window in the browser, some of the messages' text isn't listed. Check what's left out there (text inside shadow roots, inside code blocks or other elements Vimscope doesn't count as a block, or text that loads in after the list is made). Then make `e` and the hint mode find the same blocks, so both cover every one.
+
+## Later: copying text straight from link hints
+
+Noted on 2026-12-08. Two ways to copy a block of text without going into it with the text cursor:
+
+- **A copy-text hint mode.** Labels go on blocks of text, and typing a label copies that block's whole text to the clipboard straight away. The block flashes yellow so you see exactly what was copied, like `yy` and the other copy keys. Nothing else happens: no text cursor, no scrolling.
+- **An option for the current text-block hints.** With it on, picking a block doesn't put you in the text. Instead it waits for one key: `y` copies the whole block (with the yellow flash), and anything else (`i`, `v`, `V`) goes into the text as now. Off (default) keeps today's behaviour, where you're in the text cursor straight away and `Y` there copies all of it.
+
+Both should copy the same text the block covers once the fix above (the block starting after a `:`) is in, so nothing at the start goes missing.
+
+## Later: streamer mode
+
+Asked for on 2026-12-08. Nothing here is built yet. The goal: one switch (a setting, a key and a `:streamer` command) for when you're streaming or sharing your screen, that turns off or changes what Vimscope does that could show something private, without you having to remember which keys are risky.
+
+**What it would change** (what's known so far; check the rest of Vimscope for more before building it):
+
+- **`p` / `P` (open the clipboard):** these open whatever's on the clipboard as a URL, or search for it, so a password, address or message you'd copied ends up in the address bar and the search engine's results. In streamer mode they'd ask first, showing nothing of the clipboard ("Open what's on the clipboard? y / n"), or be off altogether (a choice).
+- **Messages that show what you copied:** `y y`, `yf` and the other copy keys show the copied text in the message at the bottom ("Copied link URL: …"). In streamer mode they'd say only "Copied".
+- **Suggestions from your history:** the vomnibar (`O`, `S`, `g e`…) and the `:` command line's earlier commands list what you've visited or typed as soon as they open. In streamer mode they'd show nothing until you type, and maybe only bookmarks and open tabs.
+- **Tabs mode and bookmarks mode:** these list every open tab's title and every bookmark. Streamer mode could blur the rows you're not on, or hide tabs and bookmarks from sites you list (your email, bank…).
+- **Recently deleted** (bookmarks you've deleted) and `Ctrl+O` / `Ctrl+I` (tabs you've been on): show nothing until asked.
+- **The settings pages:** your supporter key's email ("Thanks, …!"), GitHub sync and anything else personal, hidden or blurred.
+- **Tab previews**, if they're built (above): off.
+
+**Turning it on and off:** a setting, a key and `:streamer on|off`, with a small marker in the corner while it's on so you know. Maybe also on by itself when Brave says the screen is being shared or captured, if extensions can tell (to check: `chrome.tabCapture` only covers tabs an extension captures itself, so this might not be possible).
+
+**Things to work out:**
+
+- Which keys are off and which just ask first: off is safest, asking first is handier.
+- Whether it's per window (streaming one window, using another privately) or for the whole browser.
+- That nothing it hides gets written anywhere new (logs, the GitHub backup).
+
 ## Tabs mode while a folder opens (not a bug)
 
 Checked on 2026-12-03: open a big folder and press `o` straight away, and tabs mode does add the rest of the tabs as they're made; it just looked stuck at first. It used to wait until the tabs stopped changing (which could be seconds); now it catches up every 500 ms while they're coming. That's a setting: Options → **Tabs mode: refresh at most every (ms)**, or `vimscopeLiveRefreshMs` in the `?` settings list (100 to 10000).
