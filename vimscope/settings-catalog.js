@@ -259,19 +259,51 @@
       id: "hintChars",
       type: "text",
       key: "vimscopePageNavHintChars",
-      def: "sadfjklewcmpgh",
-      label: "Link hint characters",
+      def: "safewqrcmptyivn",
+      label: "Link hint characters (default: safewqrcmptyivn; Vimium style: sadfjklewcmpgh)",
       // Lower-case, no spaces, each once; at least two.
       normalize(text) {
         const chars = [...new Set(String(text).toLowerCase().replace(/\s/g, ""))].join("");
         return chars.length >= 2 ? { value: chars } : { error: "Needs at least 2 different characters" };
       }
     },
+    {
+      id: "hintStyle",
+      type: "choice",
+      key: "vimscopeHintStyle",
+      def: "vimscope",
+      label: "Link hint style (f / F / yf)",
+      options: [
+        { value: "vimscope", label: "Vimscope: your order; other keys close them and do their job" },
+        { value: "vimium", label: "Vimium: Vimium's order; other keys ignored" }
+      ]
+    },
+    { id: "hintShiftPick", type: "bool", key: "vimscopeHintShiftPick", def: true, label: "f / F (Vimscope style): Shift + a label opens it the way Shift switched to" },
+    { id: "stickyShiftPick", type: "bool", key: "vimscopeStickyShiftPick", def: true, label: "g f / g F: Shift + a label opens it the way Shift switched to" },
+    { id: "hintsHide", type: "bool", key: "vimscopeHintsHideWhileMoving", def: false, label: "f / F / g f / g F: hide labels while moving by default (what ; switches to)" },
+    { id: "hintsReturnMs", type: "number", key: "vimscopeHintsReturnMs", def: 200, min: 0, max: 3000, unit: "ms", label: "Hidden labels come back after this long without movement (or when you let go of the key)" },
+    {
+      id: "stickyHintChars",
+      type: "text",
+      key: "vimscopeStickyHintChars",
+      def: "saweqrtyipcvnmz,.",
+      label: "Multi-follow (g f) label keys — the rest keep their usual job",
+      // Lower-case letters and symbols, each once; at least two.
+      normalize(text) {
+        const chars = [...new Set(String(text).toLowerCase().replace(/[\s0-9]/g, ""))].join("");
+        return chars.length >= 2 ? { value: chars } : { error: "Needs at least 2 different characters" };
+      }
+    },
+    { id: "hintColor", type: "color", key: "vimscopeHintColor", def: "#f9e2af", label: "Link hints: colour for opening in this tab" },
+    { id: "hintColorNewTab", type: "color", key: "vimscopeHintColorNewTab", def: "#89dceb", label: "Link hints: colour for opening in a new tab" },
+    { id: "hintColorText", type: "color", key: "vimscopeHintColorText", def: "#a6e3a1", label: "Link hints: colour for blocks of text" },
+    { id: "hintColorScroll", type: "color", key: "vimscopeHintColorScroll", def: "#fab387", label: "Link hints: colour for scrollable areas" },
     { id: "bareTabJumps", type: "bool", key: "vimscopePageNavBareTabJumps", def: true, label: "Bare 0 / $ also go to the first / last tab" },
     { id: "moveTabWrap", type: "bool", key: "vimscopeMoveTabWrap", def: true, label: "<< / >> go round the ends (past the last tab is the first)" },
     { id: "visualScrolloff", type: "number", key: "vimscopeVisualScrolloff", def: 0, min: 0, max: 999, label: "Visual mode scrolloff (lines; 999 keeps the line centred)" },
     { id: "textLineNumbers", type: "choice", key: "vimscopeTextLineNumbers", def: "off", options: LINE_NUMBER_CHOICES, label: "Line numbers in a comment's cursor / visual mode" },
     { id: "findAcrossLines", type: "bool", key: "vimscopeTextFindAcrossLines", def: false, label: "There, f / t / F / T go on to the next lines" },
+    { id: "marksPreview", type: "bool", key: "vimscopeMarksPreviewDefault", def: false, label: "Marks list: preview on when it opens" },
     {
       id: "marksScope",
       type: "choice",

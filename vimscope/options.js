@@ -543,7 +543,7 @@ chrome.storage.local
         ? result[pageNavKeymap.SCROLL_STEP_KEY]
         : pageNavKeymap.DEFAULT_SCROLL_STEP;
     pageNavScrollStyleSelect.value = result[pageNavKeymap.SMOOTH_SCROLL_KEY] === false ? "instant" : "smooth";
-    pageNavHintCharsInput.value = result[pageNavKeymap.HINT_CHARS_KEY] || pageNavKeymap.DEFAULT_HINT_CHARS;
+    showHintChars();
   });
 
 const escapeAlwaysBox = document.getElementById("escape-always-leaves");
@@ -894,10 +894,105 @@ pageNavScrollStyleSelect.addEventListener("change", () => {
   chrome.storage.local.set({ [pageNavKeymap.SMOOTH_SCROLL_KEY]: pageNavScrollStyleSelect.value === "smooth" });
 });
 
+// Link hint colours (page-nav-keymap.js's HINT_COLOR_*): each input
+// names its storage key.
+const hintColorInputs = [...document.querySelectorAll("input[data-hint-color]")];
+chrome.storage.local.get(hintColorInputs.map((i) => i.dataset.hintColor)).then((result) => {
+  for (const input of hintColorInputs) input.value = result[input.dataset.hintColor] || input.dataset.default;
+});
+for (const input of hintColorInputs) {
+  input.addEventListener("input", () => chrome.storage.local.set({ [input.dataset.hintColor]: input.value }));
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  for (const input of hintColorInputs) {
+    const c = changes[input.dataset.hintColor];
+    if (c && document.activeElement !== input) input.value = c.newValue || input.dataset.default;
+  }
+});
+
+const hintStyleSelect = document.getElementById("hint-style");
+// The hint characters box: yours, or the style's default (Vimium's for
+// Vimium style).
+function defaultHintChars() {
+  return hintStyleSelect.value === "vimium" ? pageNavKeymap.DEFAULT_HINT_CHARS : pageNavKeymap.DEFAULT_VIMSCOPE_HINT_CHARS;
+}
+function showHintChars() {
+  chrome.storage.local.get([pageNavKeymap.HINT_CHARS_KEY, pageNavKeymap.HINT_STYLE_KEY]).then((r) => {
+    hintStyleSelect.value = r[pageNavKeymap.HINT_STYLE_KEY] === "vimium" ? "vimium" : "vimscope";
+    pageNavHintCharsInput.value = r[pageNavKeymap.HINT_CHARS_KEY] || defaultHintChars();
+    warnHintChars();
+  });
+}
+// Vimscope style: hint characters that also move you (j k h l d u g) type
+// labels instead while f's labels are up — say so.
+function warnHintChars() {
+  const warning = document.getElementById("hint-chars-warning");
+  const moving = [..."jkhldug"].filter((c) => pageNavHintCharsInput.value.includes(c));
+  warning.hidden = hintStyleSelect.value === "vimium" || !moving.length;
+  warning.textContent = `⚠ ${moving.join(" ")} ${moving.length > 1 ? "are" : "is"} in these, so while f's labels are up ${moving.length > 1 ? "they type" : "it types"} labels instead of moving the page. Take ${moving.length > 1 ? "them" : "it"} out to scroll with f's labels up.`;
+}
+hintStyleSelect.addEventListener("change", () =>
+  chrome.storage.local.set({ [pageNavKeymap.HINT_STYLE_KEY]: hintStyleSelect.value }).then(showHintChars)
+);
+
+// Labels while the page moves: hide by default or not, the sites that do
+// the other, and how long without movement brings hidden ones back.
+const hintsHideBox = document.getElementById("hints-hide");
+const hintsHideSites = document.getElementById("hints-hide-sites");
+const hintsHideSitesLabel = document.getElementById("hints-hide-sites-label");
+const hintsReturnMs = document.getElementById("hints-return-ms");
+function showHintsHideLabel() {
+  hintsHideSitesLabel.textContent = hintsHideBox.checked ? "Sites where labels move with the page:" : "Sites where labels hide while moving:";
+}
+chrome.storage.local
+  .get([pageNavKeymap.HINTS_HIDE_KEY, pageNavKeymap.HINTS_HIDE_SITES_KEY, pageNavKeymap.HINTS_RETURN_MS_KEY])
+  .then((r) => {
+    hintsHideBox.checked = r[pageNavKeymap.HINTS_HIDE_KEY] === true;
+    hintsHideSites.value = r[pageNavKeymap.HINTS_HIDE_SITES_KEY] || "";
+    const ms = Number(r[pageNavKeymap.HINTS_RETURN_MS_KEY]);
+    hintsReturnMs.value = Number.isFinite(ms) && ms >= 0 ? ms : pageNavKeymap.DEFAULT_HINTS_RETURN_MS;
+    showHintsHideLabel();
+  });
+hintsHideBox.addEventListener("change", () => {
+  chrome.storage.local.set({ [pageNavKeymap.HINTS_HIDE_KEY]: hintsHideBox.checked });
+  showHintsHideLabel();
+});
+hintsHideSites.addEventListener("change", () => chrome.storage.local.set({ [pageNavKeymap.HINTS_HIDE_SITES_KEY]: hintsHideSites.value }));
+hintsReturnMs.addEventListener("change", () => {
+  const ms = Math.min(3000, Math.max(0, Math.round(Number(hintsReturnMs.value))));
+  hintsReturnMs.value = Number.isFinite(ms) ? ms : pageNavKeymap.DEFAULT_HINTS_RETURN_MS;
+  chrome.storage.local.set({ [pageNavKeymap.HINTS_RETURN_MS_KEY]: Number(hintsReturnMs.value) });
+});
+
+const marksPreviewBox = document.getElementById("marks-preview");
+chrome.storage.local.get(pageNavKeymap.MARKS_PREVIEW_KEY).then((r) => (marksPreviewBox.checked = r[pageNavKeymap.MARKS_PREVIEW_KEY] === true));
+marksPreviewBox.addEventListener("change", () => chrome.storage.local.set({ [pageNavKeymap.MARKS_PREVIEW_KEY]: marksPreviewBox.checked }));
+
+const hintShiftPickBox = document.getElementById("hint-shift-pick");
+chrome.storage.local.get(pageNavKeymap.HINT_SHIFT_PICK_KEY).then((r) => (hintShiftPickBox.checked = r[pageNavKeymap.HINT_SHIFT_PICK_KEY] !== false));
+hintShiftPickBox.addEventListener("change", () => chrome.storage.local.set({ [pageNavKeymap.HINT_SHIFT_PICK_KEY]: hintShiftPickBox.checked }));
+
+const stickyShiftPickBox = document.getElementById("sticky-shift-pick");
+chrome.storage.local.get(pageNavKeymap.STICKY_SHIFT_PICK_KEY).then((r) => (stickyShiftPickBox.checked = r[pageNavKeymap.STICKY_SHIFT_PICK_KEY] !== false));
+stickyShiftPickBox.addEventListener("change", () => chrome.storage.local.set({ [pageNavKeymap.STICKY_SHIFT_PICK_KEY]: stickyShiftPickBox.checked }));
+
+
+const stickyHintCharsInput = document.getElementById("sticky-hint-chars");
+chrome.storage.local.get(pageNavKeymap.STICKY_HINT_CHARS_KEY).then((r) => {
+  stickyHintCharsInput.value = r[pageNavKeymap.STICKY_HINT_CHARS_KEY] || pageNavKeymap.DEFAULT_STICKY_HINT_CHARS;
+});
+stickyHintCharsInput.addEventListener("change", () => {
+  const value = pageNavKeymap.cleanStickyChars(stickyHintCharsInput.value) || pageNavKeymap.DEFAULT_STICKY_HINT_CHARS;
+  stickyHintCharsInput.value = value;
+  chrome.storage.local.set({ [pageNavKeymap.STICKY_HINT_CHARS_KEY]: value });
+});
+
 pageNavHintCharsInput.addEventListener("change", () => {
   const chars = [...new Set(pageNavHintCharsInput.value.toLowerCase().replace(/\s/g, ""))].join("");
-  const value = chars.length >= 2 ? chars : pageNavKeymap.DEFAULT_HINT_CHARS;
+  const value = chars.length >= 2 ? chars : defaultHintChars();
   pageNavHintCharsInput.value = value;
+  warnHintChars();
   chrome.storage.local.set({ [pageNavKeymap.HINT_CHARS_KEY]: value });
 });
 

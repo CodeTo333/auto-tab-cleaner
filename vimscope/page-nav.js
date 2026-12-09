@@ -14,12 +14,28 @@
   let enabled = true;
   let scrollStep = km.DEFAULT_SCROLL_STEP;
   let smoothScroll = true;
-  let hintChars = km.DEFAULT_HINT_CHARS;
+  let hintChars = km.DEFAULT_VIMSCOPE_HINT_CHARS;
+  let hintCharsSaved = ""; // yours, or "" for the style's default
+  let stickyChars = km.DEFAULT_STICKY_HINT_CHARS;
+  let hintStyle = "vimscope";
+  // Labels while the page moves: hide (HINTS_HIDE_KEY), except on the
+  // sites in HINTS_HIDE_SITES_KEY, which do the other; hidden ones come
+  // back on letting go of the key, or after hintsReturnMs still.
+  let hintsHide = false;
+  let hintsHideSites = [];
+  let hintsReturnMs = km.DEFAULT_HINTS_RETURN_MS;
+  let marksPreviewDefault = false;
+  let stickyShiftPick = true;
+  let hintShiftPick = true;
   let bareTabJumps = true;
   let scrolloff = 0;
   let lineNumbers = "off";
   let findAcrossLines = false;
   let relativeColor = "#f38ba8";
+  let hintColors = { ...km.HINT_COLOR_DEFAULTS };
+  // The user's own link hint modes (page-nav-keymap.js's HINT_MODES_KEY),
+  // bound as "hints:<index>".
+  let hintModes = [];
   let keymap = km.defaultKeymap();
   // [{ name, tokens }] — the resolved keymap, pre-split into key sequences
   // so the per-keystroke lookup below never re-parses. Leaves out bare
@@ -43,6 +59,7 @@
       .map(([name, binding]) => ({ name, tokens: km.splitBinding(binding) }))
       .concat(customCommands.map((c) => ({ name: "custom:" + c.name, tokens: km.splitBinding(c.key) })))
       .concat(siteModes.map((m, i) => ({ name: "site:" + i, tokens: km.splitBinding(m.key) })))
+      .concat(hintModes.map((m, i) => ({ name: "hints:" + i, tokens: km.splitBinding(m.key) })))
       .filter((b) => b.tokens.length);
   }
 
@@ -59,7 +76,12 @@
     if (km.BARE_TAB_JUMPS_KEY in result) bareTabJumps = result[km.BARE_TAB_JUMPS_KEY] !== false;
     if (CC && CC.STORAGE_KEY in result) customCommands = CC.normalize(result[CC.STORAGE_KEY]);
     if (SM && SM.STORAGE_KEY in result) siteModes = SM.normalize(result[SM.STORAGE_KEY]);
+    if (km.HINT_MODES_KEY in result) hintModes = km.normalizeHintModes(result[km.HINT_MODES_KEY]);
+    for (const k of Object.keys(km.HINT_COLOR_DEFAULTS)) {
+      if (k in result) hintColors[k] = /^#[0-9a-f]{6}$/i.test(result[k] || "") ? result[k] : km.HINT_COLOR_DEFAULTS[k];
+    }
     if (
+      km.HINT_MODES_KEY in result ||
       km.KEYMAP_KEY in result ||
       km.BARE_TAB_JUMPS_KEY in result ||
       (CC && CC.STORAGE_KEY in result) ||
@@ -85,11 +107,31 @@
       const secs = Number(result[km.ELEMENT_SEARCH_SECONDS_KEY]);
       elementSearchSeconds = Number.isFinite(secs) && secs >= 0 ? Math.min(secs, 600) : km.ELEMENT_SEARCH_SECONDS_DEFAULT;
     }
+    if (km.HINT_STYLE_KEY in result) hintStyle = result[km.HINT_STYLE_KEY] === "vimium" ? "vimium" : "vimscope";
     if (km.HINT_CHARS_KEY in result) {
       // Deduped, lowercase; fewer than 2 distinct characters can't form a
       // hint alphabet at all, so that falls back to the default.
       const chars = [...new Set(String(result[km.HINT_CHARS_KEY] || "").toLowerCase().replace(/\s/g, ""))].join("");
-      hintChars = chars.length >= 2 ? chars : km.DEFAULT_HINT_CHARS;
+      hintCharsSaved = chars.length >= 2 ? chars : "";
+    }
+    if (km.HINT_CHARS_KEY in result || km.HINT_STYLE_KEY in result) {
+      hintChars = hintCharsSaved || (hintStyle === "vimium" ? km.DEFAULT_HINT_CHARS : km.DEFAULT_VIMSCOPE_HINT_CHARS);
+    }
+    if (km.HINTS_HIDE_KEY in result) hintsHide = result[km.HINTS_HIDE_KEY] === true;
+    if (km.HINTS_HIDE_SITES_KEY in result) {
+      const SiteMatch = globalThis.VimscopeSiteMatch;
+      hintsHideSites = SiteMatch ? SiteMatch.compileSiteList(SiteMatch.parseSiteList(result[km.HINTS_HIDE_SITES_KEY])) : [];
+    }
+    if (km.HINTS_RETURN_MS_KEY in result) {
+      const ms = Number(result[km.HINTS_RETURN_MS_KEY]);
+      hintsReturnMs = Number.isFinite(ms) && ms >= 0 ? Math.min(3000, ms) : km.DEFAULT_HINTS_RETURN_MS;
+    }
+    if (km.MARKS_PREVIEW_KEY in result) marksPreviewDefault = result[km.MARKS_PREVIEW_KEY] === true;
+    if (km.STICKY_SHIFT_PICK_KEY in result) stickyShiftPick = result[km.STICKY_SHIFT_PICK_KEY] !== false;
+    if (km.HINT_SHIFT_PICK_KEY in result) hintShiftPick = result[km.HINT_SHIFT_PICK_KEY] !== false;
+    if (km.STICKY_HINT_CHARS_KEY in result) {
+      stickyChars = km.cleanStickyChars(result[km.STICKY_HINT_CHARS_KEY]) || km.DEFAULT_STICKY_HINT_CHARS;
+      if (sticky) markStickyDirty(false);
     }
   }
 
@@ -100,6 +142,16 @@
     km.SCROLL_STEP_KEY,
     km.SMOOTH_SCROLL_KEY,
     km.HINT_CHARS_KEY,
+    km.STICKY_HINT_CHARS_KEY,
+    km.HINT_STYLE_KEY,
+    km.HINTS_HIDE_KEY,
+    km.HINTS_HIDE_SITES_KEY,
+    km.HINTS_RETURN_MS_KEY,
+    km.MARKS_PREVIEW_KEY,
+    km.STICKY_SHIFT_PICK_KEY,
+    km.HINT_SHIFT_PICK_KEY,
+    km.HINT_MODES_KEY,
+    ...Object.keys(km.HINT_COLOR_DEFAULTS),
     km.BARE_TAB_JUMPS_KEY,
     km.SCROLLOFF_KEY,
     km.LINE_NUMBERS_KEY,
@@ -211,7 +263,19 @@
       moved = el[prop] !== before;
     }
     el.scrollTo({ [key]: before, behavior: "instant" });
+    // Its scroll events (they come a moment later) aren't anyone moving:
+    // see probeEcho().
+    probed.set(el, { top: el.scrollTop, left: el.scrollLeft, at: Date.now() });
     return moved;
+  }
+
+  // Where probeScroll() left each element it nudged, and when.
+  const probed = new WeakMap();
+  // A scroll event that's just probeScroll()'s nudge-and-back: el is
+  // where the probe left it, a moment ago.
+  function probeEcho(el) {
+    const p = el && probed.get(el);
+    return !!p && Date.now() - p.at < 1000 && el.scrollTop === p.top && el.scrollLeft === p.left;
   }
 
   function isScrollableElement(el, axis) {
@@ -469,7 +533,12 @@
 
       let delta = Math.ceil(amount * (elapsed / duration) * calibration);
       if (!keyStillDown()) delta = Math.max(0, Math.min(delta, amount - totalDelta));
-      if (!delta) return;
+      // Done — but a frame with no time since the last (a busy page) is
+      // a step of 0, not the end: it used to stop there without moving.
+      if (!delta) {
+        if (!elapsed && totalDelta < amount) requestAnimationFrame(frame);
+        return;
+      }
       beforeOwnScroll(target, axis);
       const before = target[prop];
       target.scrollBy({ [key]: sign * delta, behavior: "instant" });
@@ -511,7 +580,7 @@
   function* walkElements(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (OUR_HOST_IDS.has(node.id) || node === hintHost || node === hudHost) continue;
+      if (OUR_HOST_IDS.has(node.id) || node === hintHost || node === hudHost || (sticky && node === sticky.host)) continue;
       yield node;
       if (node.shadowRoot) yield* walkElements(node.shadowRoot);
     }
@@ -567,6 +636,9 @@
   // a second chance for elements whose center happens to sit under a
   // child overlay.
   function visibleHintRect(el) {
+    // Off screen: no (cheap, before the style check below).
+    const box = el.getBoundingClientRect();
+    if (box.bottom <= 0 || box.right <= 0 || box.top >= window.innerHeight || box.left >= window.innerWidth) return null;
     if (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true })) return null;
     const root = el.getRootNode();
     const hitRoot = root.elementFromPoint ? root : document;
@@ -581,30 +653,84 @@
         [left + 2, top + 2]
       ];
       for (const [x, y] of points) {
-        const hit = hitRoot.elementFromPoint(x, y);
+        // Past Vimscope's own pop-ups (the key echo in the corner, a
+        // fading hint layer): they never count as covering a link.
+        const hits = hitRoot.elementsFromPoint ? hitRoot.elementsFromPoint(x, y) : [hitRoot.elementFromPoint(x, y)];
+        const hit = hits.find((h) => h && h !== hudHost && h !== hintHost && h !== findHost && !(h.closest && h.closest("[data-vimscope-ui]")));
         if (hit && (hit === el || el.contains(hit) || hit.contains(el))) return { left, top, right, bottom };
       }
     }
     return null;
   }
 
-  function collectHintTargets(kind) {
-    const selector = kind === "copy" ? "a[href]" : CLICKABLE_SELECTOR;
+  // What kind of thing a clickable is, for hint modes that only want
+  // some kinds (page-nav-keymap.js's HINT_KINDS).
+  function clickKind(el) {
+    if (el.matches("a[href], [role='link']")) return "links";
+    if (isTextInput(el) || el.matches("select, textarea, [contenteditable=''], [contenteditable='true'], [role='textbox'], [role='searchbox'], [role='combobox']")) return "inputs";
+    return "buttons";
+  }
+
+  // An element of its own that scrolls (not the page itself, whose keys
+  // already scroll it). Cheap size checks first: the computed style and
+  // the probe only for boxes with more inside than they show.
+  function isScrollArea(el) {
+    if (el === document.documentElement || el === document.body) return false;
+    const y = el.scrollHeight - el.clientHeight > 4 && el.clientHeight > 30;
+    const x = el.scrollWidth - el.clientWidth > 4 && el.clientWidth > 30;
+    if (!y && !x) return false;
+    return (y && isScrollableElement(el, "y")) || (x && isScrollableElement(el, "x"));
+  }
+
+  function isTextBlockEl(el) {
+    const PE = globalThis.VimscopePageElements;
+    return !!(PE && PE.isTextBlock && PE.isTextBlock(el));
+  }
+
+  // spec: { kinds: [...HINT_KINDS ids], copy } → [{ el, rect, kind }],
+  // kind being "click" (links, buttons, inputs), "scroll" or "text".
+  function collectHintTargets(spec) {
+    const search = hintTargetSearch(spec);
+    let step = search.next();
+    while (!step.done) step = search.next();
+    return step.value;
+  }
+
+  // The search itself, pausing (yield) every so often so that the labels
+  // that stay up (g f, f's Vimscope style) can do it in slices between
+  // keys: runHintSearch().
+  function* hintTargetSearch(spec) {
+    const kinds = new Set(spec.copy ? ["links"] : spec.kinds);
+    const wantClick = kinds.has("links") || kinds.has("buttons") || kinds.has("inputs");
+    const selector = spec.copy ? "a[href]" : CLICKABLE_SELECTOR;
     const targets = [];
     const included = new Set();
+    const texts = [];
+    let seen = 0;
     for (const el of walkElements(document.documentElement)) {
-      if (!el.matches(selector) || el.disabled) continue;
+      if (++seen % 200 === 0) yield;
+      let kind = null;
+      if (wantClick && el.matches(selector) && !el.disabled && kinds.has(spec.copy ? "links" : clickKind(el))) kind = "click";
+      else if (kinds.has("scroll") && isScrollArea(el)) kind = "scroll";
+      else if (kinds.has("text") && isTextBlockEl(el)) kind = "text";
+      if (!kind) continue;
       const rect = visibleHintRect(el);
       if (!rect) continue;
+      if (kind === "text") {
+        texts.push({ el, rect, kind });
+        continue;
+      }
       // A clickable nested inside another one with (near enough) the same
       // box — <a><button>…</button></a>, a role=button div wrapping its
       // own <span tabindex> — is one target on screen; hinting both just
       // stacks two labels on top of each other.
       let ancestor = parentAcrossShadow(el);
       let duplicate = false;
-      for (let depth = 0; ancestor && depth < 4; depth++, ancestor = parentAcrossShadow(ancestor)) {
+      for (let depth = 0; kind === "click" && ancestor && depth < 4; depth++, ancestor = parentAcrossShadow(ancestor)) {
         if (!included.has(ancestor)) continue;
-        const a = targets.find((t) => t.el === ancestor).rect;
+        const t = targets.find((t) => t.el === ancestor);
+        if (t.kind !== "click") break;
+        const a = t.rect;
         duplicate =
           Math.abs(a.left - rect.left) < 4 &&
           Math.abs(a.top - rect.top) < 4 &&
@@ -614,7 +740,13 @@
       }
       if (duplicate) continue;
       included.add(el);
-      targets.push({ el, rect });
+      targets.push({ el, rect, kind });
+    }
+    // Blocks of text: the innermost wins (a paragraph, not the quote or
+    // the list item around it), so labels don't stack.
+    for (const t of texts) {
+      if (texts.some((o) => o !== t && t.el.contains(o.el))) continue;
+      targets.push(t);
     }
     return targets;
   }
@@ -622,79 +754,157 @@
   // Vimium's own label scheme: prefix-free (no label is the start of
   // another, so a label is complete the moment it's typed — no Enter, no
   // timeout), shortest labels first.
-  function hintLabels(count) {
+  // ordered: sorted by the alphabet's own order (multi-follow: its first
+  // keys label the first things), not by character code.
+  // ordered also takes the last keys (multi-follow's symbols) as the
+  // first keys of two-key labels, and gives out one-key labels first.
+  function hintLabels(count, chars = hintChars, ordered = false) {
     let labels = [""];
     let offset = 0;
+    const gen = ordered ? [...chars].reverse() : [...chars];
     while (labels.length - offset < count || labels.length === 1) {
       const label = labels[offset++];
-      for (const ch of hintChars) labels.push(ch + label);
+      for (const ch of gen) labels.push(ch + label);
+    }
+    if (ordered) {
+      // Every label left is a complete one; the best count of them, in
+      // the alphabet's order as typed.
+      const rank = (s) => [...s].map((c) => String.fromCharCode(65 + chars.indexOf(c))).join("");
+      return labels
+        .slice(offset)
+        .map((s) => s.split("").reverse().join(""))
+        .sort((a, b) => a.length - b.length || (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0))
+        .slice(0, count);
     }
     labels = labels.slice(offset, offset + count);
     return labels.sort().map((s) => s.split("").reverse().join(""));
   }
 
   let hintHost = null;
-  // { kind: "click" | "newTab" | "copy", typed, hints: [{ el, label, node }] }
+  // { spec, newTab, typed, hints: [{ el, kind, label, node }] }. spec:
+  // { kinds, newTab, copy, name } — a built-in mode (page-nav-keymap.js's
+  // BUILTIN_HINT_MODES), yf's copy, or one of yours. newTab is where links
+  // open right now: spec.newTab, flipped by each Shift.
   let hintState = null;
 
-  function startHints(kind) {
-    const targets = collectHintTargets(kind);
-    if (!targets.length) {
-      showHud(kind === "copy" ? "No links found" : "Nothing to click here");
+  // Readable text on a hint of colour hex: dark on light, light on dark.
+  function hintTextColor(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+    return lum > 0.55 ? "#1e1e2e" : "#f5f5f5";
+  }
+
+  function hintColorFor(kind, state = hintState) {
+    if (kind === "text") return hintColors[km.HINT_COLOR_TEXT_KEY];
+    if (kind === "scroll") return hintColors[km.HINT_COLOR_SCROLL_KEY];
+    if (state && state.spec && state.spec.copy) return "#cba6f7";
+    return state && state.newTab ? hintColors[km.HINT_COLOR_NEW_TAB_KEY] : hintColors[km.HINT_COLOR_KEY];
+  }
+
+  function paintHint(hint, state = hintState) {
+    const bg = hintColorFor(hint.kind, state);
+    hint.node.style.background = bg;
+    hint.node.style.borderColor = `color-mix(in srgb, ${bg} 65%, black)`;
+    hint.node.style.color = hintTextColor(bg);
+  }
+
+  function hintHud() {
+    const { spec, newTab } = hintState;
+    const has = (k) => hintState.hints.some((h) => h.kind === k);
+    let what;
+    if (spec.copy) what = "Copy link URL";
+    else if (!has("click")) what = spec.name || (has("text") ? "Pick a block of text" : "Pick an area to scroll");
+    else what = `${spec.name ? spec.name + ": " : ""}${newTab ? "open in a new tab" : "open here"}${spec.copy ? "" : " (Shift: " + (newTab ? "here" : "new tab") + ")"}`;
+    showHud(`${what} — type a hint, * lists every file on the page to download, Esc to cancel`, true);
+  }
+
+  // kindOrSpec: "click" | "newTab" | "copy" (the old names) or a spec.
+  function startHints(kindOrSpec) {
+    const spec =
+      typeof kindOrSpec === "string"
+        ? kindOrSpec === "copy"
+          ? { kinds: ["links"], copy: true }
+          : km.BUILTIN_HINT_MODES[kindOrSpec === "newTab" ? "linkHintsNewTab" : "linkHints"]
+        : kindOrSpec;
+    const targets = collectHintTargets(spec);
+    // Vimscope style (and g f not on): the labels stay up while you move,
+    // as g f's do, until you pick one or press Esc.
+    const useSticky = hintStyle === "vimscope" && !sticky && window === top;
+    if (targets.length && useSticky) {
+      startSticky(false, spec);
       return;
     }
-    const labels = hintLabels(targets.length);
+    if (!targets.length) {
+      const only = spec.kinds.length === 1 ? spec.kinds[0] : "";
+      showHud(spec.copy ? "No links found" : only === "text" ? "No blocks of text on screen" : only === "scroll" ? "Nothing to scroll here" : "Nothing to click here");
+      return;
+    }
+    const labels = hintLabels(targets.length, hintChars, hintStyle === "vimscope");
+    let shadow;
+    ({ host: hintHost, shadow } = makeHintLayer());
 
-    hintHost = document.createElement("div");
-    hintHost.style.all = "initial";
-    hintHost.style.position = "fixed";
-    hintHost.style.inset = "0";
-    hintHost.style.zIndex = "2147483647";
-    hintHost.style.pointerEvents = "none";
-    const shadow = hintHost.attachShadow({ mode: "open" });
+    hintState = { spec, newTab: !!spec.newTab, typed: "", hints: [] };
+    hintState.hints = targets.map(({ el, rect, kind }, i) => ({ el, kind, label: labels[i], node: placeHint(shadow, rect, kind) }));
+    hintState.hints.forEach((h) => paintHint(h));
+    renderHints();
+    document.documentElement.append(hintHost);
+
+    hintHud();
+    window.addEventListener("wheel", exitHints, { capture: true, passive: true });
+    window.addEventListener("resize", exitHints);
+    window.addEventListener("blur", exitHints);
+  }
+
+  // A full-window layer for hint labels, in its own shadow root.
+  function makeHintLayer() {
+    const host = document.createElement("div");
+    host.setAttribute("data-vimscope-ui", "");
+    host.style.all = "initial";
+    host.style.position = "fixed";
+    host.style.inset = "0";
+    host.style.zIndex = "2147483647";
+    host.style.pointerEvents = "none";
+    const shadow = host.attachShadow({ mode: "open" });
     const style = document.createElement("style");
     style.textContent = `
       .hint {
         position: fixed;
         font: bold 11px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
         text-transform: uppercase;
-        color: #1e1e2e;
-        background: #f9e2af;
-        border: 1px solid #df8e1d;
+        border: 1px solid;
         border-radius: 3px;
         padding: 0 3px;
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
         white-space: nowrap;
       }
-      .hint.newTab { background: #89dceb; border-color: #04a5e5; }
-      .hint.copy { background: #cba6f7; border-color: #8839ef; }
+      /* Blocks of text and scrollable areas: a corner tag, so they read
+         differently from a link's label. */
+      .hint.text { border-radius: 3px 3px 3px 0; }
+      .hint.scroll { border-radius: 3px 3px 0 3px; }
       .typed { opacity: 0.4; }
     `;
     shadow.append(style);
-
-    const hints = targets.map(({ el, rect }, i) => {
-      const node = document.createElement("div");
-      node.className = `hint ${kind}`;
-      node.style.left = `${rect.left}px`;
-      node.style.top = `${rect.top}px`;
-      shadow.append(node);
-      return { el, label: labels[i], node };
-    });
-    hintState = { kind, typed: "", hints };
-    renderHints();
-    document.documentElement.append(hintHost);
-
-    const labelsByKind = { click: "Follow link", newTab: "Open in new tab", copy: "Copy link URL" };
-    showHud(`${labelsByKind[kind]} — type a hint, * lists every file on the page to download, Esc to cancel`, true);
-    window.addEventListener("wheel", exitHints, { capture: true, passive: true });
-    window.addEventListener("resize", exitHints);
-    window.addEventListener("blur", exitHints);
+    return { host, shadow };
   }
 
-  function renderHints() {
-    const { typed, hints } = hintState;
+  // One label, at rect, in a layer's shadow root.
+  function placeHint(shadow, rect, kind) {
+    const node = document.createElement("div");
+    node.className = `hint ${kind}`;
+    node.dataset.kind = kind;
+    // A scrollable area's label goes in its top-right corner, clear of
+    // the first link inside it.
+    if (kind === "scroll") node.style.right = `${Math.max(0, window.innerWidth - rect.right)}px`;
+    else node.style.left = `${rect.left}px`;
+    node.style.top = `${rect.top}px`;
+    shadow.append(node);
+    return node;
+  }
+
+  function renderHints(state = hintState) {
+    const { typed, hints } = state;
     for (const hint of hints) {
-      const matches = hint.label.startsWith(typed);
+      const matches = !hint.off && hint.label.startsWith(typed);
       hint.node.style.display = matches ? "block" : "none";
       if (!matches) continue;
       const done = document.createElement("span");
@@ -715,6 +925,13 @@
     window.removeEventListener("blur", exitHints);
   }
 
+  function hintPassesThrough(event) {
+    const k = event.key;
+    if (MODIFIER_KEYS.has(k) || k === "Escape" || k === "Backspace") return false;
+    if (k === "*" && !hintChars.includes("*") && !event.ctrlKey && !event.altKey && !event.metaKey) return false;
+    return event.ctrlKey || event.altKey || event.metaKey || k.length !== 1 || !hintChars.includes(k);
+  }
+
   function handleHintKey(event) {
     event.preventDefault();
     if (event.key === "Escape") {
@@ -724,6 +941,15 @@
     if (event.key === "Backspace") {
       hintState.typed = hintState.typed.slice(0, -1);
       renderHints();
+      return;
+    }
+    // Shift: links open the other way (here ⇄ new tab), each press; the
+    // labels change colour at once.
+    if (event.key === "Shift") {
+      if (event.repeat || hintState.spec.copy) return;
+      hintState.newTab = !hintState.newTab;
+      hintState.hints.forEach((h) => paintHint(h));
+      hintHud();
       return;
     }
     // * (f then *): download every file link on the page instead.
@@ -738,13 +964,514 @@
     const remaining = hintState.hints.filter((h) => h.label.startsWith(typed));
     if (!remaining.length) return;
     if (remaining.length === 1 && remaining[0].label === typed) {
-      const { kind } = hintState;
+      const { spec, newTab } = hintState;
+      const hint = remaining[0];
       exitHints();
-      activateHint(remaining[0].el, kind);
+      if (hint.kind === "scroll") pickScrollArea(hint.el);
+      else if (hint.kind === "text") pickTextBlock(hint.el);
+      else activateHint(hint.el, spec.copy ? "copy" : newTab ? "newTab" : "click");
       return;
     }
     hintState.typed = typed;
     renderHints();
+  }
+
+  // --- Multi-follow (g f) ---
+  //
+  // f's labels (links, buttons, inputs, scrollable areas) that stay up:
+  // pick one and the rest are still there, and so is everything else —
+  // the labels use only the keys in STICKY_HINT_CHARS_KEY (which, while
+  // it's on, do nothing else), so every other key — j / k / gg / G / d /
+  // u by default — does what it always does. While the page moves the
+  // labels go; once it's still for STICKY_SETTLE_MS they come back for
+  // what's on screen then. Things appearing (a page loading in, a menu
+  // opening) bring new labels — checked at most every STICKY_MUTATION_MS.
+  // Following a link to another page keeps it on: background.js remembers
+  // the tab, and the next page asks when it loads. Shift on its own (not
+  // as part of G and the like) switches links between here and a new
+  // tab. Out of the way while you type in a box or another mode (f, the
+  // keys panel…) is open. Esc, or g f again, ends it. Top frame only.
+  const STICKY_SETTLE_MS = 180;
+  const STICKY_MUTATION_MS = 500;
+  // Following (STICKY_FOLLOW_KEY): while it moves, new things on screen are
+  // looked for this often, and the labels move every frame.
+  const STICKY_FOLLOW_MS = 150;
+  let sticky = null; // { host, shadow, newTab, typed, hints, alphabet, sig, dirty, movedAt, refreshedAt, shown, shiftFlipped, baseNewTab, observer, tick }
+
+  // The label keys: just the setting's.
+  const stickyAlphabet = () => (sticky && sticky.once ? hintChars : stickyChars);
+
+  const stickyPaused = () => ownsKeyboard() || insertMode || typingInField() || document.visibilityState === "hidden";
+
+  function showSticky(on) {
+    if (!sticky || sticky.shown === on) return;
+    sticky.shown = on;
+    sticky.host.style.display = on ? "" : "none";
+  }
+
+  // moved: the page moved (scroll, resize, a pick) — following, the
+  // labels go with it; otherwise hide until it's still.
+  function markStickyDirty(moved) {
+    if (!sticky) return;
+    sticky.dirty = true;
+    if (!moved) return;
+    // Labels hidden while moving, back on letting go of the key: the
+    // page gliding to a stop after that (smooth scrolling) doesn't hide
+    // them again — they're on the page, so they glide along.
+    if (sticky.released && !sticky.keyDown && Date.now() - sticky.released < 600 && !stickyFollowing()) {
+      sticky.glidedAt = Date.now();
+      return;
+    }
+    sticky.released = 0;
+    sticky.movedAt = Date.now();
+    if (stickyFollowing() && sticky.shown) {
+      if (!sticky.frame) sticky.frame = requestAnimationFrame(trackSticky);
+      return;
+    }
+    sticky.typed = "";
+    showSticky(false);
+    // A search under way is for where the page was: drop it.
+    sticky.search = null;
+  }
+
+  // Each frame while the page moves: every label to where its element is
+  // now; gone off screen (or out of the page), hidden.
+  function trackSticky() {
+    if (!sticky) return;
+    sticky.frame = 0;
+    positionStickyHints();
+    if (Date.now() - sticky.movedAt < 400) sticky.frame = requestAnimationFrame(trackSticky);
+  }
+  // The labels are placed on the page (not over the window), so when the
+  // page itself scrolls the browser moves them with it, not a frame late;
+  // this puts right what doesn't scroll with it (inner scroll boxes,
+  // fixed headers, things that moved).
+  function positionStickyHints() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const sx = window.scrollX;
+    const sy = window.scrollY;
+    for (const hint of sticky.hints) {
+      const r = hint.el.isConnected ? hint.el.getBoundingClientRect() : null;
+      const off = !r || !r.width || r.bottom <= 0 || r.top >= h || r.right <= 0 || r.left >= w;
+      if (off !== !!hint.off) {
+        hint.off = off;
+        hint.node.style.display = !off && hint.label.startsWith(sticky.typed) ? "block" : "none";
+      }
+      if (off) continue;
+      hint.node.style.top = `${Math.max(0, r.top) + sy}px`;
+      hint.node.style.right = "";
+      if (hint.kind === "scroll") {
+        hint.node.style.left = `${Math.min(w, r.right) + sx}px`;
+        hint.node.style.transform = "translateX(-100%)";
+      } else hint.node.style.left = `${Math.max(0, r.left) + sx}px`;
+    }
+  }
+
+  // Following: labels stay with their elements; new ones get a label from
+  // a pool (the ordered labels for a few more than are on screen) that
+  // isn't in use. Only when the pool runs out is everything relabelled.
+  function relabelStickyKeeping(targets, alphabet) {
+    if (sticky.alphabet !== alphabet || !sticky.pool || sticky.pool.length < targets.length) {
+      sticky.pool = hintLabels(Math.max(targets.length + 10, Math.ceil(targets.length * 1.5)), alphabet, true);
+      for (const hint of sticky.hints) hint.node.remove();
+      sticky.hints = [];
+      sticky.typed = "";
+    }
+    sticky.alphabet = alphabet;
+    const had = new Map(sticky.hints.map((hint) => [hint.el, hint]));
+    const used = new Set();
+    const next = [];
+    const fresh = [];
+    for (const t of targets) {
+      const old = had.get(t.el);
+      if (old && old.kind === t.kind && !used.has(old.label)) {
+        had.delete(t.el);
+        used.add(old.label);
+        next.push(old);
+      } else fresh.push(t);
+    }
+    for (const hint of had.values()) hint.node.remove();
+    const free = sticky.pool.filter((label) => !used.has(label));
+    for (const t of fresh) {
+      const hint = { el: t.el, kind: t.kind, label: free.shift(), node: placeHint(sticky.shadow, t.rect, t.kind) };
+      paintHint(hint, sticky);
+      next.push(hint);
+    }
+    const changed = fresh.length > 0 || next.length !== sticky.hints.length;
+    sticky.hints = next;
+    positionStickyHints();
+    if (changed) renderHints(sticky);
+    return changed;
+  }
+
+  // Whether the labels move with the page: g f's setting, or f's.
+  // ; (hintFollowToggle) switches it for as long as these labels are up.
+  const stickyFollowing = () => !!sticky && (sticky.followOverride ?? !hidesHere());
+  // HINTS_HIDE_KEY, flipped on the sites listed for that.
+  function hidesHere() {
+    const SiteMatch = globalThis.VimscopeSiteMatch;
+    const listed = !!SiteMatch && hintsHideSites.length > 0 && SiteMatch.matchingPatterns(hintsHideSites, location).length > 0;
+    return hintsHide !== listed;
+  }
+
+  // The note at the end of the message: what ; does now.
+  function followNote() {
+    const key = keymap.hintFollowToggle;
+    if (!key) return "";
+    return ` · ${key} ${stickyFollowing() ? "hides labels while moving" : "keeps labels moving with the page"}`;
+  }
+
+  function toggleHintFollow() {
+    if (!sticky) return showHud("Nothing to switch — this is for while f / F / g f / g F labels are up");
+    sticky.followOverride = !stickyFollowing();
+    sticky.dirty = true;
+    stickyHud();
+  }
+
+  function stickyHud() {
+    if (!sticky) return;
+    if (sticky.once) {
+      const { spec, newTab } = sticky;
+      const has = (k) => sticky.hints.some((h) => h.kind === k);
+      let what;
+      if (spec.copy) what = "Copy link URL";
+      else if (!has("click")) what = spec.name || (has("text") ? "Pick a block of text" : "Pick an area to scroll");
+      else what = `${spec.name ? spec.name + ": " : ""}${newTab ? "open in a new tab" : "open here"} (Shift: ${newTab ? "here" : "new tab"})`;
+      showHud(`${what} — type a hint, move as usual, * lists every file on the page to download, Esc to cancel${followNote()}`, true);
+      return;
+    }
+    showHud(`Multi-follow: ${sticky.newTab ? "new tab" : "open here"} (Shift: ${sticky.newTab ? "here" : "new tab"}) · move as usual · Esc ends${followNote()}`, true);
+  }
+
+  function refreshSticky() {
+    if (!sticky) return;
+    const now = Date.now();
+    if (stickyFollowing() && sticky.shown) {
+      // Moving: look for new things every STICKY_FOLLOW_MS; still, only
+      // as often as something appearing allows.
+      const moving = now - sticky.movedAt < STICKY_SETTLE_MS;
+      if (now - sticky.refreshedAt < (moving ? STICKY_FOLLOW_MS : STICKY_MUTATION_MS)) return;
+      if (sticky.search) return;
+      sticky.dirty = false;
+      sticky.refreshedAt = now;
+      const s = sticky;
+      runHintSearch((targets) => {
+        if (sticky === s && relabelStickyKeeping(targets, stickyAlphabet())) stickyHud();
+      });
+      return;
+    }
+    // Hidden while moving: back when you let go of the key that moved it
+    // (stickyKeyUp), or once it's been still for hintsReturnMs.
+    if (!sticky.released && now - sticky.movedAt < hintsReturnMs) return;
+    // Something appearing, not you moving: not more than every so often,
+    // and not halfway through typing a label. Just after letting go, the
+    // page may still glide on a little (smooth scrolling finishing its
+    // step): one more look once that's done, without waiting.
+    const glided = sticky.glidedAt && now - sticky.glidedAt >= 120;
+    if (sticky.shown && ((now - sticky.refreshedAt < STICKY_MUTATION_MS && !glided) || sticky.typed)) return;
+    if (glided) sticky.glidedAt = 0;
+    if (sticky.search) return;
+    sticky.dirty = false;
+    sticky.refreshedAt = now;
+    const s = sticky;
+    const movedAt = s.movedAt;
+    runHintSearch((targets) => {
+      if (sticky !== s) return;
+      // Moved while it looked (labels hidden while moving): look again
+      // once it's still.
+      if (s.movedAt !== movedAt && !stickyFollowing()) {
+        s.dirty = true;
+        return;
+      }
+      applyStickyTargets(targets);
+    });
+  }
+
+  // On a big page the search takes a while (Reddit-sized: a few hundred
+  // ms). In slices of STICKY_SLICE_MS, with the keys handled in between,
+  // so j / d / u start moving at once; done(targets) when it's finished —
+  // all the labels at once. The first look (f, g f) is done in one go.
+  const STICKY_SLICE_MS = 8;
+  const sliceChannel = new MessageChannel();
+  let sliceNext = null;
+  sliceChannel.port1.onmessage = () => sliceNext && sliceNext();
+  function runHintSearch(done) {
+    const s = sticky;
+    const search = hintTargetSearch(s.spec);
+    const whole = !s.looked;
+    s.looked = true;
+    s.search = search;
+    const slice = () => {
+      if (sticky !== s || s.search !== search) return;
+      const end = performance.now() + STICKY_SLICE_MS;
+      let step;
+      do step = search.next();
+      while (!step.done && (whole || performance.now() < end));
+      if (!step.done) {
+        sliceNext = slice;
+        sliceChannel.port2.postMessage(0);
+        return;
+      }
+      s.search = null;
+      done(step.value);
+    };
+    slice();
+  }
+
+  function applyStickyTargets(targets) {
+    const alphabet = stickyAlphabet();
+    const sig = alphabet + "|" + targets.map((t) => `${t.kind}${Math.round(t.rect.left)},${Math.round(t.rect.top)}`).join(";");
+    const same = sig === sticky.sig && targets.length === sticky.hints.length && targets.every((t, i) => t.el === sticky.hints[i].el);
+    if (stickyFollowing()) {
+      if (relabelStickyKeeping(targets, alphabet) || !sticky.shown) stickyHud();
+      showSticky(true);
+      return;
+    }
+    if (!same) {
+      for (const h of sticky.hints) h.node.remove();
+      const labels = hintLabels(targets.length, alphabet, true);
+      sticky.alphabet = alphabet;
+      sticky.sig = sig;
+      sticky.typed = "";
+      sticky.hints = targets.map(({ el, rect, kind }, i) => ({ el, kind, label: labels[i], node: placeHint(sticky.shadow, rect, kind) }));
+      sticky.hints.forEach((h) => paintHint(h, sticky));
+      positionStickyHints();
+      renderHints(sticky);
+    }
+    // Placed again even when nothing changed: the labels sit on the page,
+    // so after scrolling, ones on things that don't scroll with it (a
+    // fixed header) were left where the page had been.
+    else positionStickyHints();
+    if (!sticky.shown || !same) stickyHud();
+    showSticky(true);
+  }
+
+  function tickSticky() {
+    if (!sticky) return;
+    if (stickyPaused()) {
+      if (sticky.shown) {
+        showSticky(false);
+        sticky.typed = "";
+      }
+      sticky.dirty = true;
+      return;
+    }
+    if (sticky.dirty || !sticky.shown) refreshSticky();
+  }
+
+  // The page moving: the page itself, the wheel, or a big box you scroll
+  // around in. A small box scrolling (a carousel going round by itself)
+  // isn't you moving — counting it kept labels hidden for good when ; had
+  // them hide while moving — just a change to look at again.
+  const stickyMoved = (event) => {
+    const t = event && event.type === "scroll" ? event.target : null;
+    // Vimscope's own check for what can scroll (labelling scroll areas)
+    // nudges a box and puts it back: not you moving. Counting it hid
+    // the labels again on every look, for good.
+    if (t && probeEcho(t === document ? document.scrollingElement || document.documentElement : t)) return;
+    if (t && t.nodeType === 1 && t !== document.documentElement && t !== document.body) {
+      if (t.clientHeight < window.innerHeight * 0.4 && t.clientWidth < window.innerWidth * 0.6) {
+        if (sticky) sticky.dirty = true;
+        return;
+      }
+    }
+    markStickyDirty(true);
+  };
+  // Shift: links open the other way (here ⇄ new tab) the moment it goes
+  // down, the labels changing colour at once. If another key goes down
+  // while it's held (G, J…), that Shift was for a capital: back again.
+  function flipSticky() {
+    sticky.newTab = !sticky.newTab;
+    sticky.hints.forEach((h) => paintHint(h, sticky));
+    stickyHud();
+  }
+  function stickyKeyDown(event) {
+    if (!sticky) return;
+    if (event.key === "Shift") {
+      if (event.repeat) return;
+      sticky.shiftFlipped = !stickyPaused() && !sticky.spec.copy;
+      sticky.shiftPicked = false;
+      if (sticky.shiftFlipped) flipSticky();
+      return;
+    }
+    // Shift + a label's letter (STICKY_SHIFT_PICK_KEY on): that's a pick
+    // in the switched state, so it stays switched.
+    if (sticky.shiftFlipped && stickyShiftLabel(event)) {
+      sticky.shiftPicked = true;
+      return;
+    }
+    if (sticky.shiftFlipped && !MODIFIER_KEYS.has(event.key)) {
+      sticky.shiftFlipped = false;
+      flipSticky();
+    }
+    // The key that may move the page (j, d, G…), for stickyKeyUp.
+    if (!MODIFIER_KEYS.has(event.key) && !event.repeat) {
+      sticky.keyDown = event.code || event.key;
+      sticky.keyDownAt = Date.now();
+      sticky.released = 0;
+    }
+  }
+  // The label character a Shift+letter stands for (g f / g F with
+  // STICKY_SHIFT_PICK_KEY on, f / F with HINT_SHIFT_PICK_KEY), or "".
+  function stickyShiftLabel(event) {
+    if (!sticky || !(sticky.once ? hintShiftPick : stickyShiftPick) || !event.shiftKey) return "";
+    if (!/^[A-Z]$/.test(event.key)) return "";
+    const ch = event.key.toLowerCase();
+    return sticky.alphabet.includes(ch) ? ch : "";
+  }
+
+  // Letting go of a Shift that was held for Shift + label picks: back to
+  // how it was before it went down.
+  function stickyKeyUp(event) {
+    if (!sticky) return;
+    // Letting go of a key that moved the page with labels hidden while
+    // moving: they come back now, not after waiting to see it's still.
+    if (sticky.keyDown && (event.code || event.key) === sticky.keyDown) {
+      sticky.keyDown = null;
+      if (sticky.movedAt >= sticky.keyDownAt && !sticky.shown && !stickyFollowing()) {
+        sticky.released = Date.now();
+        if (!stickyPaused()) refreshSticky();
+      }
+    }
+    if (event.key !== "Shift") return;
+    if (sticky.shiftFlipped && sticky.shiftPicked) flipSticky();
+    sticky.shiftFlipped = false;
+    sticky.shiftPicked = false;
+  }
+  // Listened for from the start (page-nav.js loads before
+  // global-hotkeys.js), so these come before the key handler that stops
+  // G and the rest from going further.
+  window.addEventListener("keydown", stickyKeyDown, true);
+  window.addEventListener("keyup", stickyKeyUp, true);
+
+  // fromPage: on again after following a link (background.js already knows).
+  // onceSpec: f / F / yf / a hint mode's spec — one pick, f's characters,
+  // not carried to the next page.
+  // newTab: g F — links open in a new tab to start with (and on the next
+  // page too).
+  function startSticky(fromPage, onceSpec = null, newTab = false) {
+    if (sticky || window !== top) return;
+    const { host, shadow } = makeHintLayer();
+    // On the page, at its top-left corner (see positionStickyHints()).
+    host.style.position = "absolute";
+    host.style.inset = "auto";
+    host.style.left = "0";
+    host.style.top = "0";
+    host.style.width = "0";
+    host.style.height = "0";
+    const pageStyle = document.createElement("style");
+    pageStyle.textContent = ".hint { position: absolute; }";
+    shadow.append(pageStyle);
+    sticky = { once: !!onceSpec, spec: onceSpec || km.BUILTIN_HINT_MODES.linkHints, host, shadow, newTab: onceSpec ? !!onceSpec.newTab : !!newTab, typed: "", hints: [], alphabet: "", sig: "", pool: null, frame: 0, dirty: true, movedAt: 0, refreshedAt: 0, shown: true, shiftFlipped: false, baseNewTab: !!newTab, followOverride: null, keyDown: null, keyDownAt: 0, released: 0, glidedAt: 0 };
+
+    showSticky(false);
+    document.documentElement.append(host);
+    sticky.observer = new MutationObserver((records) => {
+      if (!sticky) return;
+      const ours = (n) => n === sticky.host || n === hudHost || n === hintHost || (n.nodeType === 1 && n.hasAttribute("data-vimscope-ui"));
+      if (records.every((r) => r.type === "childList" && [...r.addedNodes, ...r.removedNodes].every(ours))) return;
+      sticky.dirty = true;
+    });
+    sticky.observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "href", "disabled", "aria-hidden", "aria-expanded", "open"] });
+    window.addEventListener("scroll", stickyMoved, { capture: true, passive: true });
+    window.addEventListener("wheel", stickyMoved, { capture: true, passive: true });
+    window.addEventListener("resize", stickyMoved);
+    sticky.tick = setInterval(tickSticky, 100);
+    if (!fromPage && !onceSpec) send({ type: "vimscope:multi_follow", on: true, newTab: !!newTab });
+    // Straight away (f's labels shouldn't wait for the first tick).
+    tickSticky();
+    if (onceSpec && !sticky.shown) refreshSticky();
+  }
+
+  function exitSticky(announce) {
+    if (!sticky) return;
+    const s = sticky;
+    sticky = null;
+    clearInterval(s.tick);
+    cancelAnimationFrame(s.frame);
+    s.observer.disconnect();
+    s.host.remove();
+    window.removeEventListener("scroll", stickyMoved, { capture: true });
+    window.removeEventListener("wheel", stickyMoved, { capture: true });
+    window.removeEventListener("resize", stickyMoved);
+    if (!s.once) send({ type: "vimscope:multi_follow", on: false });
+    if (announce && !s.once) showHud("Multi-follow off");
+    else hideHud();
+  }
+
+  // g f / g F: on; again, off; the other one, switches to it. f's labels
+  // up: swapped for these.
+  function toggleMultiFollow(newTab) {
+    if (sticky && sticky.once) exitSticky(false);
+    if (sticky && sticky.baseNewTab === newTab) return exitSticky(true);
+    if (sticky) exitSticky(false);
+    startSticky(false, null, newTab);
+  }
+
+  // From handleModalKey(): true if it was multi-follow's key. Everything
+  // else goes on to the normal keys.
+  function handleStickyKey(event) {
+    if (typingInField() || pending.length || count || event.ctrlKey || event.altKey || event.metaKey) return false;
+    if (event.key === "Escape") {
+      consume(event);
+      if (sticky.typed) {
+        sticky.typed = "";
+        renderHints(sticky);
+      } else exitSticky(true);
+      return true;
+    }
+    if (event.key === "Backspace" && sticky.typed) {
+      consume(event);
+      sticky.typed = sticky.typed.slice(0, -1);
+      renderHints(sticky);
+      return true;
+    }
+    // * (f then *): every file on the page to download instead.
+    if (sticky.once && event.key === "*" && !sticky.alphabet.includes("*")) {
+      consume(event);
+      exitSticky(false);
+      askDownloadAll();
+      return true;
+    }
+    const key = stickyShiftLabel(event) || event.key;
+    if (key.length !== 1 || !sticky.alphabet.includes(key)) return false;
+    consume(event);
+    // Labels not up (the page is moving or just changed): wait for them.
+    if (!sticky.shown) return true;
+    const typed = sticky.typed + key;
+    const remaining = sticky.hints.filter((h) => !h.off && h.label.startsWith(typed));
+    if (!remaining.length) return true;
+    if (remaining.length === 1 && remaining[0].label === typed) {
+      const hint = remaining[0];
+      sticky.typed = "";
+      renderHints(sticky);
+      if (sticky.once) {
+        const { spec, newTab } = sticky;
+        exitSticky(false);
+        if (hint.kind === "scroll") pickScrollArea(hint.el);
+        else if (hint.kind === "text") pickTextBlock(hint.el);
+        else activateHint(hint.el, spec.copy ? "copy" : newTab ? "newTab" : "click");
+        return true;
+      }
+      flashOutline(hint.el, hintColorFor(hint.kind, sticky));
+      if (hint.kind === "scroll") pickScrollArea(hint.el);
+      else activateHint(hint.el, sticky.newTab ? "newTab" : "click");
+      // Whatever that changed gets fresh labels once it settles.
+      markStickyDirty(true);
+      return true;
+    }
+    sticky.typed = typed;
+    renderHints(sticky);
+    return true;
+  }
+
+
+  // A page this tab reached by following a link with multi-follow on.
+  if (window === top) {
+    send({ type: "vimscope:multi_follow_query" }).then((r) => {
+      if (r && r.on && enabled) startSticky(true, null, !!r.newTab);
+    });
   }
 
   // --- Downloads (f then *, and the e list's d / Enter on a selection) ---
@@ -905,6 +1632,31 @@
       el.dispatchEvent(type.startsWith("pointer") ? new PointerEvent(type, init) : new MouseEvent(type, init));
     }
     el.click();
+  }
+
+  // A scrollable area picked with a hint: the page's scroll keys go to it
+  // from now on (as if it had been clicked), with a short outline.
+  function pickScrollArea(el) {
+    lastClicked = el;
+    flashOutline(el, hintColors[km.HINT_COLOR_SCROLL_KEY]);
+    showHud("Scrolling this area — j / k / d / u / gg / G move it");
+  }
+
+  // A block of text picked with a hint: the text cursor in it (i / v / V /
+  // Ctrl+V, y copies, Y copies all of it).
+  function pickTextBlock(el) {
+    flashOutline(el, hintColors[km.HINT_COLOR_TEXT_KEY]);
+    startTextCursor(el, "normal");
+  }
+
+  function flashOutline(el, color) {
+    const r = el.getBoundingClientRect();
+    const box = document.createElement("div");
+    box.setAttribute("data-vimscope-ui", "");
+    box.style.cssText = `all: initial; position: fixed; left: ${r.left}px; top: ${r.top}px; width: ${r.width}px; height: ${r.height}px; outline: 2px solid ${color}; outline-offset: -2px; border-radius: 3px; z-index: 2147483646; pointer-events: none; transition: opacity 0.5s;`;
+    document.documentElement.append(box);
+    setTimeout(() => (box.style.opacity = "0"), 600);
+    setTimeout(() => box.remove(), 1200);
   }
 
   function activateHint(el, kind) {
@@ -1870,8 +2622,13 @@
     scrollToBottom: (n, e) => scrollToEdge("y", true, e),
     scrollFarLeft: (n, e) => scrollToEdge("x", false, e),
     scrollFarRight: (n, e) => scrollToEdge("x", true, e),
-    linkHints: () => startHints("click"),
-    linkHintsNewTab: () => startHints("newTab"),
+    multiFollow: () => toggleMultiFollow(false),
+    hintFollowToggle: () => toggleHintFollow(),
+    multiFollowNewTab: () => toggleMultiFollow(true),
+    linkHints: () => startHints(km.BUILTIN_HINT_MODES.linkHints),
+    linkHintsNewTab: () => startHints(km.BUILTIN_HINT_MODES.linkHintsNewTab),
+    textHints: () => startHints(km.BUILTIN_HINT_MODES.textHints),
+    allHints: () => startHints(km.BUILTIN_HINT_MODES.allHints),
     copyLinkUrl: () => startHints("copy"),
     prevPage: () => followRelLink("prev"),
     nextPage: () => followRelLink("next"),
@@ -2540,7 +3297,7 @@
       scope: shared ? "shared" : "page",
       tabOrder: (order && order.urls) || [],
       posOf: (entry) => markPosition(entry.mark),
-      state: state || { origin },
+      state: state || { origin, preview: marksPreviewDefault },
       onPreview: (entry, st) => previewEntry(entry, st),
       onJump: (entry, st) => finishPreview(entry, st),
       onCancel: (st) => cancelPreview(st),
@@ -3483,10 +4240,17 @@
       return true;
     }
     if (hintState) {
+      // Vimscope style: a key that isn't a label key (or Esc, Backspace,
+      // Shift, *) closes the labels and goes on to do its usual job.
+      if (hintStyle === "vimscope" && hintPassesThrough(event)) {
+        exitHints();
+        return false;
+      }
       consume(event);
       handleHintKey(event);
       return true;
     }
+    if (sticky && !insertMode && handleStickyKey(event)) return true;
     // Downloads running: q / Esc pauses them (not while typing in a box).
     if (
       downloadJob &&
@@ -3708,6 +4472,11 @@
     count = "";
     if (match.startsWith("custom:")) runCommandLine(match.slice("custom:".length));
     else if (match.startsWith("site:")) startSiteMode(Number(match.slice("site:".length)));
+    else if (match.startsWith("hints:")) {
+      const mode = hintModes[Number(match.slice("hints:".length))];
+      if (mode && mode.kinds.length) startHints(mode);
+      else showHud("That hint mode has nothing ticked to label");
+    }
     else ACTION_HANDLERS[match](n, event);
     return true;
   }

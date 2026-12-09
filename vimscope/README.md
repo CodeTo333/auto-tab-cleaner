@@ -291,7 +291,7 @@ Options page (`options.html`) currently has: keep-picker-open-after-activate, pe
 
 **Fixed, at request — `""` across pages (shared marks)**: after `"v` took you to mark `v` on another tab, `""` jumped around within that tab instead of returning. In shared mode the spot a jump leaves (URL, tab, position) is now kept by the background (`vimscopeMarkBack`, session storage), and `""` goes back to it — switching to that tab, or reopening the page if it was closed — while leaving the spot you were on, so `""` again goes forward. Per-page mode's `""` is unchanged (within the page).
 
-**Added, at request — marks list preview and sorting**: in the `M` list, `.` shows only the marks on the page you're on, sorted top to bottom, and previews them: moving the cursor (`j`/`k`, `gg`/`G`, filtering, deleting) scrolls the page straight to the mark under it. `Enter`/`l` stays there (and `""` then goes back to where you pressed `M`); `q`/`Esc` puts the page back where it was. `.` again returns to the full list, with its previous sort and preview setting. `p` turns the same preview on or off for the full list; in shared mode, moving onto another page's mark switches to that tab (after 200 ms, so `j j j` past several tabs doesn't visit each) and the list reopens there with the same cursor, sort and filter. `q`/`Esc` then returns to the tab where `M` was pressed and scrolls every tab the preview visited back to where it was; `Enter` keeps you on the current tab and restores the others. Pages that aren't open aren't opened just to preview them; the footer says `Enter` opens them. While previewing, the list sits at the bottom of the window so the middle of the view, where the mark lands, stays visible. Sorting: `%` by position (tabs in vimscope's tab order, this window first, then how far down each page; this page's marks by their exact position now; pages that aren't open last), `a` by key (`a A b B …`, the default), `t` by when the mark was made (oldest first; marks made before this change count as oldest). Marks now record when they were made (`t`). The background keeps the preview session (`vimscopeMarksPreview`, session storage).
+**Added, at request — marks list preview and sorting**: in the `M` list, `.` shows only the marks on the page you're on, sorted top to bottom, and previews them: moving the cursor (`j`/`k`, `gg`/`G`, filtering, deleting) scrolls the page straight to the mark under it. `Enter`/`l` stays there (and `""` then goes back to where you pressed `M`); `q`/`Esc` puts the page back where it was. `.` again returns to the full list, with its previous sort and preview setting. `p` turns the same preview on or off for the full list (Options → *Marks list: preview on when it opens*, off by default, starts it on; added 2026-12-08); in shared mode, moving onto another page's mark switches to that tab (after 200 ms, so `j j j` past several tabs doesn't visit each) and the list reopens there with the same cursor, sort and filter. `q`/`Esc` then returns to the tab where `M` was pressed and scrolls every tab the preview visited back to where it was; `Enter` keeps you on the current tab and restores the others. Pages that aren't open aren't opened just to preview them; the footer says `Enter` opens them. While previewing, the list sits at the bottom of the window so the middle of the view, where the mark lands, stays visible. Sorting: `%` by position (tabs in vimscope's tab order, this window first, then how far down each page; this page's marks by their exact position now; pages that aren't open last), `a` by key (`a A b B …`, the default), `t` by when the mark was made (oldest first; marks made before this change count as oldest). Marks now record when they were made (`t`). The background keeps the preview session (`vimscopeMarksPreview`, session storage).
 
 **Added, at request — marks list: keys, counts, sorting, placement, line numbers**: the `M` list now has:
 - **Rebindable keys.** It's a third key set next to tabs and bookmarks mode (`vimscopePickerKeymap.marks`), editable on the keybindings page ("Marks list") or with `?` inside the list, the same keys panel as the other modes.
@@ -437,27 +437,48 @@ Asked for on 2026-11-29. Nothing here is built yet. The goal: a mode like `e` or
 
 **First thing to find out:** what the embed on that course page is. Which of 1–3 each of its two scrollbars falls under decides how much work this is.
 
-## Later: link hints for text
+## Link hints: what they label, Shift, colours, and your own hint modes
 
-Asked for on 2026-11-29. Nothing here is built yet. The goal: a key like `f` that labels only the blocks of text on screen. Type a label and you're in that block, the way comment mode (`c`) puts you in a comment: `y` copies all of it, or visual mode picks out exactly the part you want.
+### Link hint style: Vimscope or Vimium
 
-**How it could work**
-- The key (unbound so far, to be chosen) labels each block of text in view: headings, paragraphs, list items, quotes, code, table cells.
-- Typing a label outlines that block, with comment mode's keys for text: `y` copies it all, `i` puts a cursor in it, `v` / `V` start selecting by character / by line (`w`, `b`, `e`, `f`, `t`, `0`, `$`, `j`, `k`…), `y` copies the selection, `Esc` steps back out.
-- The text's own links and buttons don't get labels. `f` is still for those.
+Options → Link hints → **Link hint style** (or `?`) changes how `f`, `F` and `yf` behave:
 
-**What's already there to build it from**
-- The labels: `f`'s, in page-nav.js (`startHints()`), with a new kind.
-- Which elements count as text: the `e` menu's (`isTextBlock()` in page-elements.js).
-- The cursor, visual modes and copying inside one block: text-cursor.js, which comment mode uses.
+- **Vimscope** (default): labels follow the order of your hint characters, so the first characters label the first things on the page and the last ones start the two-key labels. Any key that isn't a hint character does its usual job with the labels still up: `j` / `k` scroll, `G` goes to the bottom. As you move, the labels ride along with their links and buttons and things coming into view get labels; `;` (or the setting below) has them hide while it moves instead. They go when you pick one or press Esc. The default hint characters are `safewqrcmptyivn`, which leave out `j k h l d u g` and `o b x` so those keep working. Capitals are never hint characters. If your own hint characters include any of `j k h l d u g`, those type labels instead of moving the page while `f`'s labels are up; the options page now warns about this under the box.
+- **Vimium**: Vimium's hint characters (`sadfjklewcmpgh`) in Vimium's order; scrolling closes the labels and other keys are ignored until you pick one or press Esc.
 
-So it's mostly joining those three together.
+Hint characters you set yourself are used in either style.
 
-**To decide**
-- The key.
-- Whether a block inside another (a paragraph in a quote) gets its own label, the outer one does, or both.
-- Whether `j`/`k` in an outlined block move on to the next block, as comment mode moves between comments.
-- "Visual block": if that means vim's `Ctrl+V`, selecting a rectangle of columns, it's a separate piece of work. text-cursor.js only selects by character and by line.
+**Shift + a label** (Vimscope style, on by default; Options → Link hints, or `?`): hold Shift and type a label to pick it the way Shift switched to: `f` then Shift + a label opens it in a new tab, `F` then Shift + a label opens it here. Also for `yf` and your hint modes. Only letters count, and capitals of hint characters pick labels instead of doing their own job. Vimium style always works this way. `g f` / `g F` have their own setting for this.
+
+### Multi-follow (`g f`)
+
+`g f` puts up `f`'s labels and keeps them up. Pick one and the rest are still there, so you can click button after button. The labels use `s a w e q r t y i p c v n m z , .` (letters first, so they label the first things) by default. You choose the keys in Options → Link hints (lower-case letters and symbols). While it's on those keys only type labels, and every key you left out does what it always does: by default `j k h l d u gg` and `o b x`, and capitals like `G J K X`, which are never labels.
+
+- **`;` switches** between labels moving with the page and labels hiding while it moves (then popping back up once it stops), for as long as those labels are up; the message at the bottom says which `;` will give you. It works the same in `f` / `F`. The settings below decide which you start with. Rebind it on the keybindings page (*While hints are up… switch between labels moving with the page and hiding*).
+- As you scroll (`j`, `k`, the wheel…) each label moves with its button or link, things coming into view get labels as they appear, and labels already up keep their letters.
+- **Hiding while moving** (`;`, or by default): the labels hide as the page moves and come back, newly lettered, **the moment you let go** of the key that moved it (`j`, `d`, `G`…). For movement without a key (the wheel, or holding a key at the end of the page), they come back after a short time without movement: 200 ms, set in Options → Link hints → *Hidden labels come back after*. Added 2026-12-08.
+- **Which one you start with** (Options → Link hints, or `?`): *Hide labels while moving by default* (off by default) makes every `f` / `F` / `g f` / `g F` start hiding, as if you'd pressed `;`. Below it, a list of sites does the opposite of that box: with it off, the sites listed start hiding; with it on, they start moving with the page. One site a line, as in the Sites list (`reddit.com`, `*.example.com/feed/*`; `#` for notes). This replaces the two old "labels move with the page" boxes (one for `f`, one for `g f`).
+- New things get labels as they appear: a menu opening, more of the page loading in.
+- Follow a link and it stays on: the next page's labels pop up as it loads.
+- Shift switches links between opening here and in a new tab the moment you press it (the labels change colour at once). If you then press another key with it held, like `G`, it switches back, since that Shift was for the capital. The same goes for `f` / `F`.
+- **Shift + a label** (on by default; Options → Link hints, or `?`): hold Shift and type a label to open it the way Shift switched to. In `g f`, that's a new tab; tap Shift first (blue) and Shift + a label opens it here. Letting go of Shift goes back to how it was. Only letters count, and a capital whose letter is a label key (`S` by default) picks that label instead of doing its own job; `G J K X` work as usual.
+- **`g F`** is the same, but starting with links opening in new tabs (blue), and it stays that way on the next page. `g f` while `g F` is on (or the other way round) switches between them.
+- Out of the way while you type in a box or another mode (`f`, `?`…) is open.
+- Esc ends it (or clears a half-typed label first); so does `g f` again.
+
+Built on 2026-12-08.
+
+- **`f` labels scrollable areas too**, not just links and buttons. An area's label sits in its top-right corner, in its own colour (peach by default). Pick one and the page's scroll keys (`j` `k` `d` `u` `gg` `G`) move that area from then on, as if you'd clicked in it.
+- **Shift switches where links open, each press.** `f`'s labels are yellow and open links here; press Shift and they turn blue and open links in a new background tab; Shift again and they're yellow again. `F` is the other way round: blue first, Shift for yellow. The bottom-right line says which it is. Buttons and input boxes are clicked or focused either way. Holding Shift while typing a label counts as a press, so type labels without it.
+- **Colours:** Options → **Link hints** (under Page navigation, after Scrolling): one for links opening here, one for a new tab, one for blocks of text, one for scrollable areas. Also in the `?` settings list. The label's text turns light or dark to stay readable.
+- **Hints for blocks of text** (keybindings page → Links, unbound until you give it a key): labels the paragraphs, headings, list items, quotes and so on that are on screen. Only the innermost block gets a label (the paragraph, not the quote around it). Pick one and you get a cursor in it, as in a comment's cursor mode: `h` `j` `k` `l` `w` `b` `e` `0` `$` `f` `t` move, `v` / `V` select by character or line, `Ctrl+V` (or `Ctrl+Q`) selects a block of columns, `y` copies the selection, `Y` copies the whole block, `Esc` / `q` leaves. "Paste" here means copying to paste somewhere else: the text on a page can't be changed.
+- **Hints for everything** (also unbound until you give it a key): links, buttons, inputs, scrollable areas and blocks of text at once.
+- **Your own hint modes:** keybindings page → **Link hint modes**. Each has a name, a key, ticks for what it labels (links; buttons, checkboxes, tabs and menus; input boxes; scrollable areas; blocks of text) and whether links open in a new tab first. Shift still switches. They're kept in the settings file and in configs.
+
+**Not done yet**
+- Text inside frames, and blocks of text partly off screen, aren't labelled (the same limits as `f`).
+- Visual block picks columns by where letters are drawn, so with a proportional font the columns are only as straight as the text is.
+- `j` / `k` don't move on to the next block of text after the last line, as comment mode moves between comments.
 
 ## Later: a `c` mode for Brave Search
 
@@ -628,6 +649,16 @@ Problems we expect:
 - **Privacy.** The pictures can show bank pages, email and so on. Keep them in memory or `chrome.storage.session` only, never in `chrome.storage.local`, settings files, configs or the GitHub backup. Pages in incognito windows shouldn't be photographed at all unless Vimscope is allowed there and you turn it on.
 - **Room on screen.** Tabs mode needs space for the picture next to the list without hiding the rows. On a narrow window it may have to go above or below, or be turned off. This should be a setting, off or on, like the other tabs mode settings.
 - **Speed.** Holding `j` moves through rows fast. The picture should only change once the cursor stops for a moment (say 100 ms), so drawing them doesn't slow moving down.
+
+## Later: finding scrollable areas without nudging them
+
+Noted on 2026-12-08. To tell whether a box on the page can scroll (for `f`'s labels on scrollable areas, for which box `j` / `k` scroll, and the like), Vimscope nudges it: it scrolls it by one pixel and straight back, and sees whether it moved. That works where the box's styles alone can't tell (a box marked as scrollable that's been locked by the page's scripts), but the nudge is a real scroll:
+
+- the page gets a scroll event each time, which a page might act on (lazy loading, infinite scroll, a header that hides as you scroll);
+- Vimscope's own labels took it for you moving, and with `;` set to hide labels while moving, they never came back. That's fixed by ignoring scroll events from a box that's still where the nudge left it, but it's a patch on top of the nudge.
+
+**Better, if it can be done:** tell from the box's styles and sizes alone (`overflow` set to `auto` / `scroll`, more inside than it shows), and only nudge when that can't decide; or nudge only the box you're about to scroll, never every box while labelling. To check: which sites lock a scrollable-looking box so that only the nudge gets it right, and whether those cases matter for labels at all.
+
 ## Tabs mode while a folder opens (not a bug)
 
 Checked on 2026-12-03: open a big folder and press `o` straight away, and tabs mode does add the rest of the tabs as they're made; it just looked stuck at first. It used to wait until the tabs stopped changing (which could be seconds); now it catches up every 500 ms while they're coming. That's a setting: Options → **Tabs mode: refresh at most every (ms)**, or `vimscopeLiveRefreshMs` in the `?` settings list (100 to 10000).

@@ -23,6 +23,93 @@
   const BARE_TAB_JUMPS_KEY = "vimscopePageNavBareTabJumps";
   const BARE_TAB_JUMP_ACTIONS = ["firstTabBare", "lastTabBare"];
   const DEFAULT_HINT_CHARS = "sadfjklewcmpgh";
+  // Vimscope style's default (HINT_STYLE_KEY): without the moving keys
+  // (j k h l d u g) or o b x, which keep their jobs while f's labels are
+  // up. Vimium style keeps Vimium's above; characters you set are used
+  // either way.
+  const DEFAULT_VIMSCOPE_HINT_CHARS = "safewqrcmptyivn";
+  // Multi-follow (g f)'s labels: lower-case letters and symbols. While it's
+  // on these are label keys and nothing else; every key not in it does
+  // what it always does. The default leaves out the moving keys (j k h l
+  // d u g) and the picker's (o b) and x; capitals are never labels, so G
+  // J K X… always work.
+  // f / F / yf's labels: "vimscope" — in the hint characters' own order
+  // (the first label the first things, the last ones start two-key
+  // labels), and any other key closes them and does its usual job; or
+  // "vimium" — Vimium's order, other keys ignored.
+  const HINT_STYLE_KEY = "vimscopeHintStyle";
+  const HINT_STYLES = ["vimscope", "vimium"];
+  const STICKY_HINT_CHARS_KEY = "vimscopeStickyHintChars";
+  // f / F / g f / g F (Vimscope style) while the page moves: by default
+  // the labels ride along with what they're on; with this on they hide
+  // while it moves (what ; switches to) and come back when you let go of
+  // the key, or after HINTS_RETURN_MS_KEY without movement.
+  const HINTS_HIDE_KEY = "vimscopeHintsHideWhileMoving";
+  // Sites (one pattern a line, as the Sites list) that do the opposite of
+  // HINTS_HIDE_KEY.
+  const HINTS_HIDE_SITES_KEY = "vimscopeHintsHideSites";
+  const HINTS_RETURN_MS_KEY = "vimscopeHintsReturnMs";
+  const DEFAULT_HINTS_RETURN_MS = 200;
+  // The marks list (` / ' on a page) opens with preview on.
+  const MARKS_PREVIEW_KEY = "vimscopeMarksPreviewDefault";
+  // g f / g F: Shift held while typing a label (a letter) opens it the way
+  // Shift switched links to, instead of that capital doing its own job.
+  // On by default.
+  const STICKY_SHIFT_PICK_KEY = "vimscopeStickyShiftPick";
+  // The same for f / F / yf and your hint modes (Vimscope style; Vimium
+  // style always picks with Shift held). On by default.
+  const HINT_SHIFT_PICK_KEY = "vimscopeHintShiftPick";
+  // (; isn't in it: it's hintFollowToggle's key.)
+  const DEFAULT_STICKY_HINT_CHARS = "saweqrtyipcvnmz,.";
+  // Lower-case, no digits or spaces, each once (fewer than 2 → "").
+  const cleanStickyChars = (text) => {
+    const chars = [...new Set(String(text || "").toLowerCase().replace(/[\s0-9]/g, ""))].join("");
+    return chars.length >= 2 ? chars : "";
+  };
+  // Link hint colours: links that open in this tab (f, and F after Shift),
+  // links that open in a new tab (F, and f after Shift), blocks of text,
+  // and scrollable areas.
+  const HINT_COLOR_KEY = "vimscopeHintColor";
+  const HINT_COLOR_NEW_TAB_KEY = "vimscopeHintColorNewTab";
+  const HINT_COLOR_TEXT_KEY = "vimscopeHintColorText";
+  const HINT_COLOR_SCROLL_KEY = "vimscopeHintColorScroll";
+  const HINT_COLOR_DEFAULTS = {
+    [HINT_COLOR_KEY]: "#f9e2af",
+    [HINT_COLOR_NEW_TAB_KEY]: "#89dceb",
+    [HINT_COLOR_TEXT_KEY]: "#a6e3a1",
+    [HINT_COLOR_SCROLL_KEY]: "#fab387"
+  };
+  // Link hint modes: which kinds of thing a hint key labels. The built-in
+  // ones are actions below (f, F, textHints, allHints); the user's own are
+  // stored as HINT_MODES_KEY: [{ name, key, kinds: [kind, ...], newTab }]
+  // and bound as "hints:<index>" (page-nav.js's rebuildBindings()).
+  const HINT_MODES_KEY = "vimscopeHintModes";
+  const HINT_KINDS = [
+    { id: "links", label: "Links" },
+    { id: "buttons", label: "Buttons, checkboxes, tabs, menus" },
+    { id: "inputs", label: "Input boxes" },
+    { id: "scroll", label: "Scrollable areas" },
+    { id: "text", label: "Blocks of text" }
+  ];
+  const CLICK_KINDS = ["links", "buttons", "inputs", "scroll"];
+  const BUILTIN_HINT_MODES = {
+    linkHints: { kinds: CLICK_KINDS, newTab: false },
+    linkHintsNewTab: { kinds: CLICK_KINDS, newTab: true },
+    textHints: { kinds: ["text"], newTab: false },
+    allHints: { kinds: [...CLICK_KINDS, "text"], newTab: false }
+  };
+  function cleanHintMode(m) {
+    const kinds = Array.isArray(m && m.kinds) ? HINT_KINDS.map((k) => k.id).filter((id) => m.kinds.includes(id)) : ["links"];
+    return {
+      name: String((m && m.name) || "").slice(0, 60),
+      key: String((m && m.key) || "").trim(),
+      kinds,
+      newTab: !!(m && m.newTab)
+    };
+  }
+  function normalizeHintModes(v) {
+    return Array.isArray(v) ? v.map(cleanHintMode) : [];
+  }
   // Visual mode's scrolloff, in lines, as vim's: keep the cursor line at
   // least this far from the top / bottom; 999 keeps it centred. 0 (the
   // default) scrolls only when it goes off screen.
@@ -75,8 +162,13 @@
     { group: "Scrolling", name: "scrollToBottom", label: "Scroll to bottom", key: "G" },
     { group: "Scrolling", name: "scrollFarLeft", label: "Scroll all the way left", key: "z H" },
     { group: "Scrolling", name: "scrollFarRight", label: "Scroll all the way right", key: "z L" },
-    { group: "Links", name: "linkHints", label: "Follow a link (hints)", key: "f" },
-    { group: "Links", name: "linkHintsNewTab", label: "Open a link in a new background tab (hints)", key: "F" },
+    { group: "Links", name: "linkHints", label: "Follow a link (hints) — also labels scrollable areas; Shift switches to opening in a new tab", key: "f" },
+    { group: "Links", name: "linkHintsNewTab", label: "Open a link in a new background tab (hints) — Shift switches to this tab", key: "F" },
+    { group: "Links", name: "multiFollow", label: "Multi-follow: hints that stay up while you scroll, click and go to other pages (labels on keys that don't move you); Esc or this again ends it", key: "g f" },
+    { group: "Links", name: "multiFollowNewTab", label: "Multi-follow, opening links in new tabs (Shift switches to this tab); Esc or this again ends it", key: "g F" },
+    { group: "Links", name: "hintFollowToggle", label: "While hints are up (f, F, g f, g F): switch between labels moving with the page and hiding while it moves", key: ";" },
+    { group: "Links", name: "textHints", label: "Hints for blocks of text — pick one to move a cursor in it, select (v / V / Ctrl+V) and copy", key: "" },
+    { group: "Links", name: "allHints", label: "Hints for everything: links, buttons, inputs, scrollable areas and blocks of text", key: "" },
     { group: "Links", name: "browseElements", label: "List the page's links, media, buttons and inputs — Tab cycles All / Links / Media / Buttons / Inputs", key: "e" },
     { group: "Links", name: "browseAll", label: "List everything on the page (links, media, buttons, inputs) — no cycling", key: "" },
     { group: "Links", name: "browseLinks", label: "List just the page's links", key: "" },
@@ -255,9 +347,32 @@
     DEFAULT_SCROLL_STEP,
     SMOOTH_SCROLL_KEY,
     HINT_CHARS_KEY,
+    STICKY_HINT_CHARS_KEY,
+    HINTS_HIDE_KEY,
+    HINTS_HIDE_SITES_KEY,
+    HINTS_RETURN_MS_KEY,
+    DEFAULT_HINTS_RETURN_MS,
+    MARKS_PREVIEW_KEY,
+    STICKY_SHIFT_PICK_KEY,
+    HINT_SHIFT_PICK_KEY,
+    DEFAULT_STICKY_HINT_CHARS,
+    HINT_STYLE_KEY,
+    HINT_STYLES,
+    cleanStickyChars,
     BARE_TAB_JUMPS_KEY,
     BARE_TAB_JUMP_ACTIONS,
     DEFAULT_HINT_CHARS,
+    DEFAULT_VIMSCOPE_HINT_CHARS,
+    HINT_COLOR_KEY,
+    HINT_COLOR_NEW_TAB_KEY,
+    HINT_COLOR_TEXT_KEY,
+    HINT_COLOR_SCROLL_KEY,
+    HINT_COLOR_DEFAULTS,
+    HINT_MODES_KEY,
+    HINT_KINDS,
+    BUILTIN_HINT_MODES,
+    cleanHintMode,
+    normalizeHintModes,
     SCROLLOFF_KEY,
     LINE_NUMBERS_KEY,
     LINE_NUMBER_STYLES,

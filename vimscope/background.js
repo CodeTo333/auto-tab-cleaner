@@ -569,6 +569,9 @@ function slowLoadNoteActivity() {
   slowLoad.lastActivity = Date.now();
 }
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  chrome.storage.session.get("vimscopeMultiFollowTabs").then(({ vimscopeMultiFollowTabs: tabs = [] }) => {
+    if (tabs.includes(tabId)) chrome.storage.session.set({ vimscopeMultiFollowTabs: tabs.filter((id) => id !== tabId) });
+  });
   slowLoadNoteActivity();
   const tm = await chrome.storage.session.get(SLOW_LOAD_TEMP_MUTE_KEY).catch(() => ({}));
   if ((tm[SLOW_LOAD_TEMP_MUTE_KEY] || []).includes(tabId)) await chrome.storage.session.set({ [SLOW_LOAD_TEMP_MUTE_KEY]: tm[SLOW_LOAD_TEMP_MUTE_KEY].filter((id) => id !== tabId) });
@@ -2341,6 +2344,27 @@ async function handleMessage(message, sender) {
     }
 
     // "Want to hide/remove this?" under the picker's donate button.
+    // Multi-follow (g f, page-nav.js) stays on in a tab across pages:
+    // which tabs, kept in session storage (the worker may sleep).
+    case "vimscope:multi_follow": {
+      if (!sender.tab) return { ok: false };
+      // vimscopeMultiFollowNewTab: the tabs where it's g F (new tabs).
+      const got = await chrome.storage.session.get(["vimscopeMultiFollowTabs", "vimscopeMultiFollowNewTab"]);
+      const id = sender.tab.id;
+      const rest = (got.vimscopeMultiFollowTabs || []).filter((t) => t !== id);
+      const restNew = (got.vimscopeMultiFollowNewTab || []).filter((t) => t !== id);
+      await chrome.storage.session.set({
+        vimscopeMultiFollowTabs: message.on ? [...rest, id] : rest,
+        vimscopeMultiFollowNewTab: message.on && message.newTab ? [...restNew, id] : restNew
+      });
+      return { ok: true };
+    }
+    case "vimscope:multi_follow_query": {
+      if (!sender.tab) return { on: false };
+      const got = await chrome.storage.session.get(["vimscopeMultiFollowTabs", "vimscopeMultiFollowNewTab"]);
+      return { on: (got.vimscopeMultiFollowTabs || []).includes(sender.tab.id), newTab: (got.vimscopeMultiFollowNewTab || []).includes(sender.tab.id) };
+    }
+
     case "vimscope:open_supporter_settings":
       await chrome.tabs.create({
         url: chrome.runtime.getURL(globalThis.VimscopeSupport.SUPPORTER_SETTINGS),

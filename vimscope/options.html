@@ -1061,6 +1061,14 @@
     holds it — switching to its tab, or opening it if it's closed. The two kinds are kept
     separately, so switching back and forth loses nothing.
   </p>
+  <label class="row">
+    <input type="checkbox" id="marks-preview" />
+    <span>Marks list: preview on when it opens</span>
+  </label>
+  <p class="hint">
+    Off (default): moving through the marks list only moves its cursor; <code>p</code> turns on
+    previewing. On: it opens with preview on, so each mark you move onto takes you there.
+  </p>
 
   <label class="row">
     <span>Keep looking for a marked or bookmarked element for (seconds):</span>
@@ -1186,6 +1194,7 @@
     <button type="button" id="stamp-link-add">Link</button>
   </label>
 
+  <h3 style="margin: 18px 0 6px">Scrolling</h3>
   <label class="row">
     <span>Scrolling style:</span>
     <select id="page-nav-scroll-style">
@@ -1199,6 +1208,7 @@
     every key-repeat — choppier, but nothing animates.
   </p>
 
+  <h3 id="link-hints" style="margin: 18px 0 6px">Link hints (<code>f</code>, <code>F</code>, <code>yf</code>): letters and colours</h3>
   <label class="row">
     <span>Link hint characters:</span>
     <input type="text" id="page-nav-hint-chars" style="width: 14em; text-align: left" spellcheck="false" autocomplete="off" />
@@ -1206,8 +1216,112 @@
   <p class="hint">
     The letters <code>f</code>/<code>F</code>/<code>yf</code> label links with, home-row first —
     also used by <code>w</code>'s row labels inside the picker. Default
-    <code>sadfjklewcmpgh</code> (Vimium's). At least two different characters.
+    <code>safewqrcmptyivn</code> — no <code>j k h l d u g</code> or <code>o b x</code>, so those keep
+    working while the labels are up — or, in Vimium style, Vimium's <code>sadfjklewcmpgh</code>.
+    At least two different characters.
   </p>
+  <p class="hint" id="hint-chars-warning" style="color: #f9e2af" hidden></p>
+  <label class="row">
+    <span>Link hint style:</span>
+    <select id="hint-style">
+      <option value="vimscope">Vimscope</option>
+      <option value="vimium">Vimium</option>
+    </select>
+  </label>
+  <p class="hint">
+    Vimscope (default): labels go in the order of the characters above — the first ones label
+    the first things on the page, the last ones start the two-key labels — and any key that isn't
+    one of them does its usual job with the labels still up (<code>u</code> scrolls,
+    <code>G</code> goes to the bottom) until you pick one or press Esc. Uppercase letters aren't
+    label keys, so they do their own job too. Vimium: labels in Vimium's order; scrolling closes
+    them and other keys are ignored. <code>g f</code> always works the Vimscope way.
+  </p>
+  <label class="row">
+    <input type="checkbox" id="hint-shift-pick" />
+    <span><code>f</code> / <code>F</code>: Shift + a label opens it the way Shift switched to (Vimscope style)</span>
+  </label>
+  <p class="hint">
+    On (default): if the letter is one of the hint characters, Shift + it picks that label the way
+    Shift switched to — <code>f</code> then Shift + a label opens it in a new tab, <code>F</code>
+    then Shift + a label opens it here. Also <code>yf</code>'s and your hint modes'. Off: holding
+    Shift and pressing a letter is that capital (<code>G</code>…), and the labels switch back.
+    Vimium style always works this way.
+  </p>
+  <label class="row">
+    <span>Multi-follow (<code>g f</code>) label keys:</span>
+    <input type="text" id="sticky-hint-chars" style="width: 14em; text-align: left" spellcheck="false" autocomplete="off" />
+  </label>
+  <p class="hint">
+    Lower-case letters and symbols (at least two). While <code>g f</code> is on, these keys only
+    type labels; every key you leave out does what it always does. Default
+    <code>saweqrtyipcvnmz,.</code> leaves out <code>j k h l d u g</code> (moving) and
+    <code>o b x</code>; capitals like <code>G J K X</code> are never labels, so they always work.
+  </p>
+  <label class="row">
+    <input type="checkbox" id="sticky-shift-pick" />
+    <span><code>g f</code> / <code>g F</code>: Shift + a label opens it the way Shift switched to</span>
+  </label>
+  <p class="hint">
+    On (default): if the letter is one of the label keys, Shift + it picks that label, opening the
+    way Shift switched to — in <code>g f</code>, hold Shift and type a label to
+    open it in a new tab; tap Shift first (blue) and Shift + a label opens it here. Capitals of
+    label keys (<code>S</code>, by default) then pick labels instead of doing their own job;
+    others (<code>G J K X</code>) work as usual. Off: holding Shift and pressing a letter is that
+    capital, and the labels switch back.
+  </p>
+  <h3 style="margin: 18px 0 6px">Labels while the page moves (<code>f</code>, <code>F</code>, <code>g f</code>, <code>g F</code>)</h3>
+  <label class="row">
+    <input type="checkbox" id="hints-hide" />
+    <span>Hide labels while moving by default (what <code>;</code> switches to)</span>
+  </label>
+  <p class="hint">
+    Off (default): as you scroll (<code>j</code>, <code>k</code>, <code>d</code>, the wheel…) each
+    label rides along with its link or button, and things coming into view get labels. On: the
+    labels hide while the page moves and come back when you let go of the key (or after the time
+    below without movement). <code>;</code> switches between the two while labels are up.
+  </p>
+  <label class="row" style="align-items: flex-start">
+    <span id="hints-hide-sites-label">Sites where labels hide while moving:</span>
+    <textarea id="hints-hide-sites" rows="3" style="width: 22em" spellcheck="false" placeholder="reddit.com&#10;*.example.com/feed/*"></textarea>
+  </label>
+  <p class="hint">
+    One site a line, like the Sites list on the keybindings page (<code>*</code> for any part;
+    <code>#</code> starts a note). These do the opposite of the box above.
+  </p>
+  <label class="row">
+    <span>Hidden labels come back after</span>
+    <input type="number" id="hints-return-ms" min="0" max="3000" step="10" style="width: 6em" />
+    <span>ms without movement</span>
+  </label>
+  <p class="hint">
+    Letting go of the key that moved the page brings them back at once; this is for the rest
+    (the wheel, holding a key at the end of the page). Default 200.
+  </p>
+
+  <label class="row">
+    <span>Link hints, opening in this tab:</span>
+    <input type="color" id="hint-color" data-hint-color="vimscopeHintColor" data-default="#f9e2af" />
+  </label>
+  <label class="row">
+    <span>Link hints, opening in a new tab:</span>
+    <input type="color" id="hint-color-new-tab" data-hint-color="vimscopeHintColorNewTab" data-default="#89dceb" />
+  </label>
+  <label class="row">
+    <span>Hints on blocks of text:</span>
+    <input type="color" id="hint-color-text" data-hint-color="vimscopeHintColorText" data-default="#a6e3a1" />
+  </label>
+  <label class="row">
+    <span>Hints on scrollable areas:</span>
+    <input type="color" id="hint-color-scroll" data-hint-color="vimscopeHintColorScroll" data-default="#fab387" />
+  </label>
+  <p class="hint">
+    <code>f</code>'s labels are yellow (opens here) and <code>F</code>'s blue (opens in a new
+    tab) by default. Shift while they're up switches which way links open, and the labels
+    change colour to match. Blocks of text and scrollable areas have their own colours. Which
+    things a hint key labels, and your own hint modes: <a href="keybindings.html#hint-modes">keybindings page → Link hint modes</a>.
+  </p>
+
+  <h3 style="margin: 18px 0 6px">Tabs</h3>
 
   <label>
     <input type="checkbox" id="page-nav-bare-tab-jumps" />

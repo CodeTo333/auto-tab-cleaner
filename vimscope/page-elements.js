@@ -1805,5 +1805,5 @@
     return [...counts].sort((a, b) => b[1] - a[1]).map(([e, n]) => `${n} ${e}`).join(", ");
   }
 
-  globalThis.VimscopePageElements = { open, labelOf, hoverHint, fileExtOf, fileLinkExt, extSummary };
+  globalThis.VimscopePageElements = { open, labelOf, hoverHint, fileExtOf, fileLinkExt, extSummary, isTextBlock };
 })();

@@ -1005,3 +1005,132 @@ if (siteModes && siteModeListEl) {
     renderSiteModes();
   });
 }
+
+// ---------------------------------------------------------------------------
+// Link hint modes (page-nav-keymap.js's HINT_MODES_KEY): cards like the
+// custom commands' — name, key, what it labels, where links open.
+const hintKm = globalThis.VimscopePageNavKeymap;
+const hintModeListEl = document.getElementById("hint-modes-list");
+let hintModeState = [];
+let hintModeSaving = false;
+
+function saveHintModes() {
+  hintModeSaving = true;
+  chrome.storage.local
+    .set({ [hintKm.HINT_MODES_KEY]: hintModeState.map(hintKm.cleanHintMode) })
+    .finally(() => setTimeout(() => (hintModeSaving = false), 50));
+}
+
+function renderHintModeStatus(card, mode) {
+  const status = card.querySelector(".cc-status");
+  const problems = [];
+  if (!mode.kinds.length) problems.push("tick at least one thing to label");
+  const clash = hintModeState.find((m) => m !== mode && m.key && m.key === mode.key);
+  if (clash) problems.push(`same key as "${clash.name || "another hint mode"}" — only the first runs`);
+  if (problems.length) {
+    status.className = "cc-status bad";
+    status.textContent = problems.join(" · ");
+    return;
+  }
+  status.className = "cc-status ok";
+  status.textContent = mode.key ? `✓ press ${mode.key} on a page` : "give it a key to use it";
+}
+
+function renderAllHintModeStatuses() {
+  hintModeListEl.querySelectorAll(".cc-card").forEach((card, i) => renderHintModeStatus(card, hintModeState[i]));
+}
+
+function buildHintModeCard(mode) {
+  const card = document.createElement("div");
+  card.className = "cc-card";
+  const head = document.createElement("div");
+  head.className = "cc-head";
+  const name = document.createElement("input");
+  name.type = "text";
+  name.className = "cc-name";
+  name.placeholder = "name";
+  name.spellcheck = false;
+  name.value = mode.name;
+  name.addEventListener("input", () => {
+    mode.name = name.value;
+    saveHintModes();
+    renderAllHintModeStatuses();
+  });
+  const keyLabel = document.createElement("span");
+  keyLabel.textContent = "key:";
+  const key = document.createElement("input");
+  key.type = "text";
+  key.readOnly = true;
+  key.title = "Click, then type a key or key sequence · Backspace clears · Escape cancels";
+  attachCustomKeyRecorder(mode, key, () => {
+    saveHintModes();
+    renderAllHintModeStatuses();
+  });
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "Delete";
+  remove.addEventListener("click", () => {
+    hintModeState = hintModeState.filter((m) => m !== mode);
+    card.remove();
+    saveHintModes();
+    renderAllHintModeStatuses();
+  });
+  head.append(name, keyLabel, key, remove);
+  const kinds = document.createElement("div");
+  kinds.className = "hint-kinds";
+  kinds.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0;";
+  const box = (text, checked, onChange) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = checked;
+    input.addEventListener("change", () => {
+      onChange(input.checked);
+      saveHintModes();
+      renderAllHintModeStatuses();
+    });
+    label.append(input, " " + text);
+    return label;
+  };
+  for (const k of hintKm.HINT_KINDS) {
+    kinds.append(
+      box(k.label, mode.kinds.includes(k.id), (on) => {
+        const set = new Set(mode.kinds);
+        on ? set.add(k.id) : set.delete(k.id);
+        mode.kinds = hintKm.HINT_KINDS.map((x) => x.id).filter((id) => set.has(id));
+      })
+    );
+  }
+  kinds.append(box("Links open in a new tab (Shift switches)", mode.newTab, (on) => (mode.newTab = on)));
+  const status = document.createElement("div");
+  status.className = "cc-status";
+  card.append(head, kinds, status);
+  return card;
+}
+
+function renderHintModes() {
+  hintModeListEl.replaceChildren(...hintModeState.map(buildHintModeCard));
+  renderAllHintModeStatuses();
+}
+
+if (hintKm && hintModeListEl) {
+  document.getElementById("hint-mode-add").addEventListener("click", () => {
+    const mode = hintKm.cleanHintMode({ kinds: ["links", "text"] });
+    hintModeState.push(mode);
+    const card = buildHintModeCard(mode);
+    hintModeListEl.append(card);
+    saveHintModes();
+    renderAllHintModeStatuses();
+    card.querySelector(".cc-name").focus();
+  });
+  chrome.storage.local.get(hintKm.HINT_MODES_KEY).then((r) => {
+    hintModeState = hintKm.normalizeHintModes(r[hintKm.HINT_MODES_KEY]);
+    renderHintModes();
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[hintKm.HINT_MODES_KEY] || hintModeSaving) return;
+    if (hintModeListEl.contains(document.activeElement)) return;
+    hintModeState = hintKm.normalizeHintModes(changes[hintKm.HINT_MODES_KEY].newValue);
+    renderHintModes();
+  });
+}
