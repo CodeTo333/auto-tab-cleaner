@@ -455,6 +455,12 @@
     .group { font-size: 0.8em; opacity: 0.55; margin: 8px 0 2px; padding: 0 6px; }
     .row { display: flex; gap: 12px; align-items: center; padding: 3px 6px; border-radius: 4px; cursor: pointer; }
     .row.active { background: #313244; }
+    /* The Vimscope Tutor's mark on a row (read it: hover it). */
+    .row.tutor-mark { box-shadow: inset 3px 0 0 #74c7ec; background: rgba(116, 199, 236, 0.13); }
+    .row.tutor-mark .label { color: #a8dff5; font-weight: bold; }
+    .row.tutor-mark.active { background: rgba(116, 199, 236, 0.32); box-shadow: inset 5px 0 0 #74c7ec, inset 0 0 0 2px #74c7ec; }
+    .row.tutor-mark.active .label { color: #fff; }
+    .tutor-tag { flex: none; padding: 0 0.45em; border-radius: 4px; background: #74c7ec; color: #11111b; font-size: 0.75em; font-weight: 800; line-height: 1.5; white-space: nowrap; }
     .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .key { flex: none; min-width: 7em; max-width: 55%; text-align: right; color: #f9e2af; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
     .key.unbound { color: #6c7086; }
@@ -619,6 +625,22 @@
   //   resolveMove (event) → { delta } | { to: "top" | "bottom" } | { pending } | { close } | null
   //   onClose     called once the panel is gone
   // }
+  // The Vimscope Tutor's marks (picker.js has the rest): one naming a row
+  // here ({ panel: action name, kind, label }) is drawn on that row, so
+  // the course can point at the key you should find.
+  let tutorPanelMarks = [];
+  let repaintForTutor = null;
+  try {
+    const take = (g) => (tutorPanelMarks = ((g && g.marks) || []).filter((m) => m.panel));
+    chrome.storage.local.get("vimscopeTutorGoal").then((r) => take(r.vimscopeTutorGoal));
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !changes.vimscopeTutorGoal) return;
+      take(changes.vimscopeTutorGoal.newValue);
+      if (repaintForTutor) repaintForTutor();
+    });
+  } catch {}
+  const TUTOR_PANEL_ICONS = { read: "👀", goal: "🎯", find: "🔍" };
+
   function open({ parent, fixed = false, mode = "tabs", resolveMove = () => null, onClose = () => {} }) {
     // Reopening clears the last close's note, so q / Esc go to the panel.
     if (dismissSummary) dismissSummary();
@@ -922,6 +944,17 @@
         heading.hidden = !shownHeadings.has(heading);
         const active = i === ui.cursor;
         row.classList.toggle("active", active);
+        const tm = tutorPanelMarks.find((m) => m.panel === action.name);
+        row.classList.toggle("tutor-mark", !!tm);
+        if (tm && !entry.tutorTag) {
+          entry.tutorTag = document.createElement("span");
+          entry.tutorTag.className = "tutor-tag";
+          row.firstChild.after(entry.tutorTag);
+        }
+        if (entry.tutorTag) {
+          entry.tutorTag.hidden = !tm;
+          if (tm) entry.tutorTag.textContent = `${TUTOR_PANEL_ICONS[tm.kind] || ""} ${tm.label || tm.kind.toUpperCase()}`;
+        }
         if (lock) {
           const locked = !supporterUnlocked;
           row.classList.toggle("locked", locked);
@@ -1420,9 +1453,13 @@
       runMove(resolveMove(event));
     }
 
+    // The course's marks changed while this is open: drawn again.
+    const repaintMine = () => !ui.closed && paint();
+    repaintForTutor = repaintMine;
     function close() {
       if (ui.closed) return;
       ui.closed = true;
+      if (repaintForTutor === repaintMine) repaintForTutor = null;
       openPanels.delete(ui);
       clearTimeout(ui.commitTimer);
       host.remove();

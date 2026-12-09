@@ -241,8 +241,108 @@ window.VimscopePicker = (function () {
       for (const k of Object.keys(UNLOADED_LOOK)) if (changes[k]) unloadedLook[k] = changes[k].newValue === true;
     });
   } catch {}
-  function faviconUrlFor(url) {
+  // The Vimscope Tutor's marks for the step you're on (the course tells the
+  // background, which keeps them here): rows to act on, in tabs mode
+  // (loaded or not) and bookmarks mode. Kinds, each its own colour and tag:
+  // goal (go there, green), close (x, red), redo (Ctrl+R brings the close
+  // back, orange), select (yellow, for anything you have to select; once
+  // selected it shows what comes next: delete for x, red, or cut for dd,
+  // purple). A mark can skip the first few rows with its address (the
+  // Needle to keep), or be on every row (all: Ctrl+A).
+  let tutorGoal = null;
+  const tutorGoalListeners = new Set();
+  try {
+    chrome.storage.local.get("vimscopeTutorGoal").then((r) => (tutorGoal = r.vimscopeTutorGoal || null));
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !changes.vimscopeTutorGoal) return;
+      tutorGoal = changes.vimscopeTutorGoal.newValue || null;
+      for (const fn of tutorGoalListeners) fn();
+    });
+  } catch {}
+  const TUTOR_ICONS = { goal: "🎯", find: "🔍", read: "👀", close: "✖", redo: "↻", select: "☐", delete: "✖", cut: "✂", hover: "👆" };
+  // A step can also disguise tabs (the haystack: every tab the same name
+  // and icon but the needle's, so only / finds it): name, icon and the
+  // address shown, in tabs mode, searched as shown.
+  // The address a tab is searched by, and shown: a cached tab's real page
+  // (target), not its lazy.html placeholder, whose long address (with the
+  // extension's id in it) used to match stray letters ("needle" in
+  // lbmlnahkgolamlehohm…); a disguised one's shown address.
+  const searchUrlOf = (t) => t.shownUrl || t.target || t.url || "";
+  function tutorDisguise(tab) {
+    const d = tutorGoal && tutorGoal.disguise && tutorGoal.disguise[tab.target || tab.url];
+    return d ? { ...tab, title: d.title, favIconUrl: d.icon || tab.favIconUrl, shownUrl: d.url } : tab;
+  }
+  // goalAfter: the goal only shows once the cursor has been on that row
+  // (The Door, once you've read the secret word on the hall's last row).
+  // Kept per page, for as long as that's the goal.
+  const tutorSeen = new Set();
+  let tutorSeenFor = "";
+  // top: the row is the first tab of its list (or window, in all windows):
+  // with goalAfterTop, that counts as the goal-after row too.
+  let tutorToldSeen = { goal: null, at: 0 };
+  function tutorCursorOn(url, top = false) {
+    if (tutorGoal && tutorGoal.goalAfter && top && tutorGoal.goalAfterTop) url = tutorGoal.goalAfter;
+    if (!tutorGoal || !tutorGoal.goalAfter || url !== tutorGoal.goalAfter) return false;
+    // The course hears it too (global-hotkeys.js passes it to its pages):
+    // its "bottom" step wants the cursor on the top tab before G. Every
+    // time, not just the first on this page: a step done again, or begun
+    // with the cursor already there, used to never hear it.
+    // (At most once a second for the same goal: lists redraw often.)
+    const now = Date.now();
+    if (tutorToldSeen.goal !== tutorGoal || now - tutorToldSeen.at > 1000) {
+      tutorToldSeen = { goal: tutorGoal, at: now };
+      chrome.storage.local.set({ vimscopeTutorSeen: { url, at: now } }).catch(() => {});
+    }
+    if (tutorSeenFor !== tutorGoal.goalAfter) {
+      tutorSeen.clear();
+      tutorSeenFor = tutorGoal.goalAfter;
+    }
+    if (tutorSeen.has(url)) return false;
+    tutorSeen.add(url);
+    return true; // newly: draw again, the goal shows now
+  }
+  // → { kind, label } for the nth row (from 0) with this address, or null.
+  function tutorMarkFor(url, nth, selected, top = false) {
+    if (!tutorGoal || !url) return null;
+    const labels = tutorGoal.labels || {};
+    const afterSeen = !!tutorGoal.goalAfter && tutorSeenFor === tutorGoal.goalAfter && tutorSeen.has(tutorGoal.goalAfter);
+    if (url === tutorGoal.url && (!tutorGoal.goalAfter || afterSeen))
+      return { kind: "goal", label: tutorGoal.label || labels.goal || "GOAL" };
+    // hover: where the cursor should go first; gone once it's been there.
+    const m = (tutorGoal.marks || []).find((x) => (x.all || x.url === url || (x.top && top)) && nth >= (x.skip || 0) && !(x.kind === "hover" && afterSeen));
+    if (!m) return null;
+    // Selected: what comes next (x deletes, dd cuts).
+    const kind = m.kind === "select" && selected ? m.then || "delete" : m.kind;
+    return { kind, label: (kind === m.kind && m.label) || labels[kind] || kind.toUpperCase() };
+  }
+  const tutorMarkTag = (mark) => `<span class="tutor-goal-tag tutor-tag-${mark.kind}">${TUTOR_ICONS[mark.kind] || ""} ${escapeHtml(mark.label)}</span>`;
+  function savedFaviconFor(url) {
     return FAVICON_URL_PREFIX + "?pageUrl=" + encodeURIComponent(url) + "&size=" + faviconSize;
+  }
+  // The Vimscope Tutor's course pages, run on this computer: their icons
+  // straight from its icons/ folder, so tabs and bookmarks that have never
+  // loaded (the browser has no saved icon for them yet) show theirs too.
+  const TUTOR_ICON = /^(start|one|two|three|four|filler|nine|ten|t1[1-8]|needle|w[1-6]|door|key|rust|hall|junk|lock)$/;
+  function tutorIconFor(url) {
+    let u;
+    try {
+      u = new URL(url);
+    } catch {
+      return "";
+    }
+    const local = ["localhost", "127.0.0.1", "[::1]"];
+    // Only while you're on a page of this computer's too: from a website,
+    // an image from localhost is something Brave asks you to allow.
+    if (u.protocol !== "http:" || !local.includes(u.hostname) || !local.includes(location.hostname)) return "";
+    const dir = u.pathname.replace(/[^/]*$/, "");
+    if (u.pathname.endsWith("/vimscope-watch.html")) return u.origin + dir + "icons/watch.svg";
+    if (!u.pathname.endsWith("/t.html")) return "";
+    const p = u.searchParams.get("p") || "";
+    const name = /^junk\d$/.test(p) ? "junk" : /^lock[AB]$/.test(p) ? "lock" : p;
+    return TUTOR_ICON.test(name) ? u.origin + dir + "icons/" + name + ".svg" : "";
+  }
+  function faviconUrlFor(url) {
+    return tutorIconFor(url) || savedFaviconFor(url);
   }
 
   // A tab's icon in tabs mode: the site's own (tab.favIconUrl), which is
@@ -255,7 +355,10 @@ window.VimscopePicker = (function () {
   // pages): the saved copy.
   const blockedFavicons = new Set();
   function tabFaviconSrc(tab) {
-    const own = tab.favIconUrl || "";
+    let own = tab.favIconUrl || "";
+    // An icon served from this computer (a localhost page's, the tutor's)
+    // isn't asked for from a website: Brave would ask you to allow it.
+    if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(own) && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) own = "";
     return own && !blockedFavicons.has(own) ? own : faviconUrlFor(tab.url);
   }
 
@@ -267,7 +370,7 @@ window.VimscopePicker = (function () {
       (event) => {
         const img = event.target;
         if (!(img instanceof HTMLImageElement) || !img.classList.contains("favicon") || !img.dataset.pageUrl) return;
-        const fallback = faviconUrlFor(img.dataset.pageUrl);
+        const fallback = savedFaviconFor(img.dataset.pageUrl);
         const failed = img.getAttribute("src");
         if (failed === fallback) return;
         blockedFavicons.add(failed);
@@ -2596,11 +2699,13 @@ window.VimscopePicker = (function () {
         markers.push(what);
       }
       const markerHtml = markers.length ? `<span class="marker">${escapeHtml(markers.join(" · "))}</span>` : "";
+      const mark = !node.children && tutorMarkFor(node.url, 0, false);
+      if (mark) classes.push("tutor-mark", "tutor-" + mark.kind);
       return `<div class="${classes.join(
         " "
       )}" data-index="${index}">${relativeHtml}<span class="rownum">${index + 1}</span>${iconHtmlLazy(
         node
-      )}${checkHtml}<span class="bm-item-title">${titleHtml}</span>${markerHtml}</div>`;
+      )}${checkHtml}${mark ? tutorMarkTag(mark) : ""}<span class="bm-item-title">${titleHtml}</span>${markerHtml}</div>`;
     }
 
     // Small, non-interactive strip at the bottom, one line each for the
@@ -3897,6 +4002,10 @@ window.VimscopePicker = (function () {
         syncVisualSelection();
         return;
       }
+      // The tutor: on the row its goal waits for (the secret word): the
+      // goal shows now, so everything's drawn again.
+      const here = currentChildren()[cursor];
+      if (here && tutorCursorOn(here.url)) return void render();
       if (!ensureCursorInWindow()) updateCursor(prev);
     }
 
@@ -5757,7 +5866,7 @@ window.VimscopePicker = (function () {
         for (const t of allTabs) {
           if (isHeaderRow(t)) continue;
           const title = t.title || "";
-          const url = t.url || "";
+          const url = searchUrlOf(t);
           if (!testRe.test(`${title} ${url}`)) continue;
           matchIds.add(t.id);
           matchRanges.set(t.id, {
@@ -5783,7 +5892,7 @@ window.VimscopePicker = (function () {
       superHits = new Map();
       for (const tab of allTabs) {
         if (isHeaderRow(tab)) continue;
-        const haystack = `${tab.title || ""} ${tab.url || ""}`;
+        const haystack = `${tab.title || ""} ${searchUrlOf(tab)}`;
         if (superSearch) {
           const r = superScore(query, haystack, pageTexts && pageTexts[tab.id]);
           if (!r) continue;
@@ -5837,12 +5946,37 @@ window.VimscopePicker = (function () {
       return idx >= 0 ? idx : 0;
     }
 
+    // The first tab of the list, or of its window (all windows view).
+    // A window's header row counts as its top too, when the tutor's goal
+    // says the top counts (goalAfterTop): the very first row, or the
+    // header of the window the goal-after tab is in (vt2's window).
+    function isTopTabRow(i) {
+      const row = visibleTabs[i];
+      if (row && isHeaderRow(row)) return tutorHeaderCounts(i);
+      return !!row && (i === 0 || isHeaderRow(visibleTabs[i - 1]));
+    }
+    function tutorHeaderCounts(i) {
+      if (!tutorGoal || !tutorGoal.goalAfterTop || !tutorGoal.goalAfter) return false;
+      if (i === 0) return true;
+      for (let j = i + 1; j < visibleTabs.length && !isHeaderRow(visibleTabs[j]); j++) {
+        const t = visibleTabs[j];
+        if ((t.target || t.url) === tutorGoal.goalAfter) return true;
+      }
+      return false;
+    }
+
     function renderList() {
+      // The tutor: opened (or moved by a refresh) onto the row its goal
+      // waits for.
+      const tutorAt = visibleTabs[cursor];
+      if (tutorAt) tutorCursorOn(isHeaderRow(tutorAt) ? "" : tutorAt.target || tutorAt.url, isTopTabRow(cursor));
       if (!visibleTabs.length) {
         setHTML(listEl, `<div class="empty">No tabs</div>`);
         rowEls = [];
         relativeSpanEls = [];
       } else {
+        // The tutor's marks: how many rows with each address came before.
+        const tutorSeen = new Map();
         setHTML(
           listEl,
           visibleTabs
@@ -5853,11 +5987,13 @@ window.VimscopePicker = (function () {
                   (tab.windowNumber != null ? `Window ${tab.windowNumber}` : "Window") +
                   ` — ${tab.tabCount} tab${tab.tabCount === 1 ? "" : "s"}` +
                   (tab.windowName ? ` — ${tab.windowName}` : "");
+                // The tutor: HOVER on it, when it counts as the top.
+                const headerMark = isTopTabRow(index) ? tutorMarkFor("window-header", 0, false, true) : null;
                 return `
-                <div class="row window-header${index === cursor ? " active" : ""}" data-index="${index}">
+                <div class="row window-header${index === cursor ? " active" : ""}${headerMark ? " tutor-mark tutor-" + headerMark.kind : ""}" data-index="${index}">
                   ${relativeHtml}
                   <span class="rownum">${index + 1}</span>
-                  <span class="window-header-label">${escapeHtml(label)}</span>
+                  ${headerMark ? tutorMarkTag(headerMark) : ""}<span class="window-header-label">${escapeHtml(label)}</span>
                 </div>
               `;
               }
@@ -5901,6 +6037,12 @@ window.VimscopePicker = (function () {
               if (tab.load) classes.push("unloaded");
               if (tab.load && unloadedLook.vimscopeDimUnloadedIcons) classes.push("dim-icon");
               if (tab.load && unloadedLook.vimscopeDimUnloadedTitles) classes.push("dim-title");
+              const markUrl = tab.target || tab.url;
+              const nth = tutorSeen.get(markUrl) || 0;
+              tutorSeen.set(markUrl, nth + 1);
+              const mark = tutorMarkFor(markUrl, nth, selectedIds.has(tab.id), isTopTabRow(index));
+              const goal = mark && mark.kind === "goal";
+              if (mark) classes.push("tutor-mark", "tutor-" + mark.kind);
 
               // Left blank here, filled in by updateRelativeNumbers() (viewport-
               // bounded) right after render — see bookmarks mode's renderRow for
@@ -5916,7 +6058,9 @@ window.VimscopePicker = (function () {
                 : "";
 
               const ranges = isMatch && matchRanges ? matchRanges.get(tab.id) : null;
-              const titleText = tab.title || tab.target || tab.url;
+              // A loaded goal tab says "🎯 GOAL · …" in its own title: the tag
+              // says that already.
+              const titleText = (mark && tab.title ? tab.title.replace(/^[🎯✖↻☐][^·]*·\s*/u, "") : tab.title) || tab.target || tab.url;
               const titleHtml = ranges
                 ? highlightRanges(titleText, tab.title ? ranges.title : ranges.url)
                 : escapeHtml(titleText);
@@ -5924,8 +6068,8 @@ window.VimscopePicker = (function () {
               const urlHtml = hit
                 ? snippetHtml(hit)
                 : ranges
-                ? highlightRanges(tab.url, ranges.url)
-                : escapeHtml(tab.target || tab.url);
+                ? highlightRanges(searchUrlOf(tab), ranges.url)
+                : escapeHtml(tab.shownUrl || tab.target || tab.url);
               const loadHtml = tab.load && unloadedLook.vimscopeUnloadedTag
                 ? `<span class="load-tag ${tab.load}" title="${tab.load === "cached" ? "Cached: not loaded yet — loads when you go to it" : "Asleep: unloaded by the browser — reloads when you go to it"}">${tab.load}</span>`
                 : "";
@@ -5950,6 +6094,7 @@ window.VimscopePicker = (function () {
                 ${favicon}
                 ${audioHtml}
                 ${loadHtml}
+                ${mark ? tutorMarkTag(mark) : ""}
                 <span class="title">${titleHtml}</span>
                 <span class="url${hit ? " page-snippet" : ""}">${urlHtml}</span>
                 ${markerHtml}
@@ -6090,6 +6235,9 @@ window.VimscopePicker = (function () {
     // rowEls cache (array index, O(1)) rather than queried from the DOM.
     function updateCursor(prevCursor) {
       if (prevCursor === cursor) return;
+      // The tutor: on the row its goal waits for: the goal shows now.
+      const tutorHere = visibleTabs[cursor];
+      if (tutorHere && tutorCursorOn(isHeaderRow(tutorHere) ? "" : tutorHere.target || tutorHere.url, isTopTabRow(cursor))) return void renderList();
       // A live Shift-V block needs its selection re-synced on every move —
       // syncVisualSelection() calls renderList() itself (the .selected
       // class change means the fast path below isn't enough), which
@@ -6293,6 +6441,7 @@ window.VimscopePicker = (function () {
           ? buildAllWindowsRows(response?.windowIds || [], response?.tabsByWindow || {}, response?.windowNames || {})
           : response?.tabs || [];
         if (closingIds.size) allTabs = allTabs.filter((t) => isHeaderRow(t) || !closingIds.has(t.id));
+        if (tutorGoal && tutorGoal.disguise) allTabs = allTabs.map((t) => (isHeaderRow(t) ? t : tutorDisguise(t)));
         callback();
       });
     }
@@ -8467,7 +8616,7 @@ window.VimscopePicker = (function () {
     function initialLoad(startOnActive, rows) {
       const fetch = rows
         ? (callback) => {
-            allTabs = rows;
+            allTabs = tutorGoal && tutorGoal.disguise ? rows.map((t) => (isHeaderRow(t) ? t : tutorDisguise(t))) : rows;
             callback();
           }
         : fetchRows;
@@ -8521,6 +8670,10 @@ window.VimscopePicker = (function () {
     searchInputEl.addEventListener("keydown", handleSearchInputKey);
     folderNameInputEl.addEventListener("keydown", handleFolderNameKey);
     searchInputEl.addEventListener("input", onSearchInput);
+    // The tutor's marks changed (undo done: the junk tabs now want Ctrl+R):
+    // fetched again, for a disguise that came or went.
+    const onTutorMarks = () => !destroyed && refresh();
+    tutorGoalListeners.add(onTutorMarks);
     const cleanupLiveTabsRefresh = setUpLiveTabsRefresh(() => scheduleLiveRefresh(LIVE_REFRESH_DEBOUNCE_MS));
     load();
     // As in bookmarks mode: once the Ko-fi corner and settings are in,
@@ -8570,6 +8723,7 @@ window.VimscopePicker = (function () {
         clearTimeout(liveRefreshTimer);
         cleanupFontSizing();
         cleanupLiveTabsRefresh();
+        tutorGoalListeners.delete(onTutorMarks);
         container.removeEventListener("keydown", handleKey);
         searchInputEl.removeEventListener("keydown", handleSearchInputKey);
         searchInputEl.removeEventListener("input", onSearchInput);

@@ -320,11 +320,125 @@
     if (window.__vimscopeOverlay?.isOpen?.()) return true;
     return !!globalThis.VimscopePageNav?.ownsKeyboard?.();
   }
+  // The Vimscope Tutor's setup page (vimscope-tutor/setup.html) can ask for
+  // its bookmarks to be put in, or put back as they were for another run:
+  // window.postMessage({ type: "vimscope-tutor:bookmarks", tree }). A page
+  // can't touch bookmarks itself, and Vimscope doesn't take a page's word
+  // for it: this asks you, in a box the page can't reach (a closed shadow
+  // root), and only a real key press answers (event.isTrusted). The
+  // background then checks every bookmark points back at the page's own
+  // site, and only replaces a "Vimscope Tutor" folder that's all that site.
+  // The page hears back: { type: "vimscope-tutor:done", ok, count, error }.
+  //
+  // Only on the tutor's own pages run on this computer: localhost (or
+  // 127.0.0.1 / [::1]) with <meta name="vimscope-tutor">. Anywhere else
+  // none of this exists: no box, no keys told. (A hosted copy of the tutor
+  // would be added to TUTOR_HOSTS.) The background checks the address too.
+  const TUTOR_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+  const onTutorPage = () =>
+    location.protocol === "http:" && TUTOR_HOSTS.includes(location.hostname) && !!document.querySelector('meta[name="vimscope-tutor"]');
+  let tutorSeenListening = false;
+  let tutorAsk = null; // { host, tree }
+  const tutorReply = (data) => window.postMessage({ type: "vimscope-tutor:done", ...data }, location.origin);
+  // So the course can show which key comes next, and tick each off: every
+  // key you press there, even ones Vimscope keeps from the page (in tabs or
+  // bookmarks mode), as { type: "vimscope-tutor:key", key } ("j", "G",
+  // "Ctrl+D", "Enter").
+  // When you last pressed a key or clicked on the page (a skip in the
+  // course sets up its next step only right after you did something).
+  let tutorActedAt = 0;
+  window.addEventListener("pointerdown", (event) => event.isTrusted && (tutorActedAt = Date.now()), true);
+  function tellTutor(event) {
+    if (event.isTrusted) tutorActedAt = Date.now();
+    if (!event.isTrusted || ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(event.key) || !onTutorPage()) return;
+    const mods = [event.ctrlKey && "Ctrl", event.altKey && "Alt", event.metaKey && "Meta"].filter(Boolean);
+    const key = event.key === " " ? "Space" : event.key;
+    window.postMessage({ type: "vimscope-tutor:key", key: mods.length ? `${mods.join("+")}+${key.length === 1 ? key.toUpperCase() : key}` : key }, location.origin);
+  }
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || event.origin !== location.origin || !onTutorPage()) return;
+    // A step set up: the course tabs it needs, and the one to be on. Only
+    // the tutor's own pages, only just after you pressed or clicked
+    // something there, and the background opens only this address's pages.
+    // The course's goal tab right now (or none): tabs and bookmarks mode
+    // mark it. Only a page of this tutor's, only its own address.
+    if (event.data && event.data.type === "vimscope-tutor:goal") {
+      // From now on, the rows tabs mode's cursor has been on that the goal
+      // waits for (picker.js tutorCursorOn), passed to this page.
+      if (!tutorSeenListening) {
+        tutorSeenListening = true;
+        chrome.storage.onChanged.addListener((changes, area) => {
+          const v = area === "local" && changes.vimscopeTutorSeen && changes.vimscopeTutorSeen.newValue;
+          if (v && onTutorPage()) window.postMessage({ type: "vimscope-tutor:seen", url: String(v.url), at: Number(v.at) || 0 }, location.origin);
+        });
+      }
+      const { url, label, labels, marks, disguise, goalAfter, goalAfterTop, cached, preload } = event.data;
+      chrome.runtime.sendMessage({ type: "vimscope:tutor_goal", url: typeof url === "string" ? url : null, label: String(label || "GOAL").slice(0, 40), labels, marks, disguise, goalAfter, goalAfterTop: goalAfterTop === true, cached, preload }).catch(() => {});
+      return;
+    }
+    if (event.data && event.data.type === "vimscope-tutor:setup") {
+      if (Date.now() - tutorActedAt > 3000) return void window.postMessage({ type: "vimscope-tutor:setup-done", ok: false, error: "no key or click just now" }, location.origin);
+      const { tabs, window: win, go, from } = event.data;
+      chrome.runtime.sendMessage({ type: "vimscope:tutor_setup", tabs, window: win, go, from }).then(
+        (r) => window.postMessage({ type: "vimscope-tutor:setup-done", ok: !!(r && r.ok), error: r && r.error }, location.origin),
+        () => window.postMessage({ type: "vimscope-tutor:setup-done", ok: false, error: "Vimscope didn't answer" }, location.origin)
+      );
+      return;
+    }
+    const data = event.data;
+    if (!data || data.type !== "vimscope-tutor:bookmarks" || !(data.tree || data.closeTabs) || tutorAsk) return;
+    const host = document.createElement("div");
+    host.style.cssText = "all: initial; position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; background: rgba(0,0,0,.45)";
+    const shadow = host.attachShadow({ mode: "closed" });
+    const box = document.createElement("div");
+    box.style.cssText = "max-width: 30em; padding: 18px 22px; border-radius: 10px; background: #1e1e2e; color: #cdd6f4; border: 1px solid #cba6f7; font: 15px/1.5 ui-monospace, Menlo, Consolas, monospace";
+    const title = document.createElement("div");
+    title.style.cssText = "color: #cba6f7; font-weight: bold; margin-bottom: 6px";
+    title.textContent = "Vimscope";
+    const text = document.createElement("div");
+    const closing = data.closeTabs ? "Close every other tab, in every window, so only this one is left? (u in tabs mode brings them back.)" : "";
+    text.textContent = !data.tree
+      ? closing
+      : (closing ? closing + " And put" : "Put") +
+        ` the Vimscope Tutor bookmarks from ${location.host} on your Bookmarks bar? This replaces the ones you have from it, so the course starts fresh.` +
+        (data.reset ? " It also clears the moments you saved on its practice video." : "");
+    const keys = document.createElement("div");
+    keys.style.cssText = "margin-top: 10px; color: #f9e2af";
+    keys.textContent = "y or Enter: yes · n or Esc: no";
+    box.append(title, text, keys);
+    shadow.append(box);
+    document.documentElement.append(host);
+    tutorAsk = { host, tree: data.tree || null, reset: !!data.reset, closeTabs: !!data.closeTabs };
+  });
+  // → true if the key was the box's.
+  function tutorKey(event) {
+    if (!tutorAsk) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    if (event.type !== "keydown" || !event.isTrusted) return true;
+    const yes = event.key === "y" || event.key === "Enter";
+    const no = event.key === "n" || event.key === "Escape";
+    if (!yes && !no) return true;
+    const { host, tree, reset, closeTabs } = tutorAsk;
+    tutorAsk = null;
+    host.remove();
+    if (no) tutorReply({ ok: false, error: "cancelled" });
+    else {
+      chrome.runtime.sendMessage({ type: "vimscope:tutor_bookmarks", tree, reset, closeTabs }).then(
+        (r) => tutorReply(r && r.ok ? { ok: true, count: r.count, stamps: r.stamps || 0, closed: r.closed || 0 } : { ok: false, error: (r && r.error) || "failed" }),
+        () => tutorReply({ ok: false, error: "Vimscope didn't answer" })
+      );
+    }
+    return true;
+  }
+
   for (const type of ["keyup", "keypress"]) {
     window.addEventListener(
       type,
       (event) => {
         if (pressedByVimscope()) return;
+        if (tutorKey(event)) return;
         if (holdKey(event)) return;
         if (!vimscopeOwnsKeyboard()) return;
         event.stopPropagation();
@@ -337,6 +451,8 @@
   window.addEventListener(
     "keydown",
     (event) => {
+      tellTutor(event);
+      if (tutorKey(event)) return;
       if (event.defaultPrevented) return;
       // A custom command's press-key, sending the page its own shortcut.
       if (pressedByVimscope()) return;

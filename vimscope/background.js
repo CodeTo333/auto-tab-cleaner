@@ -628,13 +628,51 @@ function scheduleDiscardOnStatus(tabId, waitForStatus, timeoutMs) {
 // http(s) page for a lazy.html placeholder (anything else — a new-tab page,
 // chrome:// — is cheap or can't be redirected to, so it opens as-is).
 // afterCreate() schedules the discard the two discard strategies need.
+// The Vimscope Tutor's pages nobody visits (filler tabs): always opened
+// cached, whatever the strategy, so a run costs the computer as little as
+// it can. The placeholder still shows the title and the course's icon
+// (lazy.js). Sent by the course's own pages on this computer (see
+// vimscope:tutor_goal), kept as { pages: { [url]: title } }.
+const TUTOR_CACHED_KEY = "vimscopeTutorCached";
+// And the other way: the pages the course takes you to, always opened
+// loaded (and never put to sleep after), so they show at once: { loaded:
+// [url] } in the same key.
+let tutorCached = {};
+let tutorLoaded = new Set();
+const readTutorPages = (v) => {
+  tutorCached = (v && v.pages) || {};
+  tutorLoaded = new Set((v && v.loaded) || []);
+};
+chrome.storage.local.get(TUTOR_CACHED_KEY).then((r) => readTutorPages(r[TUTOR_CACHED_KEY]), () => {});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[TUTOR_CACHED_KEY]) readTutorPages(changes[TUTOR_CACHED_KEY].newValue);
+});
+
 function strategyUrl(url, title, mode) {
+  if (url && tutorLoaded.has(url)) return url;
+  if (url && Object.prototype.hasOwnProperty.call(tutorCached, url)) {
+    mode = "cached";
+    title = title || tutorCached[url];
+  }
   if (mode !== "cached" || !url || !/^https?:/i.test(url)) return url;
   const params = new URLSearchParams({ target: url, title: title || "" });
   return LAZY_TAB_URL_PREFIX + "?" + params.toString();
 }
 
 function afterCreate(tabId, mode) {
+  // The tutor's pages to keep loaded (strategyUrl): not put to sleep.
+  if ((mode === "memory-saving" || mode === "full-load-discard") && tutorLoaded.size) {
+    chrome.tabs.get(tabId).then(
+      (t) => {
+        if (!tutorLoaded.has(t.pendingUrl || t.url)) afterCreate.plain(tabId, mode);
+      },
+      () => {}
+    );
+    return;
+  }
+  afterCreate.plain(tabId, mode);
+}
+afterCreate.plain = function (tabId, mode) {
   if (mode === "memory-saving") {
     // Waits for the tab's navigation to actually commit (status "loading")
     // before discarding, rather than discarding at creation time — see
@@ -1990,6 +2028,218 @@ async function handleMessage(message, sender) {
     // << / >>: round the ends (past the last is first) unless that's turned
     // off (vimscopeMoveTabWrap), among the pinned tabs or the rest,
     // whichever it's one of.
+    // The Vimscope Tutor's bookmarks, from its setup page once you've said
+    // yes in global-hotkeys.js's box: put on the Bookmarks bar, replacing
+    // any "Vimscope Tutor" folder whose bookmarks are all on that site (the
+    // last copy, from the button or an imported file). Every bookmark has
+    // to point back at the asking page's own site.
+    // The course's "skip this step": the tabs the next step needs, in order
+    // (tabs: URLs, repeats for several copies; window: URLs that belong in
+    // a window of their own), and the one to end up on (go; from: open
+    // that first, then go, so H goes back to it). Only this tutor's own
+    // pages, on this computer.
+    // The tutor's goal tab for the step you're on, or none: kept for tabs
+    // and bookmarks mode to mark (picker.js). Only that tutor's own pages.
+    case "vimscope:tutor_goal": {
+      try {
+        const page = new URL(sender.tab.url);
+        if (page.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(page.hostname)) return { ok: false };
+        const ours = (u) => typeof u === "string" && u.startsWith(page.origin + "/") && u.length < 300;
+        const url = ours(message.url) ? message.url : null;
+        const KINDS = ["goal", "find", "read", "close", "redo", "select", "hover"], THEN = ["delete", "cut"];
+        const marks = (Array.isArray(message.marks) ? message.marks : [])
+          .slice(0, 40)
+          .filter((m) => m && (m.all === true || m.top === true || ours(m.url) || (typeof m.panel === "string" && /^\w{1,40}$/.test(m.panel))) && KINDS.includes(m.kind))
+          .map((m) => ({
+            // A tab (url), every tab (all), the top tab (top), or a row of the ? key list (panel).
+            ...(m.all === true ? { all: true } : m.top === true ? { top: true } : m.panel ? { panel: m.panel } : { url: m.url }),
+            kind: m.kind,
+            then: THEN.includes(m.then) ? m.then : undefined,
+            skip: Math.max(0, Math.min(20, Number(m.skip) || 0)),
+            // Its own wording, in place of the kind's.
+            label: typeof m.label === "string" ? m.label.slice(0, 40) : undefined
+          }));
+        const labels = {};
+        for (const k of [...KINDS, ...THEN]) labels[k] = String((message.labels && message.labels[k]) || k.toUpperCase()).slice(0, 40);
+        // The haystack: { [tab address]: { title, icon, url } }, this tutor's own.
+        const disguise = {};
+        for (const [u, d] of Object.entries(message.disguise && typeof message.disguise === "object" ? message.disguise : {}).slice(0, 40))
+          if (ours(u) && d && typeof d.title === "string") disguise[u] = { title: d.title.slice(0, 120), icon: ours(d.icon) ? d.icon : undefined, url: ours(d.url) ? d.url : undefined };
+        const hasDisguise = Object.keys(disguise).length > 0;
+        // goalAfter: the goal shows once the cursor has been on this row.
+        const goalAfter = ours(message.goalAfter) ? message.goalAfter : undefined;
+        // goalAfterTop: the top tab counts as the goalAfter row too.
+        const goalAfterTop = !!goalAfter && message.goalAfterTop === true;
+        // The pages the course takes you to (VT_LOADED): loaded now if
+        // they're cached placeholders or asleep, so they show at once, and
+        // always opened loaded from here on (strategyUrl).
+        let loaded = [];
+        if (Array.isArray(message.preload) && message.preload.length) {
+          loaded = message.preload.slice(0, 40).filter(ours);
+          const want = new Set(loaded);
+          for (const t of await chrome.tabs.query({})) {
+            const real = unwrapLazyUrl(t.url || t.pendingUrl || "");
+            if (!want.has(real) || t.active) continue;
+            if (real !== (t.url || t.pendingUrl)) chrome.tabs.update(t.id, { url: real }).catch(() => {});
+            else if (t.discarded || t.status === "unloaded") chrome.tabs.reload(t.id).catch(() => {});
+          }
+        }
+        // The course's never-visited pages: opened cached (strategyUrl).
+        if (message.cached && typeof message.cached === "object") {
+          const pages = {};
+          for (const [u, t] of Object.entries(message.cached).slice(0, 60)) if (ours(u) && typeof t === "string") pages[u] = t.slice(0, 120);
+          if (JSON.stringify(pages) !== JSON.stringify(tutorCached) || loaded.join() !== [...tutorLoaded].join()) await chrome.storage.local.set({ [TUTOR_CACHED_KEY]: { pages, loaded } });
+        }
+        if (url || marks.length || hasDisguise) await chrome.storage.local.set({ vimscopeTutorGoal: { url, label: labels.goal, labels, marks, goalAfter, goalAfterTop, ...(hasDisguise ? { disguise } : {}) } });
+        else await chrome.storage.local.remove("vimscopeTutorGoal");
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+    }
+
+    case "vimscope:tutor_setup": {
+      let origin;
+      try {
+        const page = new URL(sender.tab.url);
+        if (page.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(page.hostname)) return { ok: false, error: "only on this computer" };
+        origin = page.origin;
+      } catch {
+        return { ok: false, error: "no page" };
+      }
+      const ours = (u) => typeof u === "string" && u.startsWith(origin + "/") && u.length < 300;
+      const tabs = Array.isArray(message.tabs) ? message.tabs : [];
+      const win = Array.isArray(message.window) ? message.window : [];
+      if (tabs.length + win.length > 40 || ![...tabs, ...win].every(ours) || (message.go && !ours(message.go)) || (message.from && !ours(message.from))) return { ok: false, error: "those aren't the tutor's pages" };
+      const loaded = (id) =>
+        new Promise((resolve) => {
+          const done = () => (chrome.tabs.onUpdated.removeListener(on), clearTimeout(t), resolve());
+          const on = (tid, info) => tid === id && info.status === "complete" && done();
+          const t = setTimeout(done, 4000);
+          chrome.tabs.onUpdated.addListener(on);
+          chrome.tabs.get(id).then((x) => x.status === "complete" && done(), done);
+        });
+      // A tab just made may not have its address yet: pendingUrl. A tab
+      // opened from a folder and not visited yet sits on lazy.html with the
+      // real address inside: that's the page too (else the setup opened a
+      // second copy of every tab in vt1).
+      const urlOf = (t) => unwrapLazyUrl(t.pendingUrl || t.url);
+      const all = (await chrome.tabs.query({})).filter((t) => !t.incognito);
+      const mine = sender.tab.windowId;
+      // Each URL: as many as asked for, the extra copies closed, then lined
+      // up in the order given.
+      const lineUp = async (urls, windowId) => {
+        const want = new Map();
+        for (const u of urls) want.set(u, (want.get(u) || 0) + 1);
+        const used = new Set();
+        const order = [];
+        for (const u of urls) {
+          let t = all.find((x) => urlOf(x) === u && !used.has(x.id) && x.windowId === windowId) || all.find((x) => urlOf(x) === u && !used.has(x.id));
+          if (!t) t = await chrome.tabs.create({ windowId, url: strategyUrl(u, "", "normal"), active: false });
+          used.add(t.id);
+          order.push(t.id);
+        }
+        const extra = all.filter((x) => want.has(urlOf(x)) && !used.has(x.id) && x.id !== sender.tab.id).map((x) => x.id);
+        if (extra.length) await chrome.tabs.remove(extra);
+        if (order.length) {
+          const first = Math.min(...(await Promise.all(order.map((id) => chrome.tabs.get(id)))).filter((x) => x.windowId === windowId).map((x) => x.index), 99999);
+          await chrome.tabs.move(order, { windowId, index: first === 99999 ? -1 : first });
+        }
+        return order;
+      };
+      await lineUp(tabs, mine);
+      if (win.length) {
+        const there = all.find((x) => urlOf(x) === win[0] && x.windowId !== mine);
+        const w = there ? await chrome.windows.get(there.windowId) : await chrome.windows.create({ url: win[0], focused: false });
+        if (!there) all.push(...(await chrome.tabs.query({ windowId: w.id })));
+        await lineUp(win, w.id);
+      }
+      if (message.go) {
+        let t = (await chrome.tabs.query({})).find((x) => urlOf(x) === message.go);
+        if (!t) {
+          if (message.from) {
+            t = (await chrome.tabs.query({})).find((x) => urlOf(x) === message.from) || (await chrome.tabs.create({ windowId: mine, url: message.from, active: false }));
+            await loaded(t.id);
+            t = await chrome.tabs.update(t.id, { url: message.go });
+          } else t = await chrome.tabs.create({ windowId: mine, url: message.go, active: false });
+        }
+        await chrome.tabs.update(t.id, { active: true });
+        await chrome.windows.update(t.windowId, { focused: true });
+      }
+      return { ok: true };
+    }
+
+    case "vimscope:tutor_bookmarks": {
+      let origin;
+      try {
+        const page = new URL(sender.tab.url);
+        // Only the tutor run on this computer (global-hotkeys.js's TUTOR_HOSTS).
+        if (page.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(page.hostname)) return { ok: false, error: "only on this computer" };
+        origin = page.origin;
+      } catch (err) {
+        return { ok: false, error: "no page" };
+      }
+      const TITLE = "Vimscope Tutor";
+      let count = 0;
+      const check = (n, depth) => {
+        if (!n || typeof n.title !== "string" || n.title.length > 300 || depth > 6 || ++count > 3000) return false;
+        if (n.url !== undefined) return typeof n.url === "string" && n.url.startsWith(origin + "/");
+        return Array.isArray(n.children) && n.children.every((c) => check(c, depth + 1));
+      };
+      // Close every other tab (all windows) first, if asked: one Vimscope
+      // undo (u in tabs mode) brings them all back.
+      let closed = 0;
+      if (message.closeTabs) {
+        const others = (await chrome.tabs.query({})).filter((t) => t.id !== sender.tab.id && !t.incognito).map((t) => t.id);
+        if (others.length) await handleMessage({ type: "vimscope:close_tabs", tabIds: others }, sender);
+        closed = others.length;
+      }
+      const tree = message.tree;
+      if (!tree && message.closeTabs && !message.reset) return { ok: true, count: 0, closed };
+      if (!tree || tree.title !== TITLE || !check(tree, 0)) return { ok: false, error: "those aren't the tutor's bookmarks" };
+      const onSite = (n) => (n.url ? n.url.startsWith(origin + "/") : (n.children || []).every(onSite));
+      for (const found of await chrome.bookmarks.search({ title: TITLE })) {
+        if (found.url) continue;
+        const [sub] = await chrome.bookmarks.getSubTree(found.id);
+        if ((sub.children || []).length && onSite(sub)) await chrome.bookmarks.removeTree(found.id);
+      }
+      let made = 0;
+      const add = async (n, parentId) => {
+        const node = await chrome.bookmarks.create({ parentId, title: n.title, ...(n.url ? { url: n.url } : {}) });
+        if (n.url) made++;
+        for (const c of n.children || []) await add(c, node.id);
+      };
+      // At the top of the Bookmarks bar, where it's easy to find.
+      const top = await chrome.bookmarks.create({ parentId: "1", index: 0, title: tree.title });
+      for (const c of tree.children || []) await add(c, top.id);
+      // Reset: the practice video's saved moments go too (only ones on this
+      // tutor's own address), and a folder of them left empty.
+      let stamps = 0;
+      if (message.reset) {
+        const VS = globalThis.VimscopeVideoStamps;
+        const [root] = await chrome.bookmarks.getTree();
+        const mine = [];
+        const walk = (n) => (n.url ? n.url.startsWith(origin + "/") && n.url.includes("#" + VS.HASH_KEY + "=") && mine.push(n) : (n.children || []).forEach(walk));
+        walk(root);
+        const parents = new Set();
+        for (const n of mine) {
+          await chrome.bookmarks.remove(n.id);
+          parents.add(n.parentId);
+          stamps++;
+        }
+        for (const id of parents) {
+          try {
+            const [sub] = await chrome.bookmarks.getSubTree(id);
+            const [up] = await chrome.bookmarks.get(sub.parentId);
+            if (up.title !== VS.FOLDER_NAME) continue;
+            // Its link to the practice video goes too; then the folder, if empty.
+            for (const c of sub.children || []) if (c.url && c.url.startsWith(origin + "/")) await chrome.bookmarks.remove(c.id);
+            if (!(await chrome.bookmarks.getChildren(id)).length) await chrome.bookmarks.remove(id);
+          } catch {}
+        }
+      }
+      return { ok: true, count: made, stamps, closed };
+    }
     case "vimscope:shift_tab": {
       if (!sender.tab) return { ok: false };
       const tab = await chrome.tabs.get(sender.tab.id);

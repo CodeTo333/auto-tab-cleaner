@@ -338,6 +338,29 @@
       opacity: 0.4;
       font-size: 0.857em;
     }
+    /* The Vimscope Tutor's marks (picker.js tutorMarkFor): a colour each.
+       On the cursor row, stronger, with an outline, so you can see
+       you're on it. */
+    .row.tutor-mark { --tm: #40d97a; box-shadow: inset 3px 0 0 var(--tm); background: color-mix(in srgb, var(--tm) 13%, transparent); }
+    .row.tutor-close, .row.tutor-delete { --tm: #ff5c7a; }
+    .row.tutor-redo { --tm: #fab387; }
+    .row.tutor-select { --tm: #f9e2af; }
+    .row.tutor-cut { --tm: #cba6f7; }
+    .row.tutor-find { --tm: #89b4fa; }
+    .row.tutor-read { --tm: #74c7ec; }
+    .row.tutor-hover { --tm: #89dceb; }
+    .row.tutor-mark .favicon { outline: 2px solid var(--tm); outline-offset: 1px; border-radius: 50%; }
+    .row.tutor-mark .title, .row.tutor-mark .bm-item-title { color: color-mix(in srgb, var(--tm) 75%, white); font-weight: 700; }
+    .row.tutor-mark.active { background: color-mix(in srgb, var(--tm) 32%, transparent); box-shadow: inset 5px 0 0 var(--tm), inset 0 0 0 2px var(--tm); }
+    .row.tutor-mark.active .title, .row.tutor-mark.active .bm-item-title { color: #fff; }
+    .tutor-goal-tag { flex: 0 0 auto; margin-right: 0.5em; padding: 0 0.45em; border-radius: 4px; background: #40d97a; color: #11111b; font-size: 0.75em; font-weight: 800; letter-spacing: 0.04em; line-height: 1.5; white-space: nowrap; }
+    .tutor-tag-close, .tutor-tag-delete { background: #ff5c7a; }
+    .tutor-tag-redo { background: #fab387; }
+    .tutor-tag-select { background: #f9e2af; }
+    .tutor-tag-cut { background: #cba6f7; }
+    .tutor-tag-find { background: #89b4fa; }
+    .tutor-tag-read { background: #74c7ec; }
+    .tutor-tag-hover { background: #89dceb; }
     .rownum.relative {
       color: var(--vimscope-relative-number-color, #f38ba8);
       opacity: 0.8;
