@@ -471,8 +471,12 @@
     },
     true
   );
+  // Ticks on each key press, click, wheel or touch of yours (goToSpot stops
+  // retrying when it does).
+  let userInputs = 0;
   const letGo = (event) => {
     if (!event.isTrusted) return;
+    if (!event.repeat) userInputs++;
     held = null;
     // Moved by hand: the place you started from is another one now.
     if (event.type !== "keydown") heldFrom = null;
@@ -2788,14 +2792,30 @@
     goToSpot(mark);
   }
 
-  // Scrolls back to a spot. A page still loading may not be long enough
-  // yet, so it tries again for a few seconds until the spot is reachable.
-  function goToSpot(mark, alive = () => true) {
+  // The element a mark scrolls: the page, or the inner scroller found by
+  // its place in the page. That place moves when a site adds or removes
+  // things above it (claude.ai's floating buttons come and go as you
+  // scroll), so it only counts if what's there really scrolls; otherwise
+  // it's whatever j / k scroll now.
+  function markScroller(mark) {
     const root = document.scrollingElement || document.documentElement;
+    if (!mark.path) return root;
+    const el = elementAt(mark.path);
+    if (el && el !== root && isScrollableElement(el, "y")) return el;
+    return findScrollTarget("y");
+  }
+
+  // Scrolls back to a spot. A page still loading may not be long enough
+  // yet, so it tries again for a few seconds until the spot is reachable,
+  // but stops the moment you press a key, click or scroll: after that,
+  // where the page is is up to you.
+  function goToSpot(mark, alive = () => true) {
     let tries = 0;
+    const inputs = userInputs;
     const attempt = () => {
       if (!alive()) return;
-      const target = (mark.path && elementAt(mark.path)) || (mark.path ? findScrollTarget("y") : root);
+      if (tries && userInputs !== inputs) return;
+      const target = markScroller(mark);
       const top = Math.max(0, mark.y - viewportSize(target, "y") / 2);
       const left = Math.max(0, mark.x - viewportSize(target, "x") / 2);
       target.scrollTo({ top, left, behavior: "instant" });
@@ -3270,8 +3290,7 @@
   // pct saved with it, which was measured when the page may have been
   // shorter).
   function markPosition(mark) {
-    const root = document.scrollingElement || document.documentElement;
-    const target = (mark.path && elementAt(mark.path)) || (mark.path ? findScrollTarget("y") : root);
+    const target = markScroller(mark);
     const range = target.scrollHeight - viewportSize(target, "y");
     if (!(range > 0)) return mark.pct != null ? mark.pct : 0;
     return Math.min(1, Math.max(0, (mark.y - viewportSize(target, "y") / 2) / range));
