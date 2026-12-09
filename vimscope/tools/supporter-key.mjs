@@ -5,13 +5,13 @@
 //       Once: makes the signing key pair. The PRIVATE key goes to
 //       ~/.config/vimscope/supporter-private.jwk (never into this repo —
 //       anyone with it can make keys). Prints the public key to paste into
-//       supporter.js's PUBLIC_KEY. Refuses to overwrite an existing one.
+//       supporter.js's PUBLIC_KEYS. Refuses to overwrite an existing one.
 //
 //   node tools/supporter-key.mjs make picker "who it's for"
 //   node tools/supporter-key.mjs make socials "who it's for"
 //   node tools/supporter-key.mjs make all "who it's for"
 //       A key for one supporter, each tier including the ones below it:
-//       "picker" ($10) hides the Ko-fi button in tabs and bookmarks mode,
+//       "picker" ($5) hides the Ko-fi button in tabs and bookmarks mode,
 //       "socials" ($50) the social icons there too, "all" ($100) all of
 //       that and the settings pages' Ko-fi card and buttons.
 //       Send them the printed VS1.… line; they paste it on the options page.
@@ -20,7 +20,7 @@
 //       Says whether a key is valid, and what it's for.
 //
 // Keys are ECDSA P-256 signatures over a small JSON payload, checked by the
-// extension with WebCrypto against PUBLIC_KEY — nothing goes online.
+// extension with WebCrypto against PUBLIC_KEYS — nothing goes online.
 import { webcrypto as crypto } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -42,13 +42,19 @@ async function init() {
   fs.mkdirSync(path.dirname(PRIVATE_PATH), { recursive: true });
   fs.writeFileSync(PRIVATE_PATH, JSON.stringify(priv), { mode: 0o600 });
   console.log(`Private key: ${PRIVATE_PATH} (back it up somewhere safe; keep it secret)`);
-  console.log(`PUBLIC_KEY for supporter.js:\n${JSON.stringify({ kty: pub.kty, crv: pub.crv, x: pub.x, y: pub.y })}`);
+  console.log(`Add to PUBLIC_KEYS in supporter.js:\n${JSON.stringify({ kty: pub.kty, crv: pub.crv, x: pub.x, y: pub.y })}`);
 }
 
 async function make(tier, to) {
-  if (!["picker", "socials", "all"].includes(tier)) throw new Error('tier must be "picker" ($10), "socials" ($50) or "all" ($100)');
+  if (!["picker", "socials", "all", "brand"].includes(tier)) throw new Error('tier must be "picker" ($5), "socials" ($50), "all" ($100) or "brand" ($500)');
   if (!to) throw new Error("say who it's for (a name or email)");
   const jwk = JSON.parse(fs.readFileSync(PRIVATE_PATH, "utf8"));
+  // Keys from a private key whose public half isn't in supporter.js
+  // wouldn't work: say so instead of printing one.
+  const src = fs.readFileSync(new URL("../supporter.js", import.meta.url), "utf8");
+  if (!src.includes(`x: "${jwk.x}"`) || !src.includes(`y: "${jwk.y}"`)) {
+    throw new Error(`${PRIVATE_PATH} isn't the private half of a key pair in supporter.js's PUBLIC_KEYS, so keys made with it wouldn't work. Put the right private key there (or point VIMSCOPE_SUPPORTER_KEY at it).`);
+  }
   const key = await crypto.subtle.importKey("jwk", jwk, ALG, false, ["sign"]);
   const payload = b64u(JSON.stringify({ v: 1, tier, to, d: new Date().toISOString().slice(0, 10) }));
   const sig = await crypto.subtle.sign(SIGN, key, new TextEncoder().encode(payload));

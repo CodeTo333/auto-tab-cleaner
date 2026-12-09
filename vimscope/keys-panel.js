@@ -425,9 +425,11 @@
   }
 
   // Shown on a supporter-locked row (picker-keymap's supporter: true).
-  const LOCK_NOTE =
-    "🔒 Locked: donate $10 on Ko-fi or add your supporter key (settings page → Supporter key) to unlock it. " +
-    "You can bind it now — until then the key opens the Supporter key section.";
+  // supporter: true is any key ($5); a tier name needs that tier or higher.
+  const priceOf = (action) => (globalThis.VimscopeSupport && globalThis.VimscopeSupport.PRICES[action.supporter]) || "$5";
+  const lockNote = (action) =>
+    `🔒 Locked: donate ${priceOf(action)} on Ko-fi or add a supporter key of ${priceOf(action)} or more (settings page → Supporter key) to unlock it. ` +
+    "You can bind it now — until then it opens the Supporter key section.";
 
   // A set's rows — fixed for most, but the browser shortcuts are whatever
   // the browser reports, so they need the loaded state.
@@ -701,12 +703,13 @@
     let rowEls = [];
     // Supporter-locked actions (picker-keymap's supporter: true): greyed
     // with a 🔒 until a supporter key's pasted — still bindable.
-    let supporterUnlocked = false;
+    let supporterSaved = null;
+    const supporterUnlocked = (action) => !!globalThis.VimscopeSupport && globalThis.VimscopeSupport.tierAtLeast(supporterSaved, action.supporter);
     const support = globalThis.VimscopeSupport;
     if (support) {
       support.loadSaved().then((saved) => {
         if (ui.closed) return;
-        supporterUnlocked = support.unlocked(saved);
+        supporterSaved = saved;
         paint();
       });
     }
@@ -819,8 +822,8 @@
         if (action.supporter) {
           lock = document.createElement("span");
           lock.className = "lock-tag";
-          lock.textContent = "🔒 $10 or supporter key";
-          lock.title = LOCK_NOTE;
+          lock.textContent = `🔒 ${priceOf(action)} or supporter key`;
+          lock.title = lockNote(action);
           row.append(lock);
         }
         if (all) {
@@ -956,7 +959,7 @@
           if (tm) entry.tutorTag.textContent = `${TUTOR_PANEL_ICONS[tm.kind] || ""} ${tm.label || tm.kind.toUpperCase()}`;
         }
         if (lock) {
-          const locked = !supporterUnlocked;
+          const locked = !supporterUnlocked(action);
           row.classList.toggle("locked", locked);
           lock.hidden = !locked;
         }
@@ -994,9 +997,10 @@
         : `/${ui.query}  ${ui.visible.length} of ${total} · / edit · Esc clear`;
       if (all) noticeEl.textContent = loaded ? "" : "Loading every mode's keys…";
       else {
-        const onLocked = ui.visible.includes(ui.cursor) && rowEls[ui.cursor]?.lock && !supporterUnlocked;
+        const cur = ui.visible.includes(ui.cursor) ? rowEls[ui.cursor] : null;
+        const onLocked = !!(cur && cur.lock && !supporterUnlocked(cur.action));
         noticeEl.textContent =
-          ui.notice || (onLocked ? LOCK_NOTE : "") || (ui.state ? set.warnings(ui.state).map((w) => `⚠ ${w}`).join("\n") : "");
+          ui.notice || (onLocked ? lockNote(cur.action) : "") || (ui.state ? set.warnings(ui.state).map((w) => `⚠ ${w}`).join("\n") : "");
       }
       if (shown.has(ui.cursor)) rowEls[ui.cursor]?.row.scrollIntoView({ block: "nearest" });
       listEl.querySelector(".choice.active")?.scrollIntoView({ block: "nearest" });

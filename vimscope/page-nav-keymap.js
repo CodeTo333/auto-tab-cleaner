@@ -233,6 +233,8 @@
     { group: "Video", name: "videoTimestamps", label: "This video's timestamps — a list or a timeline; moving shows the frame, Enter or Space plays / pauses (its keys: ? inside it)", key: "g T" },
     { group: "Page sections", name: "addPageSection", label: "Mark a section of the page: press with its start at the top of the view, again with its end at the bottom, then label it (S on elements in the e menu, or on selected text in visual mode, too)", key: "g s" },
     { group: "Page sections", name: "pageSections", label: "This page's sections — a list or a map of the page; moving scrolls there and shows it, Enter goes there (its keys: ? inside it)", key: "g S" },
+    { group: "Inputs & modes", name: "openSettings", label: "Open Vimscope's settings page (or go to it, if it's open)", key: "g o" },
+    { group: "Inputs & modes", name: "toggleSupporterCard", label: "Hide / show the Ko-fi card on Vimscope's settings pages (kept)", key: "", supporter: "all" },
     { group: "Inputs & modes", name: "keymapPanel", label: "Show and rebind these page-navigation keys", key: "?" }
   ];
 

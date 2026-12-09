@@ -1480,7 +1480,7 @@ window.VimscopePicker = (function () {
   // button and the hide link, same small grey text, selectable, hidden
   // with the button. It's on the options page's Supporter key section
   // meanwhile.)
-  // A supporter key hides them (supporter.js's pickerHides(): $10 the
+  // A supporter key hides them (supporter.js's pickerHides(): $5 the
   // button and its two lines of text, $50 and $100 the icons too), unless its
   // holder turned "Always hide" off on the options page. Two keys, both
   // unbound by default: "donate" opens the Ko-fi page, "toggleSupporter"
@@ -1494,7 +1494,15 @@ window.VimscopePicker = (function () {
       if (hideEl) hideEl.style.display = "none";
       return { handleKey: () => false, hintTarget: () => null, dispose() {} };
     }
-    const button = support.makeButton();
+    // The corner's pieces: Kotu's, or a $500 key's own (brand: supporter.js's
+    // brandOf()) — its button, and its links as the icons, the first two
+    // over the button and the rest beside it. Built again when that changes.
+    let button, treeLink, hideLink, topIcons, top, side, middle;
+    const corner = document.createElement("span");
+    corner.className = "vimscope-kofi-stack";
+    corner.style.cssText = "display:inline-flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none";
+    const build = (brand) => {
+    button = support.makeButton({ brand });
     button.classList.add("vimscope-kofi-corner");
     // Muted for the picker (the settings pages keep Ko-fi's bright blue):
     // a step lighter than the picker's own purple-navy (#1e1e2e), same hue
@@ -1518,18 +1526,23 @@ window.VimscopePicker = (function () {
     }
     // The picture: 80% of its saturation, then washed toward the picker's
     // own purple-navy background (#1e1e2e) by a translucent layer on top.
-    const pfp = button.querySelector("img");
+    // A $500 key's picture: its own effects (Options → Your branding) on
+    // top of that.
+    const pfp = button.querySelector("img, canvas");
     if (pfp) {
-      pfp.style.filter = "saturate(0.8)";
+      pfp.style.filter = brand ? support.fxFilter(brand.fx, 0.8) : "saturate(0.8)";
+      const wash = brand ? brand.fx.wash / 100 : 0.23;
       const frame = document.createElement("span");
       frame.style.cssText = "position:relative;flex:none;display:block;border-radius:50%;overflow:hidden";
       const tint = document.createElement("span");
-      tint.style.cssText = "position:absolute;inset:0;border-radius:50%;background:rgba(30,30,46,0.23);pointer-events:none";
+      tint.style.cssText = `position:absolute;inset:0;border-radius:50%;background:rgba(30,30,46,${wash});pointer-events:none`;
       pfp.replaceWith(frame);
       frame.append(pfp, tint);
     }
     button.addEventListener("mouseenter", () => (button.style.background = BG_HOVER));
     button.addEventListener("mouseleave", () => (button.style.background = BG));
+    // Clicking it mustn't take focus from the picker's own keys.
+    button.addEventListener("mousedown", (event) => event.preventDefault());
     const smallLink = (text, title, onClick) => {
       const a = document.createElement("a");
       a.href = "#";
@@ -1548,9 +1561,9 @@ window.VimscopePicker = (function () {
       return a;
     };
     const linktree = support.SOCIALS.find((s) => s.id === "linktree");
-    const treeLink = smallLink(linktree.handle, "Kotu's Linktree (every link in one place)", () => support.openSocial(linktree.url));
+    treeLink = smallLink(linktree.handle, "Kotu's Linktree (every link in one place)", () => support.openSocial(linktree.url));
     treeLink.className = "vimscope-kofi-linktree";
-    const hideLink = smallLink("Want to hide/remove this?", "A $10 donation gets a supporter key that hides this (settings page → Supporter key)", () =>
+    hideLink = smallLink("Want to hide/remove this?", "A $5 donation gets a supporter key that hides this (settings page → Supporter key)", () =>
       support.openSupporterSettings()
     );
     hideLink.className = "vimscope-kofi-hide";
@@ -1558,54 +1571,87 @@ window.VimscopePicker = (function () {
     // Linktree text. Middle: two icons stacked, then the button.
     // Bottom: the hide link, right-aligned (centred, it runs past the
     // strip's right edge).
-    const topIcons = document.createElement("span");
+    topIcons = document.createElement("span");
     topIcons.style.cssText = "display:flex;align-items:center;gap:6px;flex:none";
-    // Gmail first: at the button's top-left corner, then CodeTo's YouTube.
-    topIcons.append(support.makeSocialIcon("email"), support.makeSocialIcon("youtube-codeto"));
-    const top = document.createElement("span");
-    top.style.cssText = "display:flex;align-items:center;justify-content:flex-end;gap:6px";
-    top.append(topIcons, treeLink);
-    const side = document.createElement("span");
+    side = document.createElement("span");
     side.className = "vimscope-socials";
     side.style.cssText = "display:flex;flex-direction:column;gap:5px;flex:none";
-    side.append(support.makeSocialIcon("discord"), support.makeSocialIcon("x"));
-    const middle = document.createElement("span");
+    if (brand) {
+      // Your Linktree-style link as the text line (if you've filled one
+      // in); the links as icons.
+      treeLink = brand.tree.url
+        ? smallLink(brand.tree.text || brand.tree.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""), brand.tree.url, () => support.openBrandLink(brand.tree.url))
+        : document.createElement("span");
+      if (brand.tree.url) treeLink.className = "vimscope-kofi-linktree";
+      const icons = brand.socials.map((link) => support.makeBrandIcon(link));
+      topIcons.append(...icons.slice(0, 2));
+      side.append(...icons.slice(2));
+    } else {
+      // Gmail first: at the button's top-left corner, then CodeTo's YouTube.
+      topIcons.append(support.makeSocialIcon("email"), support.makeSocialIcon("youtube-codeto"));
+      side.append(support.makeSocialIcon("discord"), support.makeSocialIcon("x"));
+    }
+    top = document.createElement("span");
+    top.style.cssText = "display:flex;align-items:center;justify-content:flex-end;gap:6px";
+    top.append(topIcons, treeLink);
+    middle = document.createElement("span");
     middle.style.cssText = "display:inline-flex;align-items:center;gap:8px;flex:none";
     middle.append(side, button);
-    const corner = document.createElement("span");
-    corner.className = "vimscope-kofi-stack";
-    corner.style.cssText = "display:inline-flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none";
-    corner.append(top, middle, hideLink);
+    corner.replaceChildren(top, middle, hideLink);
+    };
     // style.display, not .hidden: they all carry an inline display, which
     // would beat [hidden]'s display: none.
     const show = (el, on, display) => (el.style.display = on ? display : "none");
     let saved = null;
     let prefs = {};
+    let brand = null;
+    let built = "";
     let loaded = false;
-    let override = null; // the hide key's choice, this picker only
+    let override = { kofi: null, socials: null }; // the hide keys' choices, this picker only
     const paint = () => {
       if (!loaded) return show(corner, false);
-      const h = support.pickerHides(saved, prefs, override);
-      show(treeLink, !h.kofi, "inline");
-      show(button, !h.kofi, "inline-flex");
+      const key = JSON.stringify(brand);
+      if (key !== built) {
+        built = key;
+        build(brand);
+      }
+      const h = support.pickerHides(saved, prefs, override, brand);
+      // The Linktree line is one of the links: it goes with the icons ($50),
+      // not with the button ($5).
+      show(treeLink, !h.socials, "inline");
+      // A $500 key's button only with a link to open.
+      show(button, !h.kofi && !(brand && !brand.url), "inline-flex");
       show(hideLink, !h.unlocked, "inline");
       show(side, !h.socials, "flex");
       show(topIcons, !h.socials, "flex");
+      // With the button hidden (a $5 key, or the hide key) and the icons
+      // still there: the two over it move down under the Linktree line, a
+      // stack of their own left of the other two — a 2×2 block. Back over
+      // the button when it shows again.
+      const tucked = h.kofi && !h.socials;
+      if (tucked && topIcons.parentElement !== middle) {
+        topIcons.style.flexDirection = "column";
+        topIcons.style.gap = "5px";
+        middle.insertBefore(topIcons, side);
+      } else if (!tucked && topIcons.parentElement !== top) {
+        topIcons.style.flexDirection = "";
+        topIcons.style.gap = "6px";
+        top.insertBefore(topIcons, treeLink);
+      }
       show(top, !(h.kofi && h.socials), "flex");
       show(corner, !(h.kofi && h.socials), "inline-flex");
     };
     paint();
-    // Clicking it mustn't take focus from the picker's own keys.
-    button.addEventListener("mousedown", (event) => event.preventDefault());
     parent.append(corner);
     let firstAnswer;
     if (gate) gate.add(new Promise((resolve) => (firstAnswer = resolve)));
-    const stop = support.watchAll((s, p) => {
+    const stop = support.watchAll((s, p, b) => {
       if (firstAnswer) firstAnswer();
       saved = s;
       prefs = p;
+      brand = b;
       loaded = true;
-      if (!support.unlocked(saved)) override = null;
+      if (!support.unlocked(saved)) override = { kofi: null, socials: null };
       paint();
     });
     const keymaps = globalThis.VimscopePickerKeymap;
@@ -1619,21 +1665,46 @@ window.VimscopePicker = (function () {
       // w's jump hints: the button as one more target (when it's showing),
       // which opens the Ko-fi page like clicking it.
       hintTarget() {
-        if (button.style.display === "none" || !button.isConnected || !button.getClientRects().length) return null;
-        return { el: button, onPick: () => support.openDonatePage() };
+        if (!button || button.style.display === "none" || !button.isConnected || !button.getClientRects().length) return null;
+        return { el: button, onPick: () => button.open() };
       },
       handleKey(event) {
         if (!keymaps || event.repeat) return false;
-        if (pressed(event, "donate")) {
-          support.openDonatePage();
+        // The hide keys, for as long as this picker's open. Each opens
+        // the Supporter key section without a key of its tier (the
+        // both-at-once one needs any key: $5 hides just the button).
+        const h = support.pickerHides(saved, prefs, override, brand);
+        const needs = { toggleSupporter: "picker", toggleSupporterKofi: "picker", toggleSupporterSocials: "socials", toggleSupporterCard: "all" };
+        const short = Object.keys(needs).find((name) => pressed(event, name) && !(support.tierAtLeast(saved, needs[name]) || (brand && name !== "toggleSupporterCard")));
+        if (short) {
+          support.openSupporterSettings();
+        } else if (pressed(event, "donate")) {
+          button ? button.open() : support.openDonatePage();
         } else if (pressed(event, "toggleSupporter")) {
-          // Locked without a key: to where you get one instead.
-          if (!support.unlocked(saved)) {
-            support.openSupporterSettings();
-          } else {
-            override = !support.pickerHides(saved, prefs, override).kofi;
+          // Both: a $5 key only has the button to hide; $50 and up, both
+          // go together (either showing → both hide; else both show).
+          if (h.unlocked) {
+            if (!h.canSocials) override = { ...override, kofi: !h.kofi };
+            else {
+              const hide = !(h.kofi && h.socials);
+              override = { kofi: hide, socials: hide };
+            }
             paint();
           }
+        } else if (pressed(event, "toggleSupporterKofi")) {
+          if (h.unlocked) {
+            override = { ...override, kofi: !h.kofi };
+            paint();
+          }
+        } else if (pressed(event, "toggleSupporterSocials")) {
+          if (h.canSocials) {
+            override = { ...override, socials: !h.socials };
+            paint();
+          }
+        } else if (pressed(event, "toggleSupporterCard")) {
+          // The settings pages' card ($100 and up): kept, not just for
+          // this picker.
+          if (support.tierAtLeast(saved, "all")) support.setShowCard(!support.cardVisible(saved, prefs, brand));
         } else {
           return false;
         }

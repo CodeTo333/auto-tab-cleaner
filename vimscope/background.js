@@ -2343,7 +2343,24 @@ async function handleMessage(message, sender) {
       return { ok: true };
     }
 
+    // A $500 supporter's own links (Options → Your branding), from the
+    // picker in a content script — only while the saved key is "brand",
+    // and only the links saved there.
+    case "vimscope:open_brand_link": {
+      const VSup = globalThis.VimscopeSupport;
+      const r = await chrome.storage.local.get([VSup.STORAGE_KEY, VSup.BRAND_KEY]);
+      const brand = VSup.brandOf(r[VSup.STORAGE_KEY], r[VSup.BRAND_KEY]);
+      if (!VSup.isBrandLink(brand, message.url)) return { ok: false };
+      await chrome.tabs.create({ url: message.url, active: true, ...(sender && sender.tab ? { index: sender.tab.index + 1, windowId: sender.tab.windowId } : {}) });
+      return { ok: true };
+    }
+
     // "Want to hide/remove this?" under the picker's donate button.
+    // g o (page-nav.js): the settings page — the open one if there is one.
+    case "vimscope:open_settings":
+      await chrome.runtime.openOptionsPage();
+      return { ok: true };
+
     // Multi-follow (g f, page-nav.js) stays on in a tab across pages:
     // which tabs, kept in session storage (the worker may sleep).
     case "vimscope:multi_follow": {
@@ -3402,6 +3419,30 @@ async function runStep(step, ctx) {
       const u = await CF.handle({ op: "use", id: c.id });
       if (!u.ok) throw new Error(u.error);
       ctx.notes.push(`Config: ${c.name}`);
+      return;
+    }
+    case "settings":
+      // :settings — the settings page, from anywhere (as g o).
+      await chrome.runtime.openOptionsPage();
+      return;
+    case "supporter": {
+      // :supporter [key|remove] — the options page's Supporter key box from
+      // anywhere. Checked here: pages on http:// have no crypto.subtle.
+      const VSup = globalThis.VimscopeSupport;
+      if (!a) {
+        const saved = await VSup.loadSaved();
+        ctx.notes.push(saved ? `Supporter key for ${saved.to}: hides ${VSup.TIERS[saved.tier]}` : "No supporter key (supporter VS1.… adds one)");
+        return;
+      }
+      if (a === "remove") {
+        await chrome.storage.local.remove(VSup.STORAGE_KEY);
+        ctx.notes.push("Supporter key removed");
+        return;
+      }
+      const p = await VSup.verifyKey(a);
+      if (!p) throw new Error("that isn't a valid supporter key (check it was pasted whole)");
+      await chrome.storage.local.set({ [VSup.STORAGE_KEY]: { key: a.trim(), tier: p.tier, to: p.to } });
+      ctx.notes.push(`Thanks for supporting Vimscope, ${p.to} ♥`);
       return;
     }
     case "set": {

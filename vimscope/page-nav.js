@@ -1470,6 +1470,21 @@
     return true;
   }
 
+  // The settings pages' Ko-fi card, from any page (as the picker's
+  // toggleSupporterCard key): $100 key and up; below that, to the
+  // Supporter key section.
+  async function toggleSupporterCard() {
+    const support = globalThis.VimscopeSupport;
+    if (!support) return;
+    const saved = await support.loadSaved();
+    if (!support.tierAtLeast(saved, "all")) {
+      showHud("Needs a $100 supporter key — opening the Supporter key section");
+      return support.openSupporterSettings();
+    }
+    const show = !(await support.loadCardVisible());
+    await support.setShowCard(show);
+    showHud(show ? "Ko-fi card shown on the settings pages" : "Ko-fi card hidden on the settings pages");
+  }
 
   // A page this tab reached by following a link with multi-follow on.
   if (window === top) {
@@ -2626,6 +2641,8 @@
     scrollToBottom: (n, e) => scrollToEdge("y", true, e),
     scrollFarLeft: (n, e) => scrollToEdge("x", false, e),
     scrollFarRight: (n, e) => scrollToEdge("x", true, e),
+    openSettings: () => send({ type: "vimscope:open_settings" }),
+    toggleSupporterCard: () => toggleSupporterCard(),
     multiFollow: () => toggleMultiFollow(false),
     hintFollowToggle: () => toggleHintFollow(),
     multiFollowNewTab: () => toggleMultiFollow(true),

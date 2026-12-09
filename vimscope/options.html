@@ -1573,18 +1573,24 @@
 
   <section id="supporter-key-box">
     <h2>Supporter key</h2>
-    <p class="hint">
-      Donate on <a href="https://ko-fi.com/kotu" target="_blank" rel="noopener">Ko-fi</a> and put your email in the
-      message to get a key. Each bigger donation hides everything the smaller ones do, and more:
+    <p>
+      <strong>Just $5 gets rid of the Ko-fi button.</strong> Donate $5 or more on
+      <a href="https://ko-fi.com/kotu" target="_blank" rel="noopener">Ko-fi</a> and your supporter key is emailed
+      to you. Paste it below, or type <code>:supporter</code> and the key on any page.
     </p>
+    <p class="hint">Each bigger donation hides everything the smaller ones do, and more:</p>
     <ul class="hint">
-      <li><strong>$10</strong> hides the Ko-fi button in tabs mode and bookmarks mode.</li>
+      <li><strong>$5</strong> hides the Ko-fi button in tabs mode and bookmarks mode.</li>
       <li><strong>$50</strong> hides the Ko-fi button <em>and</em> the social icons around it there.</li>
       <li><strong>$100</strong> hides all of that, <em>and</em> the Ko-fi card and buttons on these settings pages.</li>
+      <li><strong>$500</strong> does all of that, and lets you put your own branding in its place (<a href="#brand-box">Your branding</a>, below).</li>
     </ul>
     <p class="hint">
-      Paste the key here. It also unlocks the setting below and the picker's hide key
-      (<a href="keybindings.html">key bindings</a> → <em>Hide / show the Ko-fi button</em>).
+      Paste the key here. It also unlocks the settings below and the picker's hide keys
+      (<a href="keybindings.html">key bindings</a>, unbound to start): one hides / shows the Ko-fi button and
+      the social icons together (a $5 key: just the button), one just the button, one ($50) just the icons
+      and the Linktree link, and one ($100) the card on these pages. Without a key of their tier they open
+      this section.
     </p>
     <p style="font-size:1.15em;line-height:1.5;margin:14px 0 8px">
       The second I get a six-figure tech job, I'll give everybody the ability to remove the Ko-fi button
@@ -1610,16 +1616,76 @@
       <button type="button" id="supporter-key-save">Use key</button>
       <button type="button" id="supporter-key-remove" hidden>Remove key</button>
     </label>
+    <div id="supporter-kofi-button"></div>
     <p class="status" id="supporter-key-status"></p>
     <label id="supporter-always-hide-row" class="locked">
       <input type="checkbox" id="supporter-always-hide" disabled />
       <span><span class="lock" aria-hidden="true">🔒</span> Always hide the Ko-fi button (and its text) in tabs mode and bookmarks mode</span>
     </label>
     <p class="hint" id="supporter-always-hide-hint">
-      Locked: donate $10 on Ko-fi or add your supporter key above to unlock it. Off shows the button again;
+      Locked: donate $5 on Ko-fi or add your supporter key above to unlock it. Off shows the button again;
       the hide key still hides or shows it for as long as the picker's open.
     </p>
-    <div id="supporter-kofi-button"></div>
+    <label id="supporter-show-card-row" class="locked">
+      <input type="checkbox" id="supporter-show-card" disabled />
+      <span><span class="lock" aria-hidden="true">🔒</span> Show the card at the bottom of the settings pages</span>
+    </label>
+    <p class="hint" id="supporter-show-card-hint">
+      Locked: a $100 supporter key hides the card; this brings it back if you'd like it.
+    </p>
+    <div id="brand-box" class="locked">
+      <h3><span class="lock" aria-hidden="true">🔒</span> Your branding</h3>
+      <p class="hint" id="brand-hint">
+        Locked: a $500 supporter key unlocks it. Then your own button, links, picture and name show
+        where Kotu's are: the button and social icons in tabs mode and bookmarks mode, and the card on
+        these settings pages. Vimscope's own name stays.
+      </p>
+      <label class="row">
+        <span>Card on the settings pages:</span>
+        <select id="brand-card">
+          <option value="own">Yours — your branding below, in place of Kotu's</option>
+          <option value="kotu">Kotu's original card anyway</option>
+        </select>
+      </label>
+      <label class="row">
+        <input type="checkbox" id="brand-card-arrows" />
+        <span>With the flashing arrows round Kotu's card</span>
+      </label>
+      <p class="hint">
+        Kotu's original brings back Kotu's card, the big Ko-fi button and the note at the bottom of these
+        pages. Your own button and icons in tabs mode and bookmarks mode stay yours either way.
+      </p>
+      <label class="row"><span>Button text:</span><input type="text" id="brand-text" maxlength="30" placeholder="Support me" style="flex:1" /></label>
+      <label class="row"><span>Button link:</span><input type="url" id="brand-url" placeholder="https://ko-fi.com/you" style="flex:1" /></label>
+      <label class="row"><span>Name on the card:</span><input type="text" id="brand-name" maxlength="40" placeholder="Your name" style="flex:1" /></label>
+      <div class="row" style="align-items:center;gap:10px">
+        <span>Picture:</span>
+        <span id="brand-pic-preview"></span>
+        <input type="file" id="brand-pic" accept="image/png,image/jpeg,image/webp,image/gif" />
+        <button type="button" id="brand-pic-clear">Remove picture</button>
+      </div>
+      <p class="hint">Made square (the middle of it) and small; shown round.</p>
+      <div id="brand-fx"></div>
+      <div class="row"><button type="button" id="brand-fx-reset">Reset picture to defaults</button></div>
+      <p class="hint">
+        The picture's look: vibrance, brightness and contrast on top of how each place shows it (100% =
+        as it is; tabs mode and bookmarks mode already tone it down a little), the wash that dims it there,
+        and the glow round it on the card. Turn vibrance down so it doesn't stand out so much. ↺ beside
+        a slider puts just that one back.
+      </p>
+      <label class="row"><span>Linktree text:</span><input type="text" id="brand-tree-text" maxlength="40" placeholder="linktr.ee/you" style="flex:1" /></label>
+      <label class="row"><span>Linktree link:</span><input type="url" id="brand-tree-url" placeholder="https://linktr.ee/you" style="flex:1" /></label>
+      <p class="hint">
+        A small text link over your button in tabs mode and bookmarks mode, like Kotu's Linktree. Any
+        link works; with no text it shows the link itself. It hides along with the icons.
+      </p>
+      <div id="brand-socials"></div>
+      <p class="hint">
+        Up to four links shown as small icons beside your button: YouTube, Discord, X and email
+        addresses get their own icon, anything else a link arrow.
+      </p>
+      <p class="status" id="brand-status"></p>
+    </div>
   </section>
 
   <hr />

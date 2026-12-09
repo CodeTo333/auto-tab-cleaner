@@ -84,7 +84,10 @@
       { group: "Selecting & searching", name: "nextMatch", label: "Next match", key: "n" },
       { group: "Selecting & searching", name: "prevMatch", label: "Previous match", key: "N" },
       { group: "Closing", name: "donate", label: "Open vimscope's Ko-fi donate page in a new tab (the button in the bottom right)", key: "" },
-      { group: "Closing", name: "toggleSupporter", label: "Hide / show the Ko-fi button and social icons (bottom right)", key: "", supporter: true },
+      { group: "Closing", name: "toggleSupporter", label: "Hide / show the Ko-fi button and social icons together (bottom right; a $5 key: just the button)", key: "", supporter: true },
+      { group: "Closing", name: "toggleSupporterKofi", label: "Hide / show just the Ko-fi button (bottom right)", key: "", supporter: true },
+      { group: "Closing", name: "toggleSupporterSocials", label: "Hide / show just the social icons and the Linktree link (bottom right)", key: "", supporter: "socials" },
+      { group: "Closing", name: "toggleSupporterCard", label: "Hide / show the Ko-fi card on the settings pages (kept)", key: "", supporter: "all" },
       { group: "Closing", name: "keymapPanel", label: "Show and rebind this mode's keys", key: "?" },
       { group: "Closing", name: "quit", label: "Close the picker (same as Escape)", key: "q" }
     ],
@@ -128,7 +131,10 @@
       { group: "Selecting & searching", name: "foldersOnly", label: "Show only folders (also filters searches; Ctrl+F while typing one)", key: "f" },
       { group: "Selecting & searching", name: "foldersOnlyPreview", label: "Folders-only: show bookmarks in the preview too, or only folders", key: "F" },
       { group: "Other", name: "donate", label: "Open vimscope's Ko-fi donate page in a new tab (the button in the bottom right)", key: "" },
-      { group: "Other", name: "toggleSupporter", label: "Hide / show the Ko-fi button and social icons (bottom right)", key: "", supporter: true },
+      { group: "Other", name: "toggleSupporter", label: "Hide / show the Ko-fi button and social icons together (bottom right; a $5 key: just the button)", key: "", supporter: true },
+      { group: "Other", name: "toggleSupporterKofi", label: "Hide / show just the Ko-fi button (bottom right)", key: "", supporter: true },
+      { group: "Other", name: "toggleSupporterSocials", label: "Hide / show just the social icons and the Linktree link (bottom right)", key: "", supporter: "socials" },
+      { group: "Other", name: "toggleSupporterCard", label: "Hide / show the Ko-fi card on the settings pages (kept)", key: "", supporter: "all" },
       { group: "Other", name: "togglePlacementBookmarks", label: "After a search: hide/show duplicate bookmarks (same URL). While placing one (Ctrl+D): show/hide bookmarks", key: "." },
       { group: "Other", name: "keymapPanel", label: "Show and rebind this mode's keys", key: "?" },
       { group: "Other", name: "quit", label: "Close the picker (same as Escape)", key: "q" }

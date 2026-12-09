@@ -67,6 +67,8 @@
     { group: "Bookmarks", name: "save-and-restart", args: "", help: "Bookmark this window's tabs, close it, open a fresh one (like ZZ)" },
     { group: "Bookmarks", name: "save-and-close", args: "", help: "Bookmark this window's tabs, then close it (like ZX)" },
     { group: "Settings", name: "config", args: "[config]", help: "Switch to another config (a whole set of settings and keys): kotus-defaults, vimscope-defaults, my-config, or one of your own (Options → Configs). No name: says which one is in use" },
+    { group: "Settings", name: "settings", args: "", help: "Open Vimscope's settings page (or go to it, if it's open) — g o on a page" },
+    { group: "Settings", name: "supporter", args: "[key|remove]", help: "Add your Ko-fi supporter key (supporter VS1.…), which hides the donate buttons; remove takes it off; nothing says which key is in use" },
     { group: "Settings", name: "set", args: "<setting> [value]", help: "Change a vimscope setting: on / off / toggle, one of its choices, a number or a colour (set escape-always-leaves on, set marks-line-numbers relative); no value flips it or steps to its next choice" },
     { group: "Page", name: "send-site-key", args: "<keys>", help: "Send keys to the page itself, as if typed there: <Esc>, <Enter>, <Tab>, <C-a> (Ctrl+A), <S-Tab>, or a letter, Shift+N… — several in a row too" },
     { group: "Page", name: "press-key", args: "<keys>", help: "Send keys to the page itself, as if typed there — a site's own shortcut vimscope has taken (press-key c: YouTube's captions). Shift+N, Ctrl+ArrowLeft, Space, Enter… several in a row too" },
@@ -117,6 +119,12 @@
       case "[url|title]":
         if (words.length > 1 || (words.length && !["url", "title"].includes(words[0]))) return { error: `${name} takes "url" or "title"` };
         return { args: [words[0] || "url"] };
+      case "[key|remove]":
+        if (words.length > 1) return { error: "supporter takes one key (VS1.…) or remove" };
+        return { args: [words[0] || ""] };
+      case "[config]":
+        // A config's name, as Tab offers it (any case; spaces or dashes).
+        return { args: [words.join(" ")] };
       case "<setting> [value]": {
         const VS = globalThis.VimscopeSettings;
         if (!words.length) return { error: `${name} needs a setting (set escape-always-leaves on)` };
@@ -371,6 +379,7 @@
     "<keys>": "keys to send: <Esc>, <C-a>, c, Shift+N, Ctrl+ArrowLeft, Space, Enter… (several, space-separated)",
     "<setting> [value]": "a setting, then on / off / toggle or one of its choices",
     "[config]": "a config: kotus-defaults, vimscope-defaults, my-config, or one of yours",
+    "[key|remove]": "your supporter key (VS1.…, pasted whole), or remove; nothing: says which key is in use",
     "<ms>": "milliseconds to wait (up to 10000)"
   };
   // Ranked against what's typed, as names are.
@@ -541,8 +550,9 @@
   // ones starting with what's typed, as vim's).
   const HISTORY_KEY = "vimscopeCommandHistory";
   const HISTORY_MAX = 100;
+  // A supporter key isn't kept there (anyone at the computer could ↑ to it).
   function addToHistory(list, line) {
-    const text = String(line || "").trim();
+    const text = String(line || "").trim().replace(/VS1\.[A-Za-z0-9_.-]+/g, "").trim();
     if (!text) return list;
     return [...list.filter((x) => x !== text), text].slice(-HISTORY_MAX);
   }

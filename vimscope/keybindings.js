@@ -262,17 +262,21 @@ function attachPickerKeyRecorder(mode, name, input) {
 // A supporter-locked action (picker-keymap's supporter: true): greyed with
 // a 🔒 and a note until a supporter key's pasted. Still bindable — until
 // then the key opens the options page's Supporter key section.
+// supporter: true is any key ($5); a tier name ("socials", "all") needs
+// that tier or higher.
 function lockSupporterRow(row, label, action) {
+  const support = globalThis.VimscopeSupport;
+  const price = (support && support.PRICES[action.supporter]) || "$5";
   const note = document.createElement("p");
   note.className = "hint supporter-lock-note";
-  note.append("🔒 Locked: donate $10 on Ko-fi or add your ");
+  note.append(`🔒 Locked: donate ${price} on Ko-fi or add a `);
   const link = document.createElement("a");
   link.href = "options.html#supporter-key-box";
   link.textContent = "supporter key";
-  note.append(link, " to unlock it. You can bind it now — until then the key opens the Supporter key section.");
+  note.append(link, ` of ${price} or more to unlock it. You can bind it now — until then it opens the Supporter key section.`);
   row.after(note);
   const paint = (saved) => {
-    const locked = !(globalThis.VimscopeSupport && globalThis.VimscopeSupport.unlocked(saved));
+    const locked = !(support && support.tierAtLeast(saved, action.supporter));
     row.classList.toggle("supporter-locked", locked);
     label.textContent = `${locked ? "🔒 " : ""}${action.label}:`;
     note.hidden = !locked;
@@ -443,6 +447,7 @@ function buildPageNavRows() {
     });
     row.append(label, input, reset);
     pageNavBindingsEl.append(row);
+    if (action.supporter) lockSupporterRow(row, label, action);
     pageNavInputs[action.name] = input;
     attachSequenceRecorder(action.name, input);
   }
