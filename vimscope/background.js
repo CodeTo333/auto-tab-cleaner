@@ -2841,6 +2841,9 @@ async function handleMessage(message, sender) {
         }
       }
       if (deletedEntries.length) await recordRecentlyDeleted(deletedEntries);
+      // A save (:w, :wq, Save in the unsaved-changes box, the save on
+      // quitting): the bookmark backup, when it's "on every save", now.
+      if ((message.ops || []).length) globalThis.VimscopeGithubSync?.saved("bookmarks");
       return { ok: true, errors, createdIds };
     }
 

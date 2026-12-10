@@ -1590,12 +1590,18 @@
       <span>Back up:</span>
       <select id="gh-bookmarks-schedule">
         <option value="off">Only when I press Back up now</option>
-        <option value="change">On every change (half a minute after the last one)</option>
+        <option value="change">On every save (:w, or Save when quitting — right away)</option>
         <option value="daily">Daily, at midnight</option>
         <option value="weekly">Weekly, at midnight</option>
       </select>
       <select id="gh-bookmarks-weekday" title="Which night"></select>
     </label>
+    <p class="hint">
+      On every save: each save in bookmarks mode (<code>:w</code>, <code>:wq</code>, Save in the unsaved-changes box, or
+      the save when you quit) is backed up straight away, as one commit. Bookmarks changed outside bookmarks mode (the
+      browser's star or bookmark manager, another device syncing) have no save, so they're backed up half a minute
+      after the last such change.
+    </p>
     <p class="warn" id="gh-bookmarks-period-warn" hidden></p>
     <div class="buttons gh-repo-setup">
       <button type="button" class="gh-make-repo" data-kind="bookmarks">Make this repo on GitHub…</button>

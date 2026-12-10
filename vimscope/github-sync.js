@@ -895,13 +895,30 @@
     }
   }
 
-  // "On every change": a short wait after the last change, so a burst of
-  // them (dragging a slider, moving ten bookmarks) is one commit.
+  // "On every change" / bookmarks' "On every save": a short wait after the
+  // last change, so a burst of them (dragging a slider, moving ten
+  // bookmarks outside bookmarks mode) is one commit.
+  const savedAt = {};
   async function changed(kind) {
     if (!chrome.alarms) return;
+    // The bookmark events a save itself sets off: that save is backed up already.
+    if (Date.now() - (savedAt[kind] || 0) < 5000) return;
     const all = await chrome.storage.local.get([LOGIN_KEY, SYNC_KEYS[kind]]);
     if (!all[LOGIN_KEY] || syncOptions(kind, all[SYNC_KEYS[kind]]).schedule !== "change") return;
     await chrome.alarms.create(CHANGE_ALARM[kind], { delayInMinutes: 0.5 });
+  }
+
+  // A save in bookmarks mode (:w, :wq, Save in the unsaved-changes box, the
+  // save on quitting): backed up at once, one commit for the whole save.
+  async function saved(kind) {
+    if (!chrome.alarms) return;
+    const all = await chrome.storage.local.get([LOGIN_KEY, SYNC_KEYS[kind]]);
+    if (!all[LOGIN_KEY] || syncOptions(kind, all[SYNC_KEYS[kind]]).schedule !== "change") return;
+    savedAt[kind] = Date.now();
+    await chrome.alarms.clear(CHANGE_ALARM[kind]);
+    // One already running read the bookmarks before this save: again after it.
+    if (running[kind]) running[kind].finally(() => sync(kind, "on save"));
+    else sync(kind, "on save");
   }
 
   function initBackground() {
@@ -941,6 +958,7 @@
     APP_SLUG,
     NEVER_IN_FILE,
     isFineGrained,
+    saved,
     PER_SITE_KEYS,
     appSlug,
     installUrl,
