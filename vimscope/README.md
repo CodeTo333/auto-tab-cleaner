@@ -717,6 +717,17 @@ Noted on 2026-12-08. Two ways to copy a block of text without going into it with
 
 Both should copy the same text the block covers once the fix above (the block starting after a `:`) is in, so nothing at the start goes missing.
 
+## Later: hovering with link hints (`gh`)
+
+Noted on 2026-12-10. A link-hint mode that hovers instead of clicking: press `gh` (a page-mode key, rebindable, and free today), labels go up on everything you could point at — links, buttons, menus, images, anything with a tooltip — and typing a label shows what you'd get by moving the mouse onto it, without touching the mouse.
+
+- **What it does to the element**: the same events a mouse gives it as it moves on (`pointerover`, `pointerenter`, `mouseover`, `mouseenter`, `mousemove`, at the element's middle), so a site's own hover menus, dropdowns, previews and cards open (a nav bar's menu, a profile card on hover).
+- **What Vimscope shows itself**, since the browser won't for made-up events: the element's tooltip text (`title`, `aria-label`, an image's `alt`) in a small box by it, and for a link, the address it goes to (what the browser shows at the bottom corner).
+- **Staying hovered**: it stays until `Esc`, the next `gh`, or a click; then the leaving events go to it (`pointerout`, `pointerleave`, `mouseout`, `mouseleave`) so the menu closes as it would. Keys while hovered go to the page as normal, so you can `f` into a menu `gh` opened.
+- **A setting** for what it shows: the site's own hover only, Vimscope's tooltip box only, or both (default).
+
+Limits to know: a script can't turn on CSS `:hover` styles (only a real pointer can), so a menu made purely in CSS won't open; and a site that checks `isTrusted` on its mouse events ignores made-up ones. Both are browser rules, the same for every extension. The tooltip box still works there.
+
 ## Later: streamer mode
 
 Asked for on 2026-12-08. Nothing here is built yet. The goal: one switch (a setting, a key and a `:streamer` command) for when you're streaming or sharing your screen, that turns off or changes what Vimscope does that could show something private, without you having to remember which keys are risky.
