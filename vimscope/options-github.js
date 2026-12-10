@@ -189,6 +189,16 @@
     });
   }
 
+  // A notification when a backup fails: on unless turned off.
+  chrome.storage.local.get(GS.FAIL_NOTIFY_KEY).then((r) => ($("gh-fail-notify").checked = r[GS.FAIL_NOTIFY_KEY] !== false));
+  $("gh-fail-notify").addEventListener("change", () => {
+    chrome.storage.local.set({ [GS.FAIL_NOTIFY_KEY]: $("gh-fail-notify").checked });
+  });
+  $("gh-test-note").addEventListener("click", async () => {
+    const r = await chrome.runtime.sendMessage({ type: "vimscope:github_test_note" });
+    $("gh-test-note").textContent = r && r.ok ? "Sent — check your notifications" : "Couldn't show one (are notifications blocked for the browser?)";
+    setTimeout(() => ($("gh-test-note").textContent = "Send a test notification"), 4000);
+  });
   $("gh-config-persite").addEventListener("change", () => {
     opts.config.perSite = $("gh-config-persite").checked;
     save("config");

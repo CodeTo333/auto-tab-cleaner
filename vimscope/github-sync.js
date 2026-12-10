@@ -99,6 +99,8 @@
     // Added 2026-12-03 (they were missing, so files and configs skipped them):
     "vimscopeLiveRefreshMs", "vimscopeMoveTabWrap", "vimscopeSkipPageTransitions", "vimscopePickerFirstDraw",
     "vimscopeUndoCachedSitesOn", "vimscopeUndoCachedSites", "vimscopeUndoLoadLimitOn", "vimscopeUndoLoadLimit", "vimscopeUndoCursorToRestored",
+    // Added 2026-12-10: a notification when a backup fails (default on).
+    "vimscopeBackupFailNotify",
     RETENTION_DAYS_KEY, SYNC_KEYS.config, SYNC_KEYS.bookmarks
   ];
   // Never in a settings file, a config or a backup, and never read from
@@ -620,6 +622,7 @@
     const why = "GitHub was unlinked: the old link could reach every repo you have. Sign in with GitHub again, or link a fine-grained token (github_pat_…).";
     await setState("config", { error: why, errorAt: Date.now() });
     await setState("bookmarks", { error: why, errorAt: Date.now() });
+    notifyFailed("config", why); // backups stop until you link again
   }
 
   // A sign-in's answer from GitHub → what the vault keeps. The app's
@@ -735,6 +738,42 @@
     await chrome.storage.local.set({ [STATE_KEY]: state });
   }
 
+  // ---- A notification when a backup fails --------------------------------
+  // Any backup but one pressed on the options page (that shows its error
+  // right there). It stays until you click it, close it or use a button
+  // (requireInteraction). One per repo: a new failure replaces the last,
+  // and the next backup that works takes it away. Clicking it, or "Open
+  // GitHub backup", opens the options page; "Try again" backs up again.
+  // Off with Options → GitHub backup → "Notify me when a backup fails".
+  const FAIL_NOTIFY_KEY = "vimscopeBackupFailNotify";
+  const FAIL_NOTE = { config: "vimscope-backup-failed-config", bookmarks: "vimscope-backup-failed-bookmarks", test: "vimscope-backup-failed-test" };
+  // { test: true }: the options page's "Send a test notification" — shown
+  // even with notifications turned off, and its Try again does nothing.
+  async function notifyFailed(kind, error, { test = false } = {}) {
+    if (!globalThis.chrome?.notifications) return false;
+    const r = await chrome.storage.local.get(FAIL_NOTIFY_KEY).catch(() => ({}));
+    if (!test && r[FAIL_NOTIFY_KEY] === false) return false;
+    const what = kind === "config" ? "settings and keybindings" : "bookmarks";
+    await chrome.notifications.create(test ? FAIL_NOTE.test : FAIL_NOTE[kind], {
+      type: "basic",
+      iconUrl: chrome.runtime.getURL("images/icon128.png"),
+      title: `Vimscope: ${test ? "(test) " : ""}the ${what} backup failed`,
+      message: String(error).slice(0, 400),
+      contextMessage: "Stays until you close it — click to open GitHub backup",
+      priority: 2,
+      requireInteraction: true,
+      buttons: [{ title: "Open GitHub backup" }, { title: "Try again" }]
+    }).catch(() => {});
+    return true;
+  }
+  const testNotification = () =>
+    notifyFailed(
+      "bookmarks",
+      "This is only a test — nothing failed. A real one says why, like: Vimscope can't reach you/vimscope-bookmarks: make it on GitHub (private), then give Vimscope's GitHub app access to it.",
+      { test: true }
+    );
+  const clearFailed = (kind) => globalThis.chrome?.notifications?.clear(FAIL_NOTE[kind]).catch(() => {});
+
   const REPO_DESCRIPTION = { config: "vimscope settings and keybindings", bookmarks: "Bookmarks, backed up by vimscope" };
 
   // Back one up now. reason: "by hand", "daily", "weekly", "on change".
@@ -751,9 +790,11 @@
         const what = kind === "config" ? "Settings and keybindings" : "Bookmarks";
         const result = await commitFiles(token, repo, files, `${what} — ${reason} backup`);
         await setState(kind, { at: Date.now(), error: "", result, url: repo.html_url });
+        clearFailed(kind);
         return { ok: true, result, url: repo.html_url };
       } catch (e) {
         await setState(kind, { error: String(e.message || e), errorAt: Date.now() });
+        if (reason !== "by hand") notifyFailed(kind, e.message || e);
         return { ok: false, error: String(e.message || e) };
       } finally {
         running[kind] = null;
@@ -921,6 +962,33 @@
     else sync(kind, "on save");
   }
 
+  // GitHub backup on the options page, in front: a tab already open on the
+  // options page is used, and its window raised (a click on a notification
+  // doesn't bring the browser forward by itself — on i3, it may be on
+  // another workspace).
+  async function openBackupPage() {
+    const base = chrome.runtime.getURL("options.html");
+    const url = base + "#github-backup";
+    const [open] = await chrome.tabs.query({ url: base + "*" }).catch(() => []);
+    const tab = open ? await chrome.tabs.update(open.id, { url, active: true }) : await chrome.tabs.create({ url, active: true });
+    if (tab && tab.windowId != null) await chrome.windows.update(tab.windowId, { focused: true, drawAttention: true }).catch(() => {});
+  }
+
+  // The failure notification: clicked (button -1), Open GitHub backup (0)
+  // or Try again (1). → what it did, or null if it wasn't ours.
+  function noteAction(id, button) {
+    const kind = id === FAIL_NOTE.config ? "config" : id === FAIL_NOTE.bookmarks ? "bookmarks" : id === FAIL_NOTE.test ? "test" : null;
+    if (!kind) return null;
+    chrome.notifications.clear(id);
+    if (button === 1 && kind === "test") return "test"; // nothing to try again
+    if (button === 1) {
+      sync(kind, "retry"); // fails again: a new notification
+      return "retry";
+    }
+    openBackupPage();
+    return "open";
+  }
+
   function initBackground() {
     if (!chrome.alarms) return;
     chrome.alarms.onAlarm.addListener((alarm) => {
@@ -945,6 +1013,8 @@
       const bump = () => changed("bookmarks");
       for (const ev of ["onCreated", "onRemoved", "onChanged", "onMoved", "onChildrenReordered", "onImportEnded"]) chrome.bookmarks[ev]?.addListener(bump);
     }
+    chrome.notifications?.onClicked.addListener((id) => noteAction(id, -1));
+    chrome.notifications?.onButtonClicked.addListener((id, button) => noteAction(id, button));
     // An old token in chrome.storage.local goes into the vault first.
     moveOldToken().catch(() => {}).finally(reschedule);
   }
@@ -957,6 +1027,9 @@
     APP_CLIENT_ID,
     APP_SLUG,
     NEVER_IN_FILE,
+    FAIL_NOTIFY_KEY,
+    noteAction,
+    testNotification,
     isFineGrained,
     saved,
     PER_SITE_KEYS,

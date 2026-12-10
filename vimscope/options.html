@@ -1524,6 +1524,17 @@
       pages could), is sent only to GitHub, and is never put in the settings file, a config or a backup.
     </p>
     <div class="buttons"><button type="button" id="gh-unlink">Unlink GitHub</button></div>
+    <label class="row">
+      <input type="checkbox" id="gh-fail-notify" />
+      <span>Notify me when a backup fails</span>
+    </label>
+    <div class="buttons"><button type="button" id="gh-test-note">Send a test notification</button></div>
+    <p class="hint">
+      On by default. A backup that runs by itself (daily, weekly, on every change or save) and fails shows a notification
+      saying why. It stays on screen until you click it (that brings you here), close it, or press one of its buttons:
+      <em>Open GitHub backup</em> or <em>Try again</em>. A new failure replaces the last one, and the next backup that
+      works takes it away. Back up now shows its error on this page instead. <em>Send a test notification</em> shows one now, with no real failure, even with this box off.
+    </p>
 
     <h2>Settings and keybindings</h2>
     <label class="row"><span>Repo:</span><input type="text" id="gh-config-repo" spellcheck="false" /></label>

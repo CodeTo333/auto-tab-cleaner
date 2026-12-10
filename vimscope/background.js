@@ -1752,6 +1752,8 @@ async function githubMessage(message) {
       } catch (e) {
         return { ok: false, error: String(e.message || e) };
       }
+    case "vimscope:github_test_note":
+      return { ok: await GS.testNotification() };
     case "vimscope:github_sync":
       if (!["config", "bookmarks"].includes(message.kind)) return { ok: false };
       return GS.sync(message.kind, "by hand");
@@ -1915,6 +1917,7 @@ async function handleMessage(message, sender) {
     case "vimscope:github_unlink":
     case "vimscope:github_device_start":
     case "vimscope:github_device_poll":
+    case "vimscope:github_test_note":
     case "vimscope:github_sync":
     case "vimscope:github_fetch":
       if (!sender || sender.id !== chrome.runtime.id || !String(sender.url || "").startsWith(chrome.runtime.getURL(""))) {
