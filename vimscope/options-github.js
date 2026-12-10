@@ -9,6 +9,7 @@
   const opts = { config: GS.syncOptions("config"), bookmarks: GS.syncOptions("bookmarks") };
   let retentionDays = GS.DEFAULT_RETENTION_DAYS;
   let linkedAs = "";
+  let linkedBy = ""; // "app" | "token"
 
   const status = (id, text, error = false) => {
     const el = $(id);
@@ -93,6 +94,7 @@
     const o = opts[kind];
     $(`gh-${kind}-repo`).value = o.repo;
     $(`gh-${kind}-private`).value = o.private ? "private" : "public";
+    if (kind === "config") $("gh-config-persite").checked = o.perSite !== false;
     $(`gh-${kind}-schedule`).value = o.schedule;
     const wd = $(`gh-${kind}-weekday`);
     wd.value = String(o.weekday);
@@ -100,24 +102,26 @@
     wd.style.display = o.schedule === "weekly" ? "" : "none";
   }
 
-  // Public bookmarks: three steps — two warnings, then the repo's name typed.
-  function confirmPublicBookmarks() {
-    if (
-      !confirm(
-        "Make your bookmarks repo PUBLIC?\n\nAnyone on the internet will be able to see every bookmark you have — every title and every URL, in every folder."
-      )
-    )
-      return false;
-    if (
-      !confirm(
-        "Are you sure?\n\nBookmark URLs often hold private things: links to documents shared with you, account pages, search terms, tokens in links. " +
-          "Once public, copies can be made and kept even if you make it private again later. Its history (every earlier backup) becomes public too."
-      )
-    )
-      return false;
-    const typed = prompt(`Last step: type the repo's name (${opts.bookmarks.repo}) to make it public.`);
+  // A public repo: three steps — two warnings, then the repo's name typed.
+  const PUBLIC_WARNINGS = {
+    bookmarks: [
+      "Make your bookmarks repo PUBLIC?\n\nAnyone on the internet will be able to see every bookmark you have — every title and every URL, in every folder.",
+      "Are you sure?\n\nBookmark URLs often hold private things: links to documents shared with you, account pages, search terms, tokens in links. " +
+        "Once public, copies can be made and kept even if you make it private again later. Its history (every earlier backup) becomes public too."
+    ],
+    config: [
+      "Make your settings repo PUBLIC?\n\nAnyone on the internet will be able to see every setting and keybinding you have — " +
+        "including the sites you've set things up for (your site list, site modes, the media menu's order on each site), unless " +
+        "\"Put the settings that name sites in the backup\" is off, and your custom commands, which can hold addresses.",
+      "Are you sure?\n\nOnce public, copies can be made and kept even if you make it private again later. Its history (every earlier " +
+        "backup) becomes public too — including settings you've since changed or left out."
+    ]
+  };
+  function confirmPublic(kind) {
+    for (const text of PUBLIC_WARNINGS[kind]) if (!confirm(text)) return false;
+    const typed = prompt(`Last step: type the repo's name (${opts[kind].repo}) to make it public.`);
     if (typed === null) return false;
-    if (typed.trim() !== opts.bookmarks.repo) {
+    if (typed.trim() !== opts[kind].repo) {
       alert("That's not the repo's name — it stays private.");
       return false;
     }
@@ -145,11 +149,11 @@
       }
       opts[kind].repo = v;
       save(kind);
-      status(`gh-${kind}-status`, `The next backup goes to ${linkedAs ? linkedAs + "/" : ""}${v} (made if it isn't there yet).`);
+      status(`gh-${kind}-status`, `The next backup goes to ${linkedAs ? linkedAs + "/" : ""}${v}${linkedBy === "app" ? " (make it on GitHub and give Vimscope access to it first — the buttons below)" : " (made if it isn't there yet and the token can)"}.`);
     });
     $(`gh-${kind}-private`).addEventListener("change", () => {
       const wantPrivate = $(`gh-${kind}-private`).value === "private";
-      if (!wantPrivate && kind === "bookmarks" && !confirmPublicBookmarks()) {
+      if (!wantPrivate && !confirmPublic(kind)) {
         $(`gh-${kind}-private`).value = "private";
         return;
       }
@@ -177,10 +181,34 @@
     });
   }
 
+  $("gh-config-persite").addEventListener("change", () => {
+    opts.config.perSite = $("gh-config-persite").checked;
+    save("config");
+    status("gh-config-status", opts.config.perSite ? "The settings that name sites go in the next backup." : "The next backup leaves out the settings that name sites (earlier backups in the repo's history still have them).");
+  });
+
+  // The GitHub App can only reach repos made first and installed on: a
+  // button for each step.
+  for (const btn of document.querySelectorAll(".gh-make-repo")) {
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.kind;
+      chrome.tabs.create({ url: GS.newRepoUrl(opts[kind], GS.REPO_DESCRIPTION[kind]) });
+    });
+  }
+  for (const btn of document.querySelectorAll(".gh-install")) {
+    btn.addEventListener("click", async () => {
+      const url = GS.installUrl(await GS.appSlug());
+      if (!url) return status(`gh-${btn.dataset.kind}-status`, "Vimscope's GitHub app isn't set up in this copy yet — press Sign in with GitHub for the setup.", true);
+      status(`gh-${btn.dataset.kind}-status`, `On GitHub: Only select repositories → pick ${opts[btn.dataset.kind].repo} (and the other backup repo) → Install / Save.`);
+      chrome.tabs.create({ url });
+    });
+  }
+
   // ---- Settings file ----
   const OVERWRITE =
     "Import these settings?\n\nAll your current vimscope settings and keybindings will be overwritten by the ones in the file. " +
     "(Anything the file doesn't have stays as it is; anything this version doesn't know is skipped.)\n\n" +
+    "Only import a file you trust: it can't run code, but it can rebind keys you use all the time — say, j to close every tab.\n\n" +
     "Tip: Save the file… first keeps a copy of what you have now.";
 
   async function importConfig(text, statusId = "gh-config-status") {
@@ -194,7 +222,7 @@
       const report = await GS.applyImport(text);
       const lines = [`Imported ${report.bindings} keybindings and ${report.settings} settings.`];
       if (report.newer) lines.push("The file is from a newer vimscope — what this version knows was imported.");
-      if (report.skipped.length) lines.push(`Skipped (not in this version): ${report.skipped.slice(0, 12).join(", ")}${report.skipped.length > 12 ? ", …" : ""}`);
+      if (report.skipped.length) lines.push(`Skipped: ${report.skipped.slice(0, 12).join(", ")}${report.skipped.length > 12 ? ", …" : ""}`);
       sessionStorage.setItem("vimscopeImportReport", JSON.stringify({ text: lines.join("\n"), at: statusId }));
       location.reload(); // every field on this page shows the new values
     } catch (e) {
@@ -262,9 +290,12 @@
   // ---- Account ----
   function paintAccount() {
     $("gh-unlink").hidden = !linkedAs;
+    // Making and installing on repos is for the app; a token's reach is
+    // set when it's made.
+    for (const el of document.querySelectorAll(".gh-repo-setup")) el.style.display = linkedBy === "token" ? "none" : "";
     $("gh-signin-area").hidden = !!linkedAs;
     $("gh-token").placeholder = linkedAs ? "linked — paste a new token to replace it" : "ghp_… or github_pat_…";
-    status("gh-account-status", linkedAs ? `Signed in as ${linkedAs}` : "Not linked");
+    status("gh-account-status", linkedAs ? `Signed in as ${linkedAs}${linkedBy === "token" ? " (with a token)" : linkedBy === "app" ? " (Vimscope's GitHub app)" : ""}` : "Not linked");
   }
 
   // ---- Sign in with GitHub: a code to type on github.com, then polling ----
@@ -314,8 +345,9 @@
       endSignIn();
       if (p && p.ok) {
         linkedAs = p.login;
+        linkedBy = "app";
         paintAccount();
-        status("gh-account-status", `Signed in as ${p.login} — backups can run now.`);
+        status("gh-account-status", `Signed in as ${p.login}. Next, under each repo below: make it on GitHub (if it isn't there), then give Vimscope access to it.`);
       } else {
         status("gh-account-status", (p && p.error) || "Sign-in failed", true);
       }
@@ -335,8 +367,16 @@
   $("gh-device-reopen").addEventListener("click", () => signIn && chrome.tabs.create({ url: signIn.uri }));
   $("gh-client-save").addEventListener("click", async () => {
     const id = $("gh-client-id").value.trim();
-    if (!/^[A-Za-z0-9._-]{8,64}$/.test(id)) return status("gh-account-status", "That doesn't look like a Client ID (Ov23li…, or Iv1.… for a GitHub App)", true);
-    await chrome.storage.local.set({ [GS.CLIENT_ID_KEY]: id });
+    const slug = $("gh-app-slug").value.trim().toLowerCase();
+    if (!GS.isAppClientId(id)) {
+      return status(
+        "gh-account-status",
+        /^Ov/.test(id) ? "That's an OAuth app's Client ID — it would reach every repo you have. Make a GitHub App instead (steps above)." : "That doesn't look like a GitHub App's Client ID (Iv1.… or Iv23li…)",
+        true
+      );
+    }
+    if (!/^[a-z0-9][a-z0-9-]{0,99}$/.test(slug)) return status("gh-account-status", "The app's name as in its address: github.com/apps/<this part>", true);
+    await chrome.storage.local.set({ [GS.CLIENT_ID_KEY]: id, [GS.APP_SLUG_KEY]: slug });
     startSignIn();
   });
   $("gh-link").addEventListener("click", async () => {
@@ -345,18 +385,20 @@
     if (!r || !r.ok) return status("gh-account-status", (r && r.error) || "Couldn't link", true);
     $("gh-token").value = "";
     linkedAs = r.login;
+    linkedBy = "token";
     paintAccount();
   });
   $("gh-unlink").addEventListener("click", async () => {
     if (
       !confirm(
         "Unlink GitHub? The token is removed from this browser and scheduled backups stop. (Your repos stay as they are.)\n\n" +
-          "If you signed in with GitHub, you can also revoke vimscope's access in GitHub's Settings → Applications."
+          "If you signed in with GitHub, you can also revoke vimscope's access in GitHub's Settings → Applications → Authorized GitHub Apps; a token, in Settings → Developer settings."
       )
     )
       return;
-    await chrome.storage.local.remove([GS.TOKEN_KEY, GS.LOGIN_KEY]);
+    await chrome.runtime.sendMessage({ type: "vimscope:github_unlink" });
     linkedAs = "";
+    linkedBy = "";
     paintAccount();
   });
 
@@ -372,13 +414,21 @@
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes[GS.STATE_KEY]) paintState(changes[GS.STATE_KEY].newValue);
+    if (area !== "local") return;
+    if (changes[GS.STATE_KEY]) paintState(changes[GS.STATE_KEY].newValue);
+    // Signed out by GitHub (the sign-in ran out or was revoked).
+    if (changes[GS.LOGIN_KEY] && !changes[GS.LOGIN_KEY].newValue && linkedAs) {
+      linkedAs = "";
+      linkedBy = "";
+      paintAccount();
+    }
   });
 
   chrome.storage.local
-    .get([GS.TOKEN_KEY, GS.LOGIN_KEY, GS.STATE_KEY, GS.SYNC_KEYS.config, GS.SYNC_KEYS.bookmarks, GS.RETENTION_DAYS_KEY])
+    .get([GS.LOGIN_KEY, GS.LINKED_BY_KEY, GS.STATE_KEY, GS.SYNC_KEYS.config, GS.SYNC_KEYS.bookmarks, GS.RETENTION_DAYS_KEY])
     .then((r) => {
-      linkedAs = r[GS.TOKEN_KEY] ? r[GS.LOGIN_KEY] || "(account)" : "";
+      linkedAs = r[GS.LOGIN_KEY] || "";
+      linkedBy = linkedAs ? r[GS.LINKED_BY_KEY] || "" : "";
       for (const kind of KINDS) {
         opts[kind] = GS.syncOptions(kind, r[GS.SYNC_KEYS[kind]]);
         paintFields(kind);

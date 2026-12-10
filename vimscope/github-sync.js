@@ -3,11 +3,23 @@
   // your own, uploaded on a schedule (on every change, daily or weekly at
   // midnight) or by hand — and read back in, from GitHub or a file.
   //
-  // Linking: "Sign in with GitHub" (OAuth's device flow — you approve
-  // vimscope on github.com, typing in a short code it shows; no client
-  // secret needed, which an extension couldn't keep), or a personal access
-  // token pasted in. Either way the token is kept in chrome.storage.local,
-  // sent only to GitHub, and never written into the settings file.
+  // Linking: "Sign in with GitHub" (a GitHub App, through the device flow —
+  // you approve vimscope on github.com, typing in a short code it shows; no
+  // client secret needed, which an extension couldn't keep), or a personal
+  // access token pasted in.
+  //
+  // The GitHub App only reaches the repos you install it on (the two backup
+  // repos), and its tokens last 8 hours: each is swapped for a fresh one
+  // with the refresh token GitHub gives with it (good for 6 months, and
+  // renewed on every swap), so you sign in once, not every 8 hours.
+  //
+  // Where the token is kept: the vault (IndexedDB, in the extension's own
+  // origin), read only by background.js. Not chrome.storage.local, which
+  // Vimscope's scripts inside every web page can read: a bug there, or a
+  // browser exploit in a page's tab, could otherwise reach it. Web pages,
+  // and Vimscope's in-page scripts, open IndexedDB in the page's own
+  // origin, so they never see this one. It's sent only to GitHub, and never
+  // written into the settings file, a config or a backup.
   //
   // Settings file (vimscope-config.json):
   //   { format: "vimscope-config", formatVersion, vimscopeVersion,
@@ -28,17 +40,22 @@
   // options.html (it builds and reads the files) — no DOM use at load time.
   if (globalThis.VimscopeGithubSync) return;
 
+  // Where the token used to be kept (chrome.storage.local): moved into the
+  // vault when the background starts, and removed from here.
   const TOKEN_KEY = "vimscopeGithubToken";
-  // Sign in with GitHub needs a GitHub OAuth app with device flow on — its
-  // Client ID goes here (not a secret: it's public in every sign-in URL).
-  // Until one is set, the options page asks for it (stored as
-  // CLIENT_ID_KEY) and says how to make one.
-  const OAUTH_CLIENT_ID = "";
+  // Sign in with GitHub needs Vimscope's GitHub App (device flow on; see
+  // the options page's setup panel for how it's registered). Its Client ID
+  // and its name in URLs (the slug, for its install page) go here — not
+  // secrets: both are public. Until they're set, the options page asks for
+  // them (stored as CLIENT_ID_KEY / APP_SLUG_KEY).
+  const APP_CLIENT_ID = "";
+  const APP_SLUG = "";
   const CLIENT_ID_KEY = "vimscopeGithubClientId";
-  // What a sign-in asks for: repo = make repos (private ones too) and
-  // commit to them.
-  const OAUTH_SCOPE = "repo";
+  const APP_SLUG_KEY = "vimscopeGithubAppSlug";
+  // Who's linked (not secret: "Signed in as …"), and how: "app" (Sign in
+  // with GitHub) or "token" (pasted). The token itself is in the vault.
   const LOGIN_KEY = "vimscopeGithubLogin";
+  const LINKED_BY_KEY = "vimscopeGithubLinkedBy";
   const STATE_KEY = "vimscopeGithubSyncState"; // { config: { at, error, url, result }, bookmarks: … }
   const SYNC_KEYS = { config: "vimscopeGithubConfigSync", bookmarks: "vimscopeGithubBookmarksSync" };
   // How long deleted bookmarks stay restorable (recently-deleted.html) —
@@ -46,8 +63,10 @@
   const RETENTION_DAYS_KEY = "vimscopeRecentlyDeletedDays";
   const DEFAULT_RETENTION_DAYS = 7;
   const SCHEDULES = ["off", "change", "daily", "weekly"];
+  // perSite (the settings repo): the settings that name sites are in its
+  // backup (PER_SITE_KEYS). Off leaves them out of what goes to GitHub.
   const DEFAULT_SYNC = {
-    config: { repo: "vimscope-config", private: true, schedule: "off", weekday: 0 },
+    config: { repo: "vimscope-config", private: true, schedule: "off", weekday: 0, perSite: true },
     bookmarks: { repo: "vimscope-bookmarks", private: true, schedule: "off", weekday: 0 }
   };
   const CONFIG_FILE = "vimscope-config.json";
@@ -63,7 +82,7 @@
     "vimscopeUndoRestoreMode", "vimscopeUndoRestoreFallback", "vimscopeUndoRestoreFallbackThreshold", "vimscopeUndoCap",
     "vimscopeTabHistoryLimit", "vimscopeStartFolderId", "vimscopeSessionBookmarkLocation", "vimscopeSessionBookmarkAskName",
     "vimscopeNameFolderWindows", "vimscopeBookmarkTabsMode", "vimscopeBookmarksSearchScope", "vimscopeBookmarksRegexNarrow", "vimscopeTabsRegexNarrow", "vimscopeMarksScope", "vimscopeElementSearchSeconds", "vimscopeQuickBookmark", "vimscopeDownloadAsk",
-    "vimscopeMarksDefaultSort", "vimscopeMarksLineNumbers", "vimscopeMarksDefaultDock", "vimscopeMarksRememberDock", "vimscopeStampDefaultColor", "vimscopeStampsView", "vimscopeStampLabelColors", "vimscopeStampSectionEndNote", "vimscopeStampSectionEndPause", "vimscopeTimelineMoves", "vimscopeSlowLoad", "vimscopeEscapeAlwaysLeaves", "vimscopeDimUnloadedIcons", "vimscopeUnloadedTag", "vimscopeDimUnloadedTitles", "vimscopeSlowLoadEvery", "vimscopeSlowLoadMaxCpu", "vimscopeSlowLoadMinFreeMem", "vimscopeStampGridLayers", "vimscopeSupporter", "vimscopeSupporterPrefs", "vimscopeBookmarksPreviewPath",
+    "vimscopeMarksDefaultSort", "vimscopeMarksLineNumbers", "vimscopeMarksDefaultDock", "vimscopeMarksRememberDock", "vimscopeStampDefaultColor", "vimscopeStampsView", "vimscopeStampLabelColors", "vimscopeStampSectionEndNote", "vimscopeStampSectionEndPause", "vimscopeTimelineMoves", "vimscopeSlowLoad", "vimscopeEscapeAlwaysLeaves", "vimscopeDimUnloadedIcons", "vimscopeUnloadedTag", "vimscopeDimUnloadedTitles", "vimscopeSlowLoadEvery", "vimscopeSlowLoadMaxCpu", "vimscopeSlowLoadMinFreeMem", "vimscopeStampGridLayers", "vimscopeBookmarksPreviewPath",
     "vimscopeBookmarksConfirmUnsaved", "vimscopeFoldersOnlyPreviewBookmarks",
     "vimscopeBulkOpenConfirmThreshold", "vimscopeBulkDeleteConfirmThreshold", "vimscopeDeleteNoticeBookmarks", "vimscopeDeleteFlashBookmarks", "vimscopeDeleteNoticeTabs", "vimscopeDeleteFlashTabs", "vimscopeDeleteFlashStyle", "vimscopeBulkCloseConfirmThreshold",
     "vimscopeWidthPercent", "vimscopeHeightPercent", "vimscopeFontSizeLegacy", "vimscopeFontSizeConstant", "vimscopeFontMinSize",
@@ -80,12 +99,28 @@
     "vimscopeUndoCachedSitesOn", "vimscopeUndoCachedSites", "vimscopeUndoLoadLimitOn", "vimscopeUndoLoadLimit", "vimscopeUndoCursorToRestored",
     RETENTION_DAYS_KEY, SYNC_KEYS.config, SYNC_KEYS.bookmarks
   ];
+  // Never in a settings file, a config or a backup, and never read from
+  // one: the supporter key (it has the buyer's email, and works in any
+  // copy of Vimscope), its settings and a $500 key's branding, and the
+  // GitHub sign-in. An old file that has them: skipped on import, so a file
+  // can't put a key in.
+  const NEVER_IN_FILE = new Set([
+    "vimscopeSupporter", "vimscopeSupporterPrefs", "vimscopeBranding",
+    TOKEN_KEY, LOGIN_KEY, LINKED_BY_KEY, CLIENT_ID_KEY, APP_SLUG_KEY, STATE_KEY
+  ]);
+  // The settings that name sites (which sites you use): left out of the
+  // settings repo's backup when its perSite is off.
+  const PER_SITE_KEYS = [
+    "vimscopeSiteList", "vimscopeSiteListRaw", "vimscopeSiteModes", "vimscopeMediaMenuOrder", "vimscopeMediaMenuChoiceOrder",
+    "vimscopeHintsHideSites", "vimscopeUndoCachedSites"
+  ];
   // SETTING_KEYS, and whatever the ? panel's settings list has that isn't
   // in it (where that's loaded): a setting added there is in the file even
-  // if it's forgotten here. tools/check-settings.js checks this list.
+  // if it's forgotten here — but never one of NEVER_IN_FILE.
+  // tools/check-settings.js checks this list.
   const settingKeys = () => {
     const extra = (globalThis.VimscopeSettings && globalThis.VimscopeSettings.STORAGE_KEYS) || [];
-    return [...new Set([...SETTING_KEYS, ...extra.filter((k) => typeof k === "string" && k.startsWith("vimscope"))])];
+    return [...new Set([...SETTING_KEYS, ...extra.filter((k) => typeof k === "string" && k.startsWith("vimscope"))])].filter((k) => !NEVER_IN_FILE.has(k));
   };
   const PICKER_KEYMAP_KEY = "vimscopePickerKeymap";
   const PAGE_KEYMAP_KEY = "vimscopePageNavKeymap";
@@ -99,7 +134,8 @@
       repo,
       private: v.private !== false,
       schedule: SCHEDULES.includes(v.schedule) ? v.schedule : d.schedule,
-      weekday: Number.isInteger(v.weekday) && v.weekday >= 0 && v.weekday <= 6 ? v.weekday : d.weekday
+      weekday: Number.isInteger(v.weekday) && v.weekday >= 0 && v.weekday <= 6 ? v.weekday : d.weekday,
+      ...(kind === "config" ? { perSite: v.perSite !== false } : {})
     };
   }
 
@@ -110,8 +146,9 @@
 
   const sortKeys = (obj) => Object.fromEntries(Object.keys(obj).sort().map((k) => [k, obj[k]]));
 
-  // all: chrome.storage.local's whole contents.
-  function buildConfig(all) {
+  // all: chrome.storage.local's whole contents. { perSite: false } leaves
+  // out the settings that name sites (the GitHub backup, when set so).
+  function buildConfig(all, { perSite = true } = {}) {
     const PK = globalThis.VimscopePickerKeymap;
     const NK = globalThis.VimscopePageNavKeymap;
     const keybindings = {};
@@ -124,12 +161,15 @@
     }
     if (NK) keybindings.page = NK.resolveKeymap(all[PAGE_KEYMAP_KEY]);
     const settings = {};
-    for (const key of settingKeys()) if (all[key] !== undefined) settings[key] = all[key];
+    for (const key of settingKeys()) {
+      if (all[key] === undefined || (!perSite && PER_SITE_KEYS.includes(key))) continue;
+      settings[key] = all[key];
+    }
     const version = globalThis.chrome?.runtime?.getManifest?.()?.version || "";
     return { format: FORMAT, formatVersion: FORMAT_VERSION, vimscopeVersion: version, keybindings, settings: sortKeys(settings) };
   }
 
-  const configText = (all) => JSON.stringify(buildConfig(all), null, 2) + "\n";
+  const configText = (all, options) => JSON.stringify(buildConfig(all, options), null, 2) + "\n";
 
   const kindOf = (v) => (Array.isArray(v) ? "array" : v === null ? "null" : typeof v);
 
@@ -205,6 +245,12 @@
 
     const settings = file.settings && typeof file.settings === "object" ? file.settings : {};
     for (const [key, value] of Object.entries(settings)) {
+      // A supporter key or the GitHub sign-in (an old file has the key):
+      // never set from a file.
+      if (NEVER_IN_FILE.has(key)) {
+        report.skipped.push(`${key} (never read from a file)`);
+        continue;
+      }
       if (!settingKeys().includes(key)) {
         report.skipped.push(key);
         continue;
@@ -215,9 +261,12 @@
         continue;
       }
       let v = value;
-      // Never made public by a file: only the options page's warnings can.
-      if (key === SYNC_KEYS.bookmarks && v && typeof v === "object") {
-        v = { ...v, private: syncOptions("bookmarks", all[key]).private ? true : v.private !== false };
+      // Neither repo is made public by a file: only the options page's
+      // warnings can.
+      for (const kind of ["config", "bookmarks"]) {
+        if (key === SYNC_KEYS[kind] && v && typeof v === "object") {
+          v = { ...v, private: syncOptions(kind, all[key]).private ? true : v.private !== false };
+        }
       }
       set[key] = v;
       report.settings++;
@@ -401,9 +450,17 @@
     return user.login;
   }
 
-  // The repo, made if it isn't there yet (with a README, so it has a
-  // branch), and set private / public to match.
-  async function ensureRepo(token, login, opts, description) {
+  // GitHub's page for a new repo, filled in (the GitHub App can't make
+  // one: it only reaches repos it's installed on).
+  const newRepoUrl = (opts, description) =>
+    `https://github.com/new?name=${encodeURIComponent(opts.repo)}&visibility=${opts.private ? "private" : "public"}&description=${encodeURIComponent(description)}`;
+
+  // The repo, and set private / public to match. Signed in with the app:
+  // it has to be there already (made on GitHub, and the app installed on
+  // it). With a token: made if it isn't there (with a README, so it has a
+  // branch) when the token can. Never backs up into a repo that's public
+  // on GitHub while it's set to private here.
+  async function ensureRepo(token, login, opts, description, how) {
     let repo = null;
     try {
       repo = await gh(token, "GET", `/repos/${login}/${opts.repo}`);
@@ -411,9 +468,31 @@
       if (e.status !== 404) throw e;
     }
     if (!repo) {
-      repo = await gh(token, "POST", "/user/repos", { name: opts.repo, private: opts.private, auto_init: true, description });
-    } else if (repo.private !== opts.private) {
-      repo = await gh(token, "PATCH", `/repos/${login}/${opts.repo}`, { private: opts.private });
+      if (how === "app") {
+        throw new Error(
+          `Vimscope can't reach ${login}/${opts.repo}: make it on GitHub (${opts.private ? "private" : "public"}), then give Vimscope's GitHub app access to it — both buttons are just below. Then Back up now.`
+        );
+      }
+      try {
+        return await gh(token, "POST", "/user/repos", { name: opts.repo, private: opts.private, auto_init: true, description });
+      } catch (e) {
+        if (e.status === 403 || e.status === 404) {
+          throw new Error(`The token can't make repos: make ${opts.repo} on GitHub (${opts.private ? "private" : "public"}), give the token access to it, then Back up now`);
+        }
+        throw e;
+      }
+    }
+    if (repo.private !== opts.private) {
+      try {
+        repo = await gh(token, "PATCH", `/repos/${login}/${opts.repo}`, { private: opts.private });
+      } catch (e) {
+        if (e.status !== 403 && e.status !== 404) throw e;
+        throw new Error(
+          repo.private
+            ? `${repo.full_name} is private on GitHub but set to public here, and Vimscope can't change that — make it public in the repo's Settings on GitHub, or set it back to private here. Nothing was backed up.`
+            : `${repo.full_name} is PUBLIC on GitHub but set to private here, so nothing was backed up. Make it private in the repo's Settings on GitHub (Danger Zone → Change visibility), then Back up now.`
+        );
+      }
     }
     return repo;
   }
@@ -451,22 +530,134 @@
     return "committed";
   }
 
+  // ---- The vault: where the token is kept ---------------------------------
+  // IndexedDB in the extension's own origin (see the top of this file).
+  // Only background.js calls these; anywhere that isn't one of Vimscope's
+  // own pages (a content script, by mistake) they refuse.
+  const VAULT_DB = "vimscope-vault";
+  const VAULT_STORE = "secrets";
+  const CRED = "github"; // { how: "app" | "token", access, expiresAt?, refresh?, refreshExpiresAt?, clientId? }
+  function vaultDo(mode, fn) {
+    if (globalThis.location?.protocol !== "chrome-extension:") return Promise.reject(new Error("The GitHub token is only kept by Vimscope's background"));
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(VAULT_DB, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore(VAULT_STORE);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction(VAULT_STORE, mode);
+        const req = fn(tx.objectStore(VAULT_STORE));
+        tx.oncomplete = () => {
+          db.close();
+          resolve(req.result);
+        };
+        tx.onerror = tx.onabort = () => {
+          db.close();
+          reject(tx.error);
+        };
+      };
+    });
+  }
+  const vaultGet = (key) => vaultDo("readonly", (s) => s.get(key));
+  const vaultSet = (key, value) => vaultDo("readwrite", (s) => s.put(value, key));
+  const vaultDelete = (key) => vaultDo("readwrite", (s) => s.delete(key));
+
+  // A token found where it used to be kept (chrome.storage.local): into
+  // the vault, and gone from there.
+  async function moveOldToken() {
+    const r = await chrome.storage.local.get(TOKEN_KEY);
+    if (!(TOKEN_KEY in r)) return;
+    if (typeof r[TOKEN_KEY] === "string" && r[TOKEN_KEY] && !(await vaultGet(CRED))) {
+      await vaultSet(CRED, { how: "token", access: r[TOKEN_KEY] });
+      await chrome.storage.local.set({ [LINKED_BY_KEY]: "token" });
+    }
+    await chrome.storage.local.remove(TOKEN_KEY);
+  }
+
+  // A sign-in's answer from GitHub → what the vault keeps. The app's
+  // tokens come with expires_in (8 hours) and a refresh token (6 months).
+  function credFrom(data, clientId) {
+    const now = Date.now();
+    return {
+      how: "app",
+      clientId,
+      access: data.access_token,
+      expiresAt: data.expires_in ? now + data.expires_in * 1000 : 0,
+      refresh: data.refresh_token || "",
+      refreshExpiresAt: data.refresh_token_expires_in ? now + data.refresh_token_expires_in * 1000 : 0
+    };
+  }
+
+  // Signed out by GitHub (the refresh token ran out or was revoked).
+  async function forget() {
+    await vaultDelete(CRED);
+    await chrome.storage.local.remove([LOGIN_KEY, LINKED_BY_KEY]);
+  }
+
+  // A token that works now: the app's, swapped for a fresh one when it has
+  // under 5 minutes left. One swap at a time (a refresh token works once).
+  let refreshing = null;
+  async function accessToken() {
+    const cred = await vaultGet(CRED);
+    if (!cred || !cred.access) throw new Error("No GitHub account linked — link one on the options page");
+    if (cred.how !== "app" || !cred.expiresAt || Date.now() < cred.expiresAt - 5 * 60 * 1000) return { token: cred.access, how: cred.how };
+    if (!refreshing) refreshing = refreshCred(cred).finally(() => (refreshing = null));
+    return { token: await refreshing, how: "app" };
+  }
+  async function refreshCred(cred) {
+    if (!cred.refresh || (cred.refreshExpiresAt && Date.now() >= cred.refreshExpiresAt)) {
+      await forget();
+      throw new Error("Your GitHub sign-in ran out (after 6 months unused) — sign in with GitHub again");
+    }
+    // No client secret: GitHub doesn't ask for one for a token from the
+    // device flow.
+    const data = await postForm("https://github.com/login/oauth/access_token", {
+      client_id: cred.clientId,
+      grant_type: "refresh_token",
+      refresh_token: cred.refresh
+    });
+    if (!data.access_token) {
+      if (data.error === "bad_refresh_token" || data.error === "unauthorized" || data.error === "incorrect_client_credentials") {
+        await forget();
+        throw new Error("GitHub ended the sign-in (revoked, or the app changed) — sign in with GitHub again");
+      }
+      throw new Error(`Couldn't renew the GitHub sign-in: ${data.error_description || data.error || "no answer"}`);
+    }
+    const next = credFrom(data, cred.clientId);
+    await vaultSet(CRED, next);
+    return next.access;
+  }
+
+  // A pasted token: checked, then kept.
+  async function linkToken(raw) {
+    const token = String(raw || "").trim();
+    if (!token) throw new Error("Paste a token first");
+    const login = await whoAmI(token);
+    await vaultSet(CRED, { how: "token", access: token });
+    await chrome.storage.local.set({ [LOGIN_KEY]: login, [LINKED_BY_KEY]: "token" });
+    return login;
+  }
+
+  async function unlink() {
+    await forget();
+    refreshing = null;
+  }
+
   async function account() {
-    const all = await chrome.storage.local.get([TOKEN_KEY, LOGIN_KEY]);
-    const token = all[TOKEN_KEY];
-    if (!token) throw new Error("No GitHub account linked — link one on the options page");
-    let login = all[LOGIN_KEY];
+    const { token, how } = await accessToken();
+    const r = await chrome.storage.local.get(LOGIN_KEY);
+    let login = r[LOGIN_KEY];
     if (!login) {
       login = await whoAmI(token);
       await chrome.storage.local.set({ [LOGIN_KEY]: login });
     }
-    return { token, login };
+    return { token, login, how };
   }
 
-  async function filesFor(kind) {
+  async function filesFor(kind, opts) {
     if (kind === "config") {
       const all = await chrome.storage.local.get(null);
-      return [{ path: CONFIG_FILE, content: configText(all) }];
+      return [{ path: CONFIG_FILE, content: configText(all, { perSite: opts.perSite !== false }) }];
     }
     const tree = await chrome.bookmarks.getTree();
     return [
@@ -482,17 +673,19 @@
     await chrome.storage.local.set({ [STATE_KEY]: state });
   }
 
+  const REPO_DESCRIPTION = { config: "vimscope settings and keybindings", bookmarks: "Bookmarks, backed up by vimscope" };
+
   // Back one up now. reason: "by hand", "daily", "weekly", "on change".
   const running = {};
   function sync(kind, reason) {
     if (running[kind]) return running[kind];
     running[kind] = (async () => {
       try {
-        const { token, login } = await account();
+        const { token, login, how } = await account();
         const stored = await chrome.storage.local.get(SYNC_KEYS[kind]);
         const opts = syncOptions(kind, stored[SYNC_KEYS[kind]]);
-        const repo = await ensureRepo(token, login, opts, kind === "config" ? "vimscope settings and keybindings" : "Bookmarks, backed up by vimscope");
-        const files = await filesFor(kind);
+        const repo = await ensureRepo(token, login, opts, REPO_DESCRIPTION[kind], how);
+        const files = await filesFor(kind, opts);
         const what = kind === "config" ? "Settings and keybindings" : "Bookmarks";
         const result = await commitFiles(token, repo, files, `${what} — ${reason} backup`);
         await setState(kind, { at: Date.now(), error: "", result, url: repo.html_url });
@@ -526,8 +719,19 @@
   async function clientId() {
     const r = await chrome.storage.local.get(CLIENT_ID_KEY);
     const id = typeof r[CLIENT_ID_KEY] === "string" ? r[CLIENT_ID_KEY].trim() : "";
-    return id || OAUTH_CLIENT_ID;
+    return id || APP_CLIENT_ID;
   }
+  async function appSlug() {
+    const r = await chrome.storage.local.get(APP_SLUG_KEY);
+    const slug = typeof r[APP_SLUG_KEY] === "string" ? r[APP_SLUG_KEY].trim() : "";
+    return slug || APP_SLUG;
+  }
+  // Where you pick which repos the app can reach (GitHub sends you to its
+  // settings instead if it's installed already).
+  const installUrl = (slug) => (slug ? `https://github.com/apps/${encodeURIComponent(slug)}/installations/new` : "");
+  // A GitHub App's Client ID starts Iv; an OAuth app's (Ov23…) would sign
+  // in with access to every repo, which Vimscope no longer asks for.
+  const isAppClientId = (id) => /^Iv[A-Za-z0-9._-]{6,62}$/.test(id);
 
   async function postForm(url, body) {
     const res = await fetch(url, {
@@ -551,7 +755,14 @@
       err.code = "no-client-id";
       throw err;
     }
-    const data = await postForm("https://github.com/login/device/code", { client_id: id, scope: OAUTH_SCOPE });
+    if (!isAppClientId(id)) {
+      const err = new Error("That Client ID isn't a GitHub App's (they start Iv) — an OAuth app's would get every repo you have. Set up the GitHub App instead");
+      err.code = "no-client-id";
+      throw err;
+    }
+    // No scope: a GitHub App's reach is what it's installed on, with the
+    // permissions it was registered with (Contents: read and write).
+    const data = await postForm("https://github.com/login/device/code", { client_id: id });
     if (data.error) {
       throw new Error(
         data.error === "device_flow_disabled"
@@ -572,7 +783,8 @@
     });
     if (data.access_token) {
       const login = await whoAmI(data.access_token);
-      await chrome.storage.local.set({ [TOKEN_KEY]: data.access_token, [LOGIN_KEY]: login });
+      await vaultSet(CRED, credFrom(data, id));
+      await chrome.storage.local.set({ [LOGIN_KEY]: login, [LINKED_BY_KEY]: "app" });
       return { ok: true, login };
     }
     if (data.error === "authorization_pending") return { pending: true };
@@ -607,10 +819,10 @@
 
   async function reschedule() {
     if (!chrome.alarms) return;
-    const all = await chrome.storage.local.get([TOKEN_KEY, STATE_KEY, SYNC_KEYS.config, SYNC_KEYS.bookmarks]);
+    const all = await chrome.storage.local.get([LOGIN_KEY, STATE_KEY, SYNC_KEYS.config, SYNC_KEYS.bookmarks]);
     for (const kind of ["config", "bookmarks"]) {
       const opts = syncOptions(kind, all[SYNC_KEYS[kind]]);
-      if (!all[TOKEN_KEY] || (opts.schedule !== "daily" && opts.schedule !== "weekly")) {
+      if (!all[LOGIN_KEY] || (opts.schedule !== "daily" && opts.schedule !== "weekly")) {
         await chrome.alarms.clear(ALARM[kind]);
         continue;
       }
@@ -625,8 +837,8 @@
   // them (dragging a slider, moving ten bookmarks) is one commit.
   async function changed(kind) {
     if (!chrome.alarms) return;
-    const all = await chrome.storage.local.get([TOKEN_KEY, SYNC_KEYS[kind]]);
-    if (!all[TOKEN_KEY] || syncOptions(kind, all[SYNC_KEYS[kind]]).schedule !== "change") return;
+    const all = await chrome.storage.local.get([LOGIN_KEY, SYNC_KEYS[kind]]);
+    if (!all[LOGIN_KEY] || syncOptions(kind, all[SYNC_KEYS[kind]]).schedule !== "change") return;
     await chrome.alarms.create(CHANGE_ALARM[kind], { delayInMinutes: 0.5 });
   }
 
@@ -647,22 +859,34 @@
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
       const keys = Object.keys(changes);
-      if (keys.some((k) => k === TOKEN_KEY || k === SYNC_KEYS.config || k === SYNC_KEYS.bookmarks)) reschedule();
+      if (keys.some((k) => k === LOGIN_KEY || k === SYNC_KEYS.config || k === SYNC_KEYS.bookmarks)) reschedule();
       if (keys.some((k) => configKeys.has(k))) changed("config");
     });
     if (chrome.bookmarks) {
       const bump = () => changed("bookmarks");
       for (const ev of ["onCreated", "onRemoved", "onChanged", "onMoved", "onChildrenReordered", "onImportEnded"]) chrome.bookmarks[ev]?.addListener(bump);
     }
-    reschedule();
+    // An old token in chrome.storage.local goes into the vault first.
+    moveOldToken().catch(() => {}).finally(reschedule);
   }
 
   globalThis.VimscopeGithubSync = {
-    TOKEN_KEY,
     LOGIN_KEY,
+    LINKED_BY_KEY,
     CLIENT_ID_KEY,
-    OAUTH_CLIENT_ID,
-    OAUTH_SCOPE,
+    APP_SLUG_KEY,
+    APP_CLIENT_ID,
+    APP_SLUG,
+    NEVER_IN_FILE,
+    PER_SITE_KEYS,
+    appSlug,
+    installUrl,
+    newRepoUrl,
+    REPO_DESCRIPTION,
+    isAppClientId,
+    linkToken,
+    moveOldToken,
+    unlink,
     deviceStart,
     devicePoll,
     STATE_KEY,

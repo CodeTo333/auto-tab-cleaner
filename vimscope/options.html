@@ -1458,14 +1458,21 @@
         Sign in with GitHub
       </button>
       <p class="hint" style="margin-left: 0">
-        Opens GitHub, where you approve vimscope: it asks to make and commit to your repositories (the
-        <code>repo</code> permission), which is what the backups need. You can take that back any time in GitHub's
-        Settings → Applications.
+        Opens GitHub, where you approve Vimscope's GitHub app. It can only reach the repos you install it on — your two
+        backup repos, made on GitHub first (the buttons under each repo below) — and only their files (<em>Contents</em>:
+        read and write). Nothing else on your account. You sign in once: GitHub's sign-ins last 8 hours, and Vimscope
+        renews them by itself (a renewal is good for 6 months, so you'd only sign in again after half a year without the
+        browser open). Take it back any time in GitHub's Settings → Applications → Authorized GitHub Apps.
       </p>
     </div>
     <div class="gh-device" id="gh-device" hidden>
       <div>Enter this code on the GitHub page that just opened (it's copied — paste it):</div>
       <div class="code" id="gh-device-code"></div>
+      <p class="warn" style="margin: 6px 0">
+        Only enter a code Vimscope showed you here, just now, after you pressed Sign in with GitHub. If anyone sends you a
+        code and asks you to "verify" it on GitHub, don't: it signs <em>their</em> app into your account. On GitHub's page,
+        check that the app you're approving is Vimscope's.
+      </p>
       <div class="hint" style="margin-left: 0" id="gh-device-status">Waiting for you to approve vimscope on GitHub…</div>
       <div class="buttons">
         <button type="button" id="gh-device-reopen">Open the GitHub page again</button>
@@ -1475,15 +1482,22 @@
     <div class="gh-device" id="gh-client-setup" hidden>
       <div><strong>One-time setup for Sign in with GitHub</strong></div>
       <p class="hint" style="margin-left: 0">
-        Sign-in goes through a GitHub app that belongs to vimscope, and none is set up in this copy yet. To make one
-        (no secret needed): <a href="https://github.com/settings/applications/new" target="_blank" rel="noopener">GitHub →
-        New OAuth App</a>; any name (vimscope), any homepage and callback URL (they aren't used); Register; tick
-        <em>Enable Device Flow</em> and save; then paste its <strong>Client ID</strong> here. (Built into vimscope, it's
-        <code>OAUTH_CLIENT_ID</code> in <code>github-sync.js</code>.)
+        Sign-in goes through a GitHub App that belongs to Vimscope, and none is set up in this copy yet. To make one (no
+        secret needed): <a href="https://github.com/settings/apps/new" target="_blank" rel="noopener">GitHub → New GitHub
+        App</a>. Name it (Vimscope); any homepage URL; leave the callback URL empty; tick <em>Enable Device Flow</em>;
+        keep <em>Expire user authorization tokens</em> ticked; untick <em>Webhook → Active</em>. Repository permissions:
+        <em>Contents</em> read and write (<em>Metadata</em> read comes with it) — nothing else. Where it can be installed:
+        any account, if others will use it. Create it, then paste its <strong>Client ID</strong> (Iv…) and its name as it
+        appears in its page's address (github.com/apps/<strong>this-part</strong>) here. (Built into Vimscope, they're
+        <code>APP_CLIENT_ID</code> and <code>APP_SLUG</code> in <code>github-sync.js</code>.)
       </p>
       <label class="row">
         <span>Client ID:</span>
-        <input type="text" id="gh-client-id" spellcheck="false" placeholder="Ov23li…" />
+        <input type="text" id="gh-client-id" spellcheck="false" placeholder="Iv23li…" />
+      </label>
+      <label class="row">
+        <span>App's name in its address:</span>
+        <input type="text" id="gh-app-slug" spellcheck="false" placeholder="vimscope" />
         <button type="button" id="gh-client-save">Save and sign in</button>
       </label>
     </div>
@@ -1494,10 +1508,16 @@
       <button type="button" id="gh-link">Link</button>
     </label>
     <p class="hint">
-      <a href="https://github.com/settings/tokens/new?scopes=repo&description=vimscope%20backup" target="_blank" rel="noopener">Make a classic one with the <code>repo</code> scope</a>,
-      or a fine-grained one with <em>Administration</em> and <em>Contents</em> set to read and write on all your repositories
-      (it makes the repos when they're missing). Either way it's kept in this browser only, is sent only to GitHub, and is
-      never put in the settings file.
+      Best: a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained
+      token</a> with <em>Only select repositories</em> (your two backup repos, made on GitHub first) and
+      <em>Contents</em> read and write — add <em>Administration</em> read and write only if you want Vimscope to make
+      the repos and change them between private and public itself. Pick an expiry; you paste a new one when it runs
+      out. A classic token with the <code>repo</code> scope also works, but it can read and change <em>every</em> repo
+      you have, so it isn't recommended.
+    </p>
+    <p class="hint">
+      Either way, the token is kept where only Vimscope's background can read it (not where its scripts inside web
+      pages could), is sent only to GitHub, and is never put in the settings file, a config or a backup.
     </p>
     <div class="buttons"><button type="button" id="gh-unlink">Unlink GitHub</button></div>
 
@@ -1505,7 +1525,7 @@
     <label class="row"><span>Repo:</span><input type="text" id="gh-config-repo" spellcheck="false" /></label>
     <label class="row">
       <span>Visibility:</span>
-      <select id="gh-config-private"><option value="private">Private</option><option value="public">Public</option></select>
+      <select id="gh-config-private"><option value="private">Private</option><option value="public">Public…</option></select>
     </label>
     <label class="row">
       <span>Back up:</span>
@@ -1517,10 +1537,25 @@
       </select>
       <select id="gh-config-weekday" title="Which night"></select>
     </label>
+    <label class="row">
+      <input type="checkbox" id="gh-config-persite" />
+      <span>Put the settings that name sites in the backup</span>
+    </label>
+    <p class="hint">
+      Your site list (where the bare keys are off), site modes, the media menu's order on each site, the sites where
+      link labels hide while the page moves, and the sites whose tabs undo brings back cached. Together they show which
+      sites you use. Off leaves them out of what goes to GitHub (Save the file… still has them); importing a backup
+      without them leaves yours as they are.
+    </p>
+    <div class="buttons gh-repo-setup">
+      <button type="button" class="gh-make-repo" data-kind="config">Make this repo on GitHub…</button>
+      <button type="button" class="gh-install" data-kind="config">Give Vimscope access to it…</button>
+    </div>
     <p class="hint">
       <code>vimscope-config.json</code>: every keybinding as it is now (picker, page keys) and every setting you've changed.
       Reading it in sets what it has and leaves what it hasn't; things this version doesn't know are skipped — so files
-      from older or newer versions are fine.
+      from older or newer versions are fine. Never in it: your supporter key (it has your email) and its settings, and
+      the GitHub sign-in.
     </p>
     <div class="buttons">
       <button type="button" id="gh-config-now">Back up now</button>
@@ -1548,6 +1583,10 @@
       <select id="gh-bookmarks-weekday" title="Which night"></select>
     </label>
     <p class="warn" id="gh-bookmarks-period-warn" hidden></p>
+    <div class="buttons gh-repo-setup">
+      <button type="button" class="gh-make-repo" data-kind="bookmarks">Make this repo on GitHub…</button>
+      <button type="button" class="gh-install" data-kind="bookmarks">Give Vimscope access to it…</button>
+    </div>
     <p class="hint">
       <code>bookmarks.html</code> — the bookmarks file every browser's Import bookmarks reads (in Brave:
       <code>brave://settings/importData</code>, "Bookmarks HTML File"), and <code>bookmarks.md</code>, the same as a list
@@ -1563,6 +1602,24 @@
     </div>
     <p class="hint">Importing adds them in a new folder in Other bookmarks — nothing you have is changed.</p>
     <p class="status" id="gh-bookmarks-status"></p>
+
+    <h2>Good to know</h2>
+    <ul class="hint">
+      <li>
+        <strong>Backups aren't encrypted.</strong> Anyone who gets into your GitHub account can read them, and so can
+        GitHub. (Encrypted, the bookmarks file couldn't be imported straight into a browser.)
+      </li>
+      <li>
+        <strong>A repo's history keeps everything.</strong> Every backup is a commit, so a bookmark or setting you delete
+        later is still in the repo's earlier versions. A repo that was ever public may have been copied, even if it's
+        private again now.
+      </li>
+      <li>
+        <strong>A settings file from someone else can change your keys.</strong> It can't run code, but it can bind a key
+        you use all the time to something like closing every tab. Only import files you trust, and Save the file…
+        first to keep a copy of yours.
+      </li>
+    </ul>
   </section>
 
   <hr />

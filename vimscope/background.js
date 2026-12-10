@@ -1724,6 +1724,49 @@ async function runDownloadJob(job) {
   if (!job.stopped) progress({ finished: true });
 }
 
+// options.html's GitHub backup (github-sync.js does the work; the token
+// stays in its vault, here in the background).
+async function githubMessage(message) {
+  const GS = globalThis.VimscopeGithubSync;
+  switch (message.type) {
+    case "vimscope:github_link":
+      try {
+        return { ok: true, login: await GS.linkToken(message.token) };
+      } catch (e) {
+        return { ok: false, error: String(e.message || e) };
+      }
+    case "vimscope:github_unlink":
+      await GS.unlink();
+      return { ok: true };
+    // Sign in with GitHub: start shows a code; the options page then asks
+    // for a poll every few seconds until it's approved.
+    case "vimscope:github_device_start":
+      try {
+        return { ok: true, ...(await GS.deviceStart()) };
+      } catch (e) {
+        return { ok: false, error: String(e.message || e), code: e.code || "" };
+      }
+    case "vimscope:github_device_poll":
+      try {
+        return await GS.devicePoll(String(message.deviceCode || ""));
+      } catch (e) {
+        return { ok: false, error: String(e.message || e) };
+      }
+    case "vimscope:github_sync":
+      if (!["config", "bookmarks"].includes(message.kind)) return { ok: false };
+      return GS.sync(message.kind, "by hand");
+    case "vimscope:github_fetch": {
+      if (!["config", "bookmarks"].includes(message.kind)) return { ok: false };
+      try {
+        return { ok: true, text: await GS.fetchFile(message.kind) };
+      } catch (e) {
+        return { ok: false, error: String(e.message || e) };
+      }
+    }
+  }
+  return { ok: false };
+}
+
 // B in the e list: links into Ctrl+D's quick folder (or the Bookmarks
 // bar) — several go in a new folder there, named after the page.
 async function bookmarkLinks(links, folderTitle) {
@@ -1865,44 +1908,19 @@ async function handleMessage(message, sender) {
         return { ok: false, error: String(error) };
       }
     }
-    // options.html's GitHub backup.
-    case "vimscope:github_link": {
-      const GS = globalThis.VimscopeGithubSync;
-      const token = String(message.token || "").trim();
-      if (!token) return { ok: false, error: "Paste a token first" };
-      try {
-        const login = await GS.whoAmI(token);
-        await chrome.storage.local.set({ [GS.TOKEN_KEY]: token, [GS.LOGIN_KEY]: login });
-        return { ok: true, login };
-      } catch (e) {
-        return { ok: false, error: String(e.message || e) };
-      }
-    }
-    // Sign in with GitHub: start shows a code; the options page then asks
-    // for a poll every few seconds until it's approved.
+    // options.html's GitHub backup. Only from Vimscope's own pages: never
+    // from a script running in a web page (a bug there, or a taken-over
+    // tab, mustn't be able to push, pull or link).
+    case "vimscope:github_link":
+    case "vimscope:github_unlink":
     case "vimscope:github_device_start":
-      try {
-        return { ok: true, ...(await globalThis.VimscopeGithubSync.deviceStart()) };
-      } catch (e) {
-        return { ok: false, error: String(e.message || e), code: e.code || "" };
-      }
     case "vimscope:github_device_poll":
-      try {
-        return await globalThis.VimscopeGithubSync.devicePoll(String(message.deviceCode || ""));
-      } catch (e) {
-        return { ok: false, error: String(e.message || e) };
-      }
     case "vimscope:github_sync":
-      if (!["config", "bookmarks"].includes(message.kind)) return { ok: false };
-      return globalThis.VimscopeGithubSync.sync(message.kind, "by hand");
-    case "vimscope:github_fetch": {
-      if (!["config", "bookmarks"].includes(message.kind)) return { ok: false };
-      try {
-        return { ok: true, text: await globalThis.VimscopeGithubSync.fetchFile(message.kind) };
-      } catch (e) {
-        return { ok: false, error: String(e.message || e) };
+    case "vimscope:github_fetch":
+      if (!sender || sender.id !== chrome.runtime.id || !String(sender.url || "").startsWith(chrome.runtime.getURL(""))) {
+        return { ok: false, error: "only from Vimscope's own pages" };
       }
-    }
+      return githubMessage(message);
     // A site mode's ? panel: "o" edits the mode's steps here.
     case "vimscope:open_keybindings": {
       const hash = /^[\w-]+$/.test(message.hash || "") ? "#" + message.hash : "";

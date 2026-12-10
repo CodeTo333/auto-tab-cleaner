@@ -20,7 +20,9 @@ const NOT_SETTINGS = new Set([
   "vimscopePickerKeymap", // keybindings: in the file as keybindings
   "vimscopePageNavKeymap",
   "vimscopeAllWindowsToggleKey",
-  "vimscopeBranding" // a $500 supporter's own branding: goes with the key, not settings
+  "vimscopeBranding", // a $500 supporter's own branding: goes with the key, not settings
+  "vimscopeSupporter", // the supporter key (has the buyer's email): never in a file
+  "vimscopeSupporterPrefs"
 ]);
 
 const gs = read("github-sync.js");
@@ -29,7 +31,16 @@ const listed = new Set([...gs.slice(start, gs.indexOf("];", start)).matchAll(/"(
 // SETTING_KEYS also names some by constant (RETENTION_DAYS_KEY, SYNC_KEYS):
 for (const m of gs.matchAll(/(?:RETENTION_DAYS_KEY|config|bookmarks)\s*[:=]\s*"(vimscope\w+)"/g)) listed.add(m[1]);
 // The GitHub sign-in's own keys aren't settings either:
-for (const m of gs.matchAll(/(?:TOKEN_KEY|LOGIN_KEY|CLIENT_ID_KEY|STATE_KEY)\s*=\s*"(vimscope\w+)"/g)) NOT_SETTINGS.add(m[1]);
+for (const m of gs.matchAll(/(?:TOKEN_KEY|LOGIN_KEY|LINKED_BY_KEY|CLIENT_ID_KEY|APP_SLUG_KEY|STATE_KEY)\s*=\s*"(vimscope\w+)"/g)) NOT_SETTINGS.add(m[1]);
+
+// Never in a file (github-sync.js's NEVER_IN_FILE): none of them may be in
+// SETTING_KEYS.
+const never = ["vimscopeSupporter", "vimscopeSupporterPrefs", "vimscopeBranding", ...[...NOT_SETTINGS].filter((k) => k.startsWith("vimscopeGithub"))];
+const leaked = never.filter((k) => listed.has(k));
+if (leaked.length) {
+  console.log("Must never be in the settings file, but they're in SETTING_KEYS: " + leaked.join(", "));
+  process.exit(1);
+}
 
 const files = ["options.js", "options-github.js", "options-configs.js", "options.html", "settings-catalog.js", "keybindings.js", "keybindings.html", "keys-panel.js"];
 const missing = [];
