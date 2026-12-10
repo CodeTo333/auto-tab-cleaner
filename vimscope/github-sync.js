@@ -65,8 +65,10 @@
   const SCHEDULES = ["off", "change", "daily", "weekly"];
   // perSite (the settings repo): the settings that name sites are in its
   // backup (PER_SITE_KEYS). Off leaves them out of what goes to GitHub.
+  // branding (the settings repo): a $500 key's branding goes in its backup
+  // too — off unless turned on (with a warning) on the options page.
   const DEFAULT_SYNC = {
-    config: { repo: "vimscope-config", private: true, schedule: "off", weekday: 0, perSite: true },
+    config: { repo: "vimscope-config", private: true, schedule: "off", weekday: 0, perSite: true, branding: false },
     bookmarks: { repo: "vimscope-bookmarks", private: true, schedule: "off", weekday: 0 }
   };
   const CONFIG_FILE = "vimscope-config.json";
@@ -135,7 +137,7 @@
       private: v.private !== false,
       schedule: SCHEDULES.includes(v.schedule) ? v.schedule : d.schedule,
       weekday: Number.isInteger(v.weekday) && v.weekday >= 0 && v.weekday <= 6 ? v.weekday : d.weekday,
-      ...(kind === "config" ? { perSite: v.perSite !== false } : {})
+      ...(kind === "config" ? { perSite: v.perSite !== false, branding: v.branding === true } : {})
     };
   }
 
@@ -148,7 +150,11 @@
 
   // all: chrome.storage.local's whole contents. { perSite: false } leaves
   // out the settings that name sites (the GitHub backup, when set so).
-  function buildConfig(all, { perSite = true } = {}) {
+  // { branding: true } adds a $500 key's branding, as the file's own
+  // "branding" (never under "settings"): only the GitHub backup, and only
+  // when its box is on.
+  const BRAND_KEY = "vimscopeBranding";
+  function buildConfig(all, { perSite = true, branding = false } = {}) {
     const PK = globalThis.VimscopePickerKeymap;
     const NK = globalThis.VimscopePageNavKeymap;
     const keybindings = {};
@@ -166,7 +172,9 @@
       settings[key] = all[key];
     }
     const version = globalThis.chrome?.runtime?.getManifest?.()?.version || "";
-    return { format: FORMAT, formatVersion: FORMAT_VERSION, vimscopeVersion: version, keybindings, settings: sortKeys(settings) };
+    const out = { format: FORMAT, formatVersion: FORMAT_VERSION, vimscopeVersion: version, keybindings, settings: sortKeys(settings) };
+    if (branding && all[BRAND_KEY] && typeof all[BRAND_KEY] === "object") out.branding = all[BRAND_KEY];
+    return out;
   }
 
   const configText = (all, options) => JSON.stringify(buildConfig(all, options), null, 2) + "\n";
@@ -266,19 +274,32 @@
       for (const kind of ["config", "bookmarks"]) {
         if (key === SYNC_KEYS[kind] && v && typeof v === "object") {
           v = { ...v, private: syncOptions(kind, all[key]).private ? true : v.private !== false };
+          // Nor does a file turn on backing up the branding.
+          if (kind === "config") v.branding = syncOptions(kind, all[key]).branding && v.branding === true;
         }
       }
       set[key] = v;
       report.settings++;
     }
-    return { set, remove, report };
+    // A backup with branding in it: kept apart (plan.branding), and only
+    // used when the options page asks and you say yes.
+    const branding = file.branding && typeof file.branding === "object" && !Array.isArray(file.branding) ? file.branding : null;
+    report.branding = !!branding;
+    return { set, remove, report, branding };
   }
 
-  async function applyImport(text) {
+  // { branding: true }: also put in the file's branding (cleaned by
+  // supporter.js's cleanBranding when given).
+  async function applyImport(text, { branding = false, clean = null } = {}) {
     const all = await chrome.storage.local.get(null);
     const plan = planImport(text, all);
     if (plan.remove.length) await chrome.storage.local.remove(plan.remove);
-    await chrome.storage.local.set(plan.set);
+    const set = { ...plan.set };
+    if (branding && plan.branding) {
+      set[BRAND_KEY] = clean ? clean(plan.branding) : plan.branding;
+      plan.report.brandingUsed = true;
+    }
+    await chrome.storage.local.set(set);
     return plan.report;
   }
 
@@ -683,7 +704,7 @@
   async function filesFor(kind, opts) {
     if (kind === "config") {
       const all = await chrome.storage.local.get(null);
-      return [{ path: CONFIG_FILE, content: configText(all, { perSite: opts.perSite !== false }) }];
+      return [{ path: CONFIG_FILE, content: configText(all, { perSite: opts.perSite !== false, branding: opts.branding === true }) }];
     }
     const tree = await chrome.bookmarks.getTree();
     return [

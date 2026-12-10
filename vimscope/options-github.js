@@ -94,7 +94,10 @@
     const o = opts[kind];
     $(`gh-${kind}-repo`).value = o.repo;
     $(`gh-${kind}-private`).value = o.private ? "private" : "public";
-    if (kind === "config") $("gh-config-persite").checked = o.perSite !== false;
+    if (kind === "config") {
+      $("gh-config-persite").checked = o.perSite !== false;
+      $("gh-config-branding").checked = o.branding === true;
+    }
     $(`gh-${kind}-schedule`).value = o.schedule;
     const wd = $(`gh-${kind}-weekday`);
     wd.value = String(o.weekday);
@@ -117,8 +120,13 @@
         "backup) becomes public too — including settings you've since changed or left out."
     ]
   };
+  const BRANDING_PUBLIC =
+    "Your $500 branding is in this backup too (\"Put my $500 branding in the backup\" is on): your button's link, your links and " +
+    "email addresses, your name and picture — public as well, in every earlier backup too.";
   function confirmPublic(kind) {
-    for (const text of PUBLIC_WARNINGS[kind]) if (!confirm(text)) return false;
+    const warnings = [...PUBLIC_WARNINGS[kind]];
+    if (kind === "config" && opts.config.branding) warnings.splice(1, 0, BRANDING_PUBLIC);
+    for (const text of warnings) if (!confirm(text)) return false;
     const typed = prompt(`Last step: type the repo's name (${opts[kind].repo}) to make it public.`);
     if (typed === null) return false;
     if (typed.trim() !== opts[kind].repo) {
@@ -187,6 +195,26 @@
     status("gh-config-status", opts.config.perSite ? "The settings that name sites go in the next backup." : "The next backup leaves out the settings that name sites (earlier backups in the repo's history still have them).");
   });
 
+  $("gh-config-branding").addEventListener("change", () => {
+    const on = $("gh-config-branding").checked;
+    if (on) {
+      const ok = confirm(
+        "Put your $500 branding in the settings backup?\n\nIt has your button's link, your links and email addresses, your name and picture. " +
+          (opts.config.private
+            ? "The repo is private, so only you can see it — but if you ever make it public, all of that (in every backup since) becomes public too."
+            : "WARNING: this repo is set to PUBLIC — anyone on the internet would see all of that, and it stays in the repo's history.") +
+          "\n\nYour supporter key itself never goes in."
+      );
+      if (!ok || (!opts.config.private && !confirm("Are you sure? The repo is PUBLIC, and your branding would be public with it."))) {
+        $("gh-config-branding").checked = false;
+        return;
+      }
+    }
+    opts.config.branding = on;
+    save("config");
+    status("gh-config-status", on ? "Your branding goes in the next backup." : "The next backup leaves your branding out (earlier backups in the repo's history still have it).");
+  });
+
   // The GitHub App can only reach repos made first and installed on: a
   // button for each step.
   for (const btn of document.querySelectorAll(".gh-make-repo")) {
@@ -212,15 +240,24 @@
     "Tip: Save the file… first keeps a copy of what you have now.";
 
   async function importConfig(text, statusId = "gh-config-status") {
+    let plan;
     try {
-      GS.planImport(text, {}); // a settings file at all?
+      plan = GS.planImport(text, {}); // a settings file at all?
     } catch (e) {
       return status(statusId, e.message, true);
     }
     if (!confirm(OVERWRITE)) return;
+    // A backup with $500 branding in it: used only if you say so.
+    const branding =
+      !!plan.branding &&
+      confirm(
+        "This file also has $500 branding (a button, links, a name and picture). Use it in place of yours?\n\n" +
+          "Only say yes if it's your own backup — the links would show as yours. (It only shows with a $500 supporter key.)"
+      );
     try {
-      const report = await GS.applyImport(text);
+      const report = await GS.applyImport(text, { branding, clean: globalThis.VimscopeSupport && globalThis.VimscopeSupport.cleanBranding });
       const lines = [`Imported ${report.bindings} keybindings and ${report.settings} settings.`];
+      if (report.brandingUsed) lines.push("Your branding was brought back from the file.");
       if (report.newer) lines.push("The file is from a newer vimscope — what this version knows was imported.");
       if (report.skipped.length) lines.push(`Skipped: ${report.skipped.slice(0, 12).join(", ")}${report.skipped.length > 12 ? ", …" : ""}`);
       sessionStorage.setItem("vimscopeImportReport", JSON.stringify({ text: lines.join("\n"), at: statusId }));

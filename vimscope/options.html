@@ -1551,6 +1551,16 @@
       sites you use. Off leaves them out of what goes to GitHub (Save the file… still has them); importing a backup
       without them leaves yours as they are.
     </p>
+    <label class="row">
+      <input type="checkbox" id="gh-config-branding" />
+      <span>Put my $500 branding in the backup</span>
+    </label>
+    <p class="hint">
+      Off by default. On, your branding (button text and link, your links and email addresses, name and picture) goes
+      in the backup too, so you can bring it back on another computer — reading the backup in asks before using it.
+      Your supporter key itself never goes in. <strong>If this repo is public, anyone can see all of that</strong>, and
+      it stays in the repo's history even after you turn this off.
+    </p>
     <div class="buttons gh-repo-setup">
       <button type="button" class="gh-make-repo" data-kind="config">Make this repo on GitHub…</button>
       <button type="button" class="gh-install" data-kind="config">Give Vimscope access to it…</button>
@@ -1700,6 +1710,11 @@
         Locked: a $500 supporter key unlocks it. Then your own button, links, picture and name show
         where Kotu's are: the button and social icons in tabs mode and bookmarks mode, and the card on
         these settings pages. Vimscope's own name stays.
+      </p>
+      <p class="hint">
+        Your branding isn't backed up to GitHub unless you turn on <em>Put my $500 branding in the backup</em>
+        (GitHub backup → Settings and keybindings), and it's never in "Save the file…" or a config. Your supporter key is
+        never backed up at all. Otherwise, on a new computer, enter your key and set your branding again.
       </p>
       <label class="row">
         <span>Card on the settings pages:</span>
