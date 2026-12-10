@@ -48,8 +48,8 @@
   // and its name in URLs (the slug, for its install page) go here — not
   // secrets: both are public. Until they're set, the options page asks for
   // them (stored as CLIENT_ID_KEY / APP_SLUG_KEY).
-  const APP_CLIENT_ID = "";
-  const APP_SLUG = "";
+  const APP_CLIENT_ID = "Iv23liVGTSx97CA6iEHI";
+  const APP_SLUG = "vimscope";
   const CLIENT_ID_KEY = "vimscopeGithubClientId";
   const APP_SLUG_KEY = "vimscopeGithubAppSlug";
   // Who's linked (not secret: "Signed in as …"), and how: "app" (Sign in
