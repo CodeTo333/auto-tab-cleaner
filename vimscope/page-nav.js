@@ -1686,7 +1686,8 @@
       copyText(link.href, "Copied link URL");
       return;
     }
-    if (kind === "newTab" && link && /^(https?|file|ftp):/.test(link.href)) {
+    // http(s) only (background.js's pageLinkOk() refuses the rest anyway).
+    if (kind === "newTab" && link && /^https?:/.test(link.href)) {
       chrome.runtime.sendMessage({ type: "vimscope:open_background_tab", url: link.href });
       return;
     }
@@ -1966,7 +1967,10 @@
       return;
     }
     const parse = globalThis.VimscopePicker?.parseInsertInput;
-    send({ type: "vimscope:open_url", url: parse ? parse(text) : text, newTab });
+    const r = await send({ type: "vimscope:open_url", url: parse ? parse(text) : text, newTab });
+    // Refused (background.js's typedUrlOk(): a data: address, say, that a
+    // page put on the clipboard): says why.
+    if (r && r.error) showHud(r.error);
   }
 
   async function toggleMute() {

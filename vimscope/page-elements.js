@@ -1202,7 +1202,8 @@
       }
       if (newTab) {
         const url = kind === "link" ? el.href : el.tagName === "IMG" ? el.currentSrc || el.src : "";
-        if (/^(https?|file|ftp):/.test(url)) {
+        // http(s) only (background.js's pageLinkOk() refuses the rest anyway).
+        if (/^https?:/.test(url)) {
           opts.send({ type: "vimscope:open_background_tab", url });
           notice(`Opened in a background tab: ${shortUrl(url)}`);
         } else {

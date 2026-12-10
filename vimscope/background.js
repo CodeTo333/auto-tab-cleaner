@@ -183,6 +183,32 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
 // Fails silently (.catch) when nothing's listening in that tab, which is the
 // common case (the overlay isn't even injected there, or a picker isn't
 // currently open) — not an error, just nothing to relay to right now.
+// Which addresses Vimscope opens for a page's scripts (they ask on your
+// behalf: page-nav.js, page-elements.js, site-modes.js, vomnibar.js).
+// Websites can't open data:, file:, chrome: or blob: pages themselves
+// (data: pages are a phishing trick, with no real site in the address
+// bar); Vimscope opening one for them would get round that.
+// - A link on the page (F, element hints, site modes' "open in a
+//   background tab"): http and https only.
+// - What you typed, pasted (p — a page can put text on your clipboard
+//   when you copy from it), edited (ge) or picked in the vomnibar: any
+//   address but data:, blob:, filesystem: and javascript: (which Chrome
+//   refuses anyway). chrome:// and file:// you can still type yourself.
+function urlProtocol(url) {
+  try {
+    return new URL(String(url)).protocol;
+  } catch (err) {
+    return "";
+  }
+}
+function pageLinkOk(url) {
+  return ["http:", "https:"].includes(urlProtocol(url));
+}
+function typedUrlOk(url) {
+  const p = urlProtocol(url);
+  return !!p && !["data:", "blob:", "filesystem:", "javascript:", "vbscript:"].includes(p);
+}
+
 // A removed setting (2026-12-10: an opt-in to draw the picker into
 // websites, which let them read it): any value left from trying it, gone.
 chrome.storage.local.remove("vimscopePickerInPage").catch(() => {});
@@ -1997,6 +2023,7 @@ async function handleMessage(message, sender) {
     }
     case "vimscope:open_background_tab": {
       if (!sender.tab || !message.url) return { ok: false };
+      if (!pageLinkOk(message.url)) return { ok: false, error: "Only http and https links open from a page" };
       await chrome.tabs.create({
         url: message.url,
         active: false,
@@ -2013,6 +2040,7 @@ async function handleMessage(message, sender) {
     // of this one.
     case "vimscope:open_url": {
       if (!sender.tab || !message.url) return { ok: false };
+      if (!typedUrlOk(message.url)) return { ok: false, error: "Vimscope doesn't open data:, blob: or javascript: addresses" };
       if (message.newTab) {
         await chrome.tabs.create({
           url: message.url,

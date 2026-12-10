@@ -992,6 +992,11 @@
             note("That isn't a link");
             return "";
           }
+          // http(s) only (background.js's pageLinkOk() refuses the rest anyway).
+          if (!/^https?:/.test(link.href)) {
+            note("Only http and https links open in a background tab");
+            return "";
+          }
           opts.send({ type: "vimscope:open_background_tab", url: link.href });
           note("Opened in a background tab");
         } else if (step.verb === "open") {
