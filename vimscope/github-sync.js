@@ -562,16 +562,28 @@
   const vaultSet = (key, value) => vaultDo("readwrite", (s) => s.put(value, key));
   const vaultDelete = (key) => vaultDo("readwrite", (s) => s.delete(key));
 
-  // A token found where it used to be kept (chrome.storage.local): into
-  // the vault, and gone from there.
+  // A token found where it used to be kept (chrome.storage.local): a
+  // fine-grained one goes into the vault; a classic one, or the old OAuth
+  // sign-in's, is dropped (it could reach every repo). Gone from there either way.
   async function moveOldToken() {
     const r = await chrome.storage.local.get(TOKEN_KEY);
-    if (!(TOKEN_KEY in r)) return;
+    let dropped = false;
     if (typeof r[TOKEN_KEY] === "string" && r[TOKEN_KEY] && !(await vaultGet(CRED))) {
-      await vaultSet(CRED, { how: "token", access: r[TOKEN_KEY] });
-      await chrome.storage.local.set({ [LINKED_BY_KEY]: "token" });
+      if (isFineGrained(r[TOKEN_KEY])) {
+        await vaultSet(CRED, { how: "token", access: r[TOKEN_KEY] });
+        await chrome.storage.local.set({ [LINKED_BY_KEY]: "token" });
+      } else dropped = true;
     }
-    await chrome.storage.local.remove(TOKEN_KEY);
+    if (TOKEN_KEY in r) await chrome.storage.local.remove(TOKEN_KEY);
+    // A classic token, or the old sign-in's (full repo access), already in
+    // the vault: dropped too.
+    const cred = await vaultGet(CRED);
+    if (cred && cred.how === "token" && !isFineGrained(cred.access)) dropped = true;
+    if (!dropped) return;
+    await forget();
+    const why = "GitHub was unlinked: the old link could reach every repo you have. Sign in with GitHub again, or link a fine-grained token (github_pat_…).";
+    await setState("config", { error: why, errorAt: Date.now() });
+    await setState("bookmarks", { error: why, errorAt: Date.now() });
   }
 
   // A sign-in's answer from GitHub → what the vault keeps. The app's
@@ -600,6 +612,10 @@
   async function accessToken() {
     const cred = await vaultGet(CRED);
     if (!cred || !cred.access) throw new Error("No GitHub account linked — link one on the options page");
+    if (cred.how === "token" && !isFineGrained(cred.access)) {
+      await forget();
+      throw new Error(CLASSIC_REFUSED);
+    }
     if (cred.how !== "app" || !cred.expiresAt || Date.now() < cred.expiresAt - 5 * 60 * 1000) return { token: cred.access, how: cred.how };
     if (!refreshing) refreshing = refreshCred(cred).finally(() => (refreshing = null));
     return { token: await refreshing, how: "app" };
@@ -628,10 +644,20 @@
     return next.access;
   }
 
+  // Only fine-grained tokens (github_pat_…): a classic one (ghp_…) with
+  // the repo scope, or an old OAuth sign-in's (gho_…), can read, change and
+  // delete every repo the account has, so Vimscope doesn't keep one.
+  const FINE_GRAINED = /^github_pat_[A-Za-z0-9_]{20,}$/;
+  const CLASSIC_REFUSED =
+    "Vimscope only takes a fine-grained token (github_pat_…), not a classic one (ghp_…): a classic token can read, change and delete every repo you have. " +
+    "Make a fine-grained one with Only select repositories (your two backup repos) and Contents read and write — or Sign in with GitHub.";
+  const isFineGrained = (t) => FINE_GRAINED.test(String(t || ""));
+
   // A pasted token: checked, then kept.
   async function linkToken(raw) {
     const token = String(raw || "").trim();
     if (!token) throw new Error("Paste a token first");
+    if (!isFineGrained(token)) throw new Error(/^gh[opsu]_/.test(token) ? CLASSIC_REFUSED : "That doesn't look like a fine-grained GitHub token (github_pat_…)");
     const login = await whoAmI(token);
     await vaultSet(CRED, { how: "token", access: token });
     await chrome.storage.local.set({ [LOGIN_KEY]: login, [LINKED_BY_KEY]: "token" });
@@ -878,6 +904,7 @@
     APP_CLIENT_ID,
     APP_SLUG,
     NEVER_IN_FILE,
+    isFineGrained,
     PER_SITE_KEYS,
     appSlug,
     installUrl,

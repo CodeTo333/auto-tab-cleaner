@@ -149,7 +149,7 @@
       }
       opts[kind].repo = v;
       save(kind);
-      status(`gh-${kind}-status`, `The next backup goes to ${linkedAs ? linkedAs + "/" : ""}${v}${linkedBy === "app" ? " (make it on GitHub and give Vimscope access to it first — the buttons below)" : " (made if it isn't there yet and the token can)"}.`);
+      status(`gh-${kind}-status`, `The next backup goes to ${linkedAs ? linkedAs + "/" : ""}${v}${linkedBy === "app" ? " (make it on GitHub and give Vimscope access to it first — the buttons below)" : " (make it on GitHub first if it isn't there — the button below — and give the token access to it)"}.`);
     });
     $(`gh-${kind}-private`).addEventListener("change", () => {
       const wantPrivate = $(`gh-${kind}-private`).value === "private";
@@ -290,11 +290,11 @@
   // ---- Account ----
   function paintAccount() {
     $("gh-unlink").hidden = !linkedAs;
-    // Making and installing on repos is for the app; a token's reach is
-    // set when it's made.
-    for (const el of document.querySelectorAll(".gh-repo-setup")) el.style.display = linkedBy === "token" ? "none" : "";
+    // Making the repos on GitHub: either way. Giving the app access: only
+    // for the app (a token's repos are picked when it's made).
+    for (const el of document.querySelectorAll(".gh-install")) el.style.display = linkedBy === "token" ? "none" : "";
     $("gh-signin-area").hidden = !!linkedAs;
-    $("gh-token").placeholder = linkedAs ? "linked — paste a new token to replace it" : "ghp_… or github_pat_…";
+    $("gh-token").placeholder = linkedAs ? "linked — paste a new token to replace it" : "github_pat_… (fine-grained only)";
     status("gh-account-status", linkedAs ? `Signed in as ${linkedAs}${linkedBy === "token" ? " (with a token)" : linkedBy === "app" ? " (Vimscope's GitHub app)" : ""}` : "Not linked");
   }
 

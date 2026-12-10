@@ -1504,16 +1504,20 @@
     <p class="gh-or">or link with a personal access token:</p>
     <label class="row">
       <span>Token:</span>
-      <input type="password" id="gh-token" placeholder="ghp_… or github_pat_…" autocomplete="off" spellcheck="false" />
+      <input type="password" id="gh-token" placeholder="github_pat_… (fine-grained only)" autocomplete="off" spellcheck="false" />
       <button type="button" id="gh-link">Link</button>
     </label>
     <p class="hint">
-      Best: a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained
-      token</a> with <em>Only select repositories</em> (your two backup repos, made on GitHub first) and
-      <em>Contents</em> read and write — add <em>Administration</em> read and write only if you want Vimscope to make
-      the repos and change them between private and public itself. Pick an expiry; you paste a new one when it runs
-      out. A classic token with the <code>repo</code> scope also works, but it can read and change <em>every</em> repo
-      you have, so it isn't recommended.
+      Only a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained
+      token</a> (<code>github_pat_…</code>) works here. Make it with <em>Only select repositories</em> → your two backup
+      repos (make them on GitHub first: the <em>Make this repo on GitHub…</em> buttons below), and
+      <em>Repository permissions → Contents</em> read and write — nothing else. Pick an expiry; you paste a new one when it
+      runs out. If it ever leaked, only those two repos' files would be at risk.
+    </p>
+    <p class="warn">
+      Classic tokens (<code>ghp_…</code>) aren't accepted: one with the <code>repo</code> scope can read, change and
+      delete <em>every</em> repo you have, private ones included, so a leaked one would expose all of them. Don't give a
+      fine-grained token <em>All repositories</em> or <em>Administration</em> either — Administration can delete a repo.
     </p>
     <p class="hint">
       Either way, the token is kept where only Vimscope's background can read it (not where its scripts inside web
