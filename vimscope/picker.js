@@ -5557,8 +5557,15 @@ window.VimscopePicker = (function () {
     // Loaded and taking keys (see isReady() below).
     let ready = false;
 
-    container.addEventListener("keydown", handleKey);
-    cmdInputEl.addEventListener("keydown", handleCommandInputKey);
+    // Real key presses only (ctrl-bracket.js's VimscopeKeys). One wrapper
+    // per handler, so destroy() removes the very listener added here.
+    const realWrappers = new Map();
+    const real = (fn) => {
+      if (!realWrappers.has(fn)) realWrappers.set(fn, (event) => globalThis.VimscopeKeys?.isReal(event) !== false && fn(event));
+      return realWrappers.get(fn);
+    };
+    container.addEventListener("keydown", real(handleKey));
+    cmdInputEl.addEventListener("keydown", real(handleCommandInputKey));
     cmdInputEl.addEventListener("input", () => {
       if (cmdMode === "search") onSearchCmdInput();
     });
@@ -5604,8 +5611,8 @@ window.VimscopePicker = (function () {
         clearTimeout(pendingBulkDeleteConfirmTimer);
         clearTimeout(idleFillTimer);
         cleanupFontSizing();
-        container.removeEventListener("keydown", handleKey);
-        cmdInputEl.removeEventListener("keydown", handleCommandInputKey);
+        container.removeEventListener("keydown", real(handleKey));
+        cmdInputEl.removeEventListener("keydown", real(handleCommandInputKey));
       }
     };
   }
@@ -8928,9 +8935,16 @@ window.VimscopePicker = (function () {
       });
     }
 
-    container.addEventListener("keydown", handleKey);
-    searchInputEl.addEventListener("keydown", handleSearchInputKey);
-    folderNameInputEl.addEventListener("keydown", handleFolderNameKey);
+    // Real key presses only (ctrl-bracket.js's VimscopeKeys). One wrapper
+    // per handler, so destroy() removes the very listener added here.
+    const realWrappers = new Map();
+    const real = (fn) => {
+      if (!realWrappers.has(fn)) realWrappers.set(fn, (event) => globalThis.VimscopeKeys?.isReal(event) !== false && fn(event));
+      return realWrappers.get(fn);
+    };
+    container.addEventListener("keydown", real(handleKey));
+    searchInputEl.addEventListener("keydown", real(handleSearchInputKey));
+    folderNameInputEl.addEventListener("keydown", real(handleFolderNameKey));
     searchInputEl.addEventListener("input", onSearchInput);
     const cleanupLiveTabsRefresh = setUpLiveTabsRefresh(() => scheduleLiveRefresh(liveRefreshMs, true));
     // The tutor's marks changed (undo done: the junk tabs now want Ctrl+R):
@@ -8986,10 +9000,10 @@ window.VimscopePicker = (function () {
         cleanupFontSizing();
         cleanupLiveTabsRefresh();
         tutorGoalListeners.delete(onTutorMarks);
-        container.removeEventListener("keydown", handleKey);
-        searchInputEl.removeEventListener("keydown", handleSearchInputKey);
+        container.removeEventListener("keydown", real(handleKey));
+        searchInputEl.removeEventListener("keydown", real(handleSearchInputKey));
         searchInputEl.removeEventListener("input", onSearchInput);
-        folderNameInputEl.removeEventListener("keydown", handleFolderNameKey);
+        folderNameInputEl.removeEventListener("keydown", real(handleFolderNameKey));
       }
     };
   }

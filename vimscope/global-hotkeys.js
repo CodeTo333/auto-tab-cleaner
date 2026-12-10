@@ -440,6 +440,7 @@
     window.addEventListener(
       type,
       (event) => {
+        if (!globalThis.VimscopeKeys.isReal(event)) return; // a page's own made-up key
         if (pressedByVimscope()) return;
         if (tutorKey(event)) return;
         if (holdKey(event)) return;
@@ -454,6 +455,8 @@
   window.addEventListener(
     "keydown",
     (event) => {
+      // A key event a page made up (dispatchEvent) never works Vimscope.
+      if (!globalThis.VimscopeKeys.isReal(event)) return;
       tellTutor(event);
       if (tutorKey(event)) return;
       if (event.defaultPrevented) return;

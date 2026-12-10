@@ -377,6 +377,7 @@
   window.addEventListener(
     "keydown",
     (event) => {
+      if (!globalThis.VimscopeKeys.isReal(event)) return;
       keyDownCode = event.code;
       if (!event.repeat) keyTime++;
     },
@@ -385,6 +386,7 @@
   window.addEventListener(
     "keyup",
     (event) => {
+      if (!globalThis.VimscopeKeys.isReal(event)) return;
       if (event.code === keyDownCode) {
         keyDownCode = null;
         keyTime++;
@@ -1291,7 +1293,7 @@
     stickyHud();
   }
   function stickyKeyDown(event) {
-    if (!sticky) return;
+    if (!sticky || !globalThis.VimscopeKeys.isReal(event)) return;
     if (event.key === "Shift") {
       if (event.repeat) return;
       sticky.shiftFlipped = !stickyPaused() && !sticky.spec.copy;
@@ -1328,7 +1330,7 @@
   // Letting go of a Shift that was held for Shift + label picks: back to
   // how it was before it went down.
   function stickyKeyUp(event) {
-    if (!sticky) return;
+    if (!sticky || !globalThis.VimscopeKeys.isReal(event)) return;
     // Letting go of a key that moved the page with labels hidden while
     // moving: they come back now, not after waiting to see it's still.
     if (sticky.keyDown && (event.code || event.key) === sticky.keyDown) {

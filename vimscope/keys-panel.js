@@ -600,7 +600,7 @@
     shadow.append(style, toast);
     document.documentElement.append(host);
     let gone = false;
-    const onKey = (event) => takeSummaryKey(event);
+    const onKey = (event) => globalThis.VimscopeKeys.isReal(event) && takeSummaryKey(event);
     const remove = () => {
       if (gone) return;
       gone = true;

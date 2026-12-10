@@ -735,6 +735,8 @@
     // if somehow called with none (shouldn't happen, since the caller only
     // calls this after its own isOpen() check already passed).
     function handleKeydown(event) {
+      // A key a page made up (dispatchEvent) never works the picker.
+      if (!globalThis.VimscopeKeys.isReal(event)) return;
       picker?.handleGlobalKeydown(event);
     }
 
@@ -752,7 +754,8 @@
     function replay(keys) {
       for (const k of keys) {
         if (!isOpen()) return;
-        const ev = new KeyboardEvent("keydown", {
+        // Vimscope's own: marked, so handleKeydown takes it as real.
+        const ev = globalThis.VimscopeKeys.ownKey(new KeyboardEvent("keydown", {
           key: k.key,
           code: k.code,
           shiftKey: k.shiftKey,
@@ -762,7 +765,7 @@
           bubbles: true,
           cancelable: true,
           composed: true
-        });
+        }));
         handleKeydown(ev);
         if (ev.defaultPrevented) continue;
         let el = shadow.activeElement;

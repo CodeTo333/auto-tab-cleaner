@@ -792,3 +792,8 @@ Gone over at request, with these changes:
 - **Sign-in codes:** the code box now says to enter only a code Vimscope just showed you, never one someone sent you to "verify", and to check the app's name on GitHub's page.
 - **Good to know**, now on the options page too: backups aren't encrypted (anyone in your GitHub account, and GitHub, can read them); a repo's history keeps everything, and a repo that was ever public may have been copied; a settings file from someone else can't run code but can rebind your keys (the import warning says so too).
 
+## What websites can't see or do (2026-12-10)
+
+From a security and privacy check before release, at request:
+
+- **Fake key presses are ignored everywhere.** A website's scripts can make up key presses (`dispatchEvent`). They used to reach Vimscope like real ones, so a page could open tabs mode and close your tabs, or open bookmarks mode and delete bookmarks. Now only real key presses count (`event.isTrusted`). Vimscope's own made-up keys (the keys you typed while the picker was still opening, played into it once it's open) carry a private mark that pages can't see or copy (`VimscopeKeys` in ctrl-bracket.js), so they still work.
