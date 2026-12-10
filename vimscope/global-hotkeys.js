@@ -264,6 +264,9 @@
     }
     return false;
   }
+  // overlay.js's frame, the moment it's ready: the held keys now, not on
+  // the next tick, so they go in before any typed in the frame itself.
+  globalThis.__vimscopeHeld = Object.freeze({ flush: () => flushHeld() });
   // A key while holding: kept for the picker, and nothing else sees it.
   function holdKey(event) {
     if (!held || flushHeld()) return false;
@@ -352,12 +355,19 @@
   let tutorActedAt = 0;
   window.addEventListener("pointerdown", (event) => event.isTrusted && (tutorActedAt = Date.now()), true);
   function tellTutor(event) {
-    if (event.isTrusted) tutorActedAt = Date.now();
-    if (!event.isTrusted || ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(event.key) || !onTutorPage()) return;
-    const mods = [event.ctrlKey && "Ctrl", event.altKey && "Alt", event.metaKey && "Meta"].filter(Boolean);
-    const key = event.key === " " ? "Space" : event.key;
+    if (event.isTrusted) tellTutorKey(event);
+  }
+  // A real key press, as { key, ctrlKey, altKey, metaKey } — from this
+  // page, or from tabs or bookmarks mode's frame (overlay.js), where keys
+  // never reach the page itself.
+  function tellTutorKey(k) {
+    tutorActedAt = Date.now();
+    if (!k || typeof k.key !== "string" || ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(k.key) || !onTutorPage()) return;
+    const mods = [k.ctrlKey && "Ctrl", k.altKey && "Alt", k.metaKey && "Meta"].filter(Boolean);
+    const key = k.key === " " ? "Space" : k.key;
     window.postMessage({ type: "vimscope-tutor:key", key: mods.length ? `${mods.join("+")}+${key.length === 1 ? key.toUpperCase() : key}` : key }, location.origin);
   }
+  globalThis.__vimscopeTutor = Object.freeze({ on: () => onTutorPage(), tell: tellTutorKey });
   window.addEventListener("message", (event) => {
     if (event.source !== window || event.origin !== location.origin || !onTutorPage()) return;
     // A step set up: the course tabs it needs, and the one to be on. Only

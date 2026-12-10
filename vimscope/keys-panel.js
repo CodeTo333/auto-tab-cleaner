@@ -558,7 +558,9 @@
     const host = document.createElement("div");
     host.className = "vimscope-keys-summary";
     host.style.cssText = "all: initial; position: fixed; right: 12px; bottom: 12px; z-index: 2147483647;";
-    const shadow = host.attachShadow({ mode: "open" });
+    // Closed: on a website, the page's scripts can't read your settings
+    // here or click them.
+    const shadow = host.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
     style.textContent = SUMMARY_STYLE;
     const toast = document.createElement("div");
@@ -650,7 +652,9 @@
     host.style.cssText = `all: initial; position: ${fixed ? "fixed" : "absolute"}; inset: 0; z-index: ${
       fixed ? 2147483647 : 20
     }; border-radius: inherit;`;
-    const shadow = host.attachShadow({ mode: "open" });
+    // Closed: on a website, the page's scripts can't read your settings
+    // here or click them.
+    const shadow = host.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
     style.textContent = STYLE;
     const backdrop = document.createElement("div");

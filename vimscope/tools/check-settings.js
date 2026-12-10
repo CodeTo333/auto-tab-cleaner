@@ -22,7 +22,8 @@ const NOT_SETTINGS = new Set([
   "vimscopeAllWindowsToggleKey",
   "vimscopeBranding", // a $500 supporter's own branding: goes with the key, not settings
   "vimscopeSupporter", // the supporter key (has the buyer's email): never in a file
-  "vimscopeSupporterPrefs"
+  "vimscopeSupporterPrefs",
+  "vimscopePickerInPage" // the old, less private picker: only by hand, never from a file
 ]);
 
 const gs = read("github-sync.js");

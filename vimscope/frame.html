@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="color-scheme" content="light" />
+  <title>Vimscope</title>
+  <!-- Tabs mode, bookmarks mode and the vomnibar over a website, in a frame
+       of Vimscope's own (overlay.js puts it on the page; frame.js runs it).
+       The page can't see into it. -->
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      /* Must match the frame element's (overlay.js), or the browser paints
+         the frame solid white. */
+      color-scheme: light;
+    }
+    /* Nothing shows till overlay.js has asked for something. */
+    .backdrop { display: none; }
+    body.picker .backdrop { display: flex; }
+  </style>
+</head>
+<body>
+  <div class="backdrop">
+    <div class="card" tabindex="-1"></div>
+  </div>
+  <script src="picker-overlay-css.js"></script>
+  <script src="ctrl-bracket.js"></script><script src="custom-commands.js"></script>
+  <script src="picker-keymap.js"></script>
+  <script src="page-nav-keymap.js"></script>
+  <script src="settings-catalog.js"></script>
+  <script src="keys-panel.js"></script>
+  <script src="supporter.js"></script>
+  <script src="picker.js"></script>
+  <script src="vomnibar.js"></script>
+  <script src="frame.js"></script>
+</body>
+</html>

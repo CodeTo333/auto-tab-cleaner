@@ -190,6 +190,11 @@ chrome.tabs.onZoomChange.addListener((zoomChangeInfo) => {
       zoomFactor: zoomChangeInfo.newZoomFactor
     })
     .catch(() => {});
+  // On a website the picker is in a frame of Vimscope's own (frame.html),
+  // which tabs.sendMessage doesn't reach: told too, tagged with its tab.
+  chrome.runtime
+    .sendMessage({ type: "vimscope:zoom_changed", zoomFactor: zoomChangeInfo.newZoomFactor, vimscopeTabId: zoomChangeInfo.tabId })
+    .catch(() => {});
 });
 
 // Live tab-list refresh relay (picker.js's setUpLiveTabsRefresh(), tabs mode
@@ -1851,6 +1856,16 @@ async function handleMessage(message, sender) {
     // after that it's already sitting in the page and keeps responding).
     // Since this message is itself proof the content script is present and
     // running, there's nothing to inject — just message it directly.
+    // overlay.js: the picker's frame never came (a page that blocks it) —
+    // the picker in a window of its own instead.
+    case "vimscope:frame_failed": {
+      const o = message.open || {};
+      if (!sender.tab) return { ok: false };
+      const mode = ["tabs", "bookmarks", "bookmark-page"].includes(o.mode) ? o.mode : "tabs";
+      const page = o.bookmarkPage && typeof o.bookmarkPage.url === "string" ? { title: String(o.bookmarkPage.title || ""), url: o.bookmarkPage.url } : undefined;
+      await openPopupWindow(mode, sender.tab.windowId, !!o.startInSearch, !!o.startInInsert, page);
+      return { ok: true };
+    }
     case "vimscope:new_tab_search":
       await openNewTabSearch(sender && sender.tab, NEW_TAB_QUERY[message.kind] ? message.kind : "goto");
       return { ok: true };
@@ -3748,7 +3763,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "settings-catalog.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "download-list.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "page-sections.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["ctrl-bracket.js", "custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "picker-overlay-css.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "settings-catalog.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "download-list.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "page-sections.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage, initial: await initialPromise };
   try {
     await chrome.tabs.sendMessage(tabId, message);

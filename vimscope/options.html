@@ -495,6 +495,41 @@
     skips to how it ends). Turn it off if a site looks wrong with it.
   </p>
 
+  <label>
+    <input type="checkbox" id="picker-in-page" />
+    <span>Draw tabs mode, bookmarks mode and the vomnibar into the website itself (the old way — less private)</span>
+  </label>
+  <p class="hint">
+    Off by default, and best left off. On a website, these normally open in a frame of Vimscope's own over the
+    page: the website can't see into it or hear what you type there. On, they're drawn into the website's own page,
+    as Vimscope used to. They look and work the same either way; the old way can open a little faster the first time
+    on a page.
+  </p>
+  <p class="warn" id="picker-in-page-warn">
+    <strong>What a website can do with the old way on</strong>, on any page where you open them:
+  </p>
+  <ul class="hint">
+    <li>
+      <strong>Read everything they show:</strong> the address and title of every tab you have open (in every window),
+      your bookmarks and folders, your history in the vomnibar, and the text tabs mode shows from your other tabs.
+    </li>
+    <li><strong>See what you type</strong> into their search and command bars.</li>
+    <li>
+      <strong>Tell that you use Vimscope, and check which sites you've been to:</strong> once it has seen the
+      address Vimscope loads site icons from, it can ask that address for any site's icon, which only comes back for
+      sites in your history. That works till you restart the browser.
+    </li>
+    <li>
+      A website's own scripts are all it takes — an ad, an analytics script, or a site that's been hacked can do this
+      too.
+    </li>
+  </ul>
+  <p class="hint">
+    Still true either way: a website can't press keys or click in Vimscope for you (made-up key presses and clicks
+    are ignored), and Vimscope's own pages (this one, its new-tab page) are never affected. This setting is never
+    saved in a settings file, a config or the GitHub backup, so a file from someone else can't turn it on.
+  </p>
+
   <label class="row">
     <span>Opening tabs / bookmarks mode:</span>
     <select id="first-draw">
@@ -1840,6 +1875,7 @@
        manifest puts on web pages, which can't reach extension pages. -->
   <script src="custom-commands.js"></script>
   <script src="picker.js"></script>
+  <script src="picker-overlay-css.js"></script>
   <script src="overlay.js"></script>
   <script src="site-match.js"></script>
   <script src="settings-catalog.js"></script>

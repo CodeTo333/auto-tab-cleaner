@@ -350,13 +350,18 @@ window.VimscopePicker = (function () {
     const local = ["localhost", "127.0.0.1", "[::1]"];
     // Only while you're on a page of this computer's too: from a website,
     // an image from localhost is something Brave asks you to allow.
-    if (u.protocol !== "http:" || !local.includes(u.hostname) || !local.includes(location.hostname)) return "";
+    if (u.protocol !== "http:" || !local.includes(u.hostname) || !local.includes(pageHost())) return "";
     const dir = u.pathname.replace(/[^/]*$/, "");
     if (u.pathname.endsWith("/vimscope-watch.html")) return u.origin + dir + "icons/watch.svg";
     if (!u.pathname.endsWith("/t.html")) return "";
     const p = u.searchParams.get("p") || "";
     const name = /^junk\d$/.test(p) ? "junk" : /^lock[AB]$/.test(p) ? "lock" : p;
     return TUTOR_ICON.test(name) ? u.origin + dir + "icons/" + name + ".svg" : "";
+  }
+  // The page the picker's over: in frame.html (on a website) that's the
+  // page's host, not the frame's own (frame.js sets it).
+  function pageHost() {
+    return globalThis.__vimscopePageHost ?? location.hostname;
   }
   function faviconUrlFor(url) {
     return tutorIconFor(url) || savedFaviconFor(url);
@@ -375,7 +380,7 @@ window.VimscopePicker = (function () {
     let own = tab.favIconUrl || "";
     // An icon served from this computer (a localhost page's, the tutor's)
     // isn't asked for from a website: Brave would ask you to allow it.
-    if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(own) && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) own = "";
+    if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(own) && !["localhost", "127.0.0.1", "[::1]"].includes(pageHost())) own = "";
     return own && !blockedFavicons.has(own) ? own : faviconUrlFor(tab.url);
   }
 
@@ -659,6 +664,9 @@ window.VimscopePicker = (function () {
       if (gate) gate.add(zoomAnswer);
     }
     function onMessage(message) {
+      // Sent to Vimscope's own pages too, tagged with the tab: only the
+      // picker in that tab's frame (frame.js's __vimscopeTabId) takes it.
+      if (message && message.vimscopeTabId != null && message.vimscopeTabId !== globalThis.__vimscopeTabId) return;
       if (message && message.type === "vimscope:zoom_changed") {
         const z = message.zoomFactor;
         zoomFactor = Number.isFinite(z) && z > 0 ? z : 1;
@@ -1556,7 +1564,9 @@ window.VimscopePicker = (function () {
       a.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        onClick();
+        // Real clicks only (with the picker drawn into a website, the
+        // website could click it otherwise).
+        if (event.isTrusted) onClick();
       });
       return a;
     };
@@ -4899,7 +4909,9 @@ window.VimscopePicker = (function () {
         button.tabIndex = -1;
         button.textContent = label;
         button.addEventListener("mousedown", (event) => event.preventDefault());
-        button.addEventListener("click", () => resolveSaveDialog(action));
+        // Real clicks only (with the picker drawn into a website, the
+        // website could press Save or Discard otherwise).
+        button.addEventListener("click", (event) => event.isTrusted && resolveSaveDialog(action));
         button.addEventListener("mouseenter", () => {
           saveDialog.index = i;
           paintSaveDialog();
@@ -5939,6 +5951,8 @@ window.VimscopePicker = (function () {
     // rebuild every keystroke) — event delegation on the one panel element,
     // which survives across renderSuggestions()'s setHTML calls.
     suggestionsPanelEl.addEventListener("click", (event) => {
+      // Real clicks only (see the save dialog's buttons).
+      if (!event.isTrusted) return;
       const row = event.target.closest(".row");
       if (!row) return;
       suggestionCursor = Number(row.dataset.suggestionIndex);
