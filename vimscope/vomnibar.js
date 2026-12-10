@@ -225,7 +225,7 @@
       row.append(kind, title, url);
       row.addEventListener("mousedown", (event) => event.preventDefault());
       row.addEventListener("click", (event) => {
-        // Real clicks only (drawn into a website, the website could click it).
+        // Real clicks only (a made-up click never opens anything).
         if (!event.isTrusted) return;
         state.cursor = i;
         activate(false);
@@ -291,26 +291,16 @@
 
   // On a website it shows history, bookmarks and tabs — so it opens in
   // Vimscope's own frame (overlay.js's VimscopeFrame), where the page
-  // can't see it, unless the old way is on (vimscopePickerInPage): then
-  // it's drawn into the page, as before. Keys that reach the page while
-  // the frame's one is open (the page took focus) go on to the frame. On
-  // Vimscope's own pages, and inside the frame, it's always this one.
+  // can't see it; this is just the way in from page-nav.js. Keys that
+  // reach the page while it's open (the page took focus) go on to the
+  // frame. On Vimscope's own pages, and inside the frame, it's this one.
   const frame = location.protocol !== "chrome-extension:" ? globalThis.VimscopeFrame : null;
-  if (!frame) {
-    globalThis.VimscopeVomnibar = { open, isOpen, close, handleKey };
-  } else {
-    globalThis.VimscopeVomnibar = {
-      open(opts = {}) {
-        if (!frame.inUse()) {
-          if (frame.isOpen("vomnibar")) frame.close();
-          return open(opts);
-        }
-        if (isOpen()) close();
-        frame.show("vomnibar", { opts });
-      },
-      isOpen: () => frame.isOpen("vomnibar") || isOpen(),
-      close: () => (frame.isOpen("vomnibar") ? frame.close() : close()),
-      handleKey: (event) => (frame.isOpen("vomnibar") ? frame.forwardKey(event) : handleKey(event))
-    };
-  }
+  globalThis.VimscopeVomnibar = frame
+    ? {
+        open: (opts = {}) => frame.show("vomnibar", { opts }),
+        isOpen: () => frame.isOpen("vomnibar"),
+        close: () => frame.isOpen("vomnibar") && frame.close(),
+        handleKey: (event) => frame.forwardKey(event)
+      }
+    : { open, isOpen, close, handleKey };
 })();

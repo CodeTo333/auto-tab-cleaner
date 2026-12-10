@@ -183,6 +183,10 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
 // Fails silently (.catch) when nothing's listening in that tab, which is the
 // common case (the overlay isn't even injected there, or a picker isn't
 // currently open) — not an error, just nothing to relay to right now.
+// A removed setting (2026-12-10: an opt-in to draw the picker into
+// websites, which let them read it): any value left from trying it, gone.
+chrome.storage.local.remove("vimscopePickerInPage").catch(() => {});
+
 chrome.tabs.onZoomChange.addListener((zoomChangeInfo) => {
   chrome.tabs
     .sendMessage(zoomChangeInfo.tabId, {

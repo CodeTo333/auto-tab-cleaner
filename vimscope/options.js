@@ -654,27 +654,6 @@ for (const [id, key] of [
 const skipTransitionsBox = document.getElementById("skip-page-transitions");
 chrome.storage.local.get("vimscopeSkipPageTransitions").then((r) => (skipTransitionsBox.checked = r.vimscopeSkipPageTransitions === true));
 skipTransitionsBox.addEventListener("change", () => chrome.storage.local.set({ vimscopeSkipPageTransitions: skipTransitionsBox.checked }));
-// The old way (overlay.js's vimscopePickerInPage): turning it on asks first.
-const inPageBox = document.getElementById("picker-in-page");
-chrome.storage.local.get("vimscopePickerInPage").then((r) => (inPageBox.checked = r.vimscopePickerInPage === true));
-inPageBox.addEventListener("change", () => {
-  if (
-    inPageBox.checked &&
-    !confirm(
-      "Draw tabs mode, bookmarks mode and the vomnibar into websites (the old way)?\n\n" +
-        "Any website where you open them can then read your open tabs, bookmarks and history, see what you type in " +
-        "them, tell that you use Vimscope, and check which sites you've been to.\n\n" +
-        "Off (the default) keeps all of that hidden from websites."
-    )
-  ) {
-    inPageBox.checked = false;
-    return;
-  }
-  chrome.storage.local.set({ vimscopePickerInPage: inPageBox.checked });
-});
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.vimscopePickerInPage) inPageBox.checked = changes.vimscopePickerInPage.newValue === true;
-});
 const firstDrawSelect = document.getElementById("first-draw");
 chrome.storage.local.get("vimscopePickerFirstDraw").then((r) => {
   firstDrawSelect.value = r.vimscopePickerFirstDraw === "together" ? "together" : "fast";

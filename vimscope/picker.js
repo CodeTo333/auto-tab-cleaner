@@ -1564,8 +1564,7 @@ window.VimscopePicker = (function () {
       a.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        // Real clicks only (with the picker drawn into a website, the
-        // website could click it otherwise).
+        // Real clicks only (a made-up click never works the picker).
         if (event.isTrusted) onClick();
       });
       return a;
@@ -4909,8 +4908,7 @@ window.VimscopePicker = (function () {
         button.tabIndex = -1;
         button.textContent = label;
         button.addEventListener("mousedown", (event) => event.preventDefault());
-        // Real clicks only (with the picker drawn into a website, the
-        // website could press Save or Discard otherwise).
+        // Real clicks only (a made-up click never presses Save or Discard).
         button.addEventListener("click", (event) => event.isTrusted && resolveSaveDialog(action));
         button.addEventListener("mouseenter", () => {
           saveDialog.index = i;

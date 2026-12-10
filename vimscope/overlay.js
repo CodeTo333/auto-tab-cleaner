@@ -584,62 +584,52 @@
     };
   }
 
-  // The old way, by choice (options page: vimscopePickerInPage, off by
-  // default, with its privacy cost spelled out there): the box drawn into
-  // the website itself, as before the frame — the page can then read
-  // what it shows. Read as the page loads, and kept up to date.
-  const IN_PAGE_KEY = "vimscopePickerInPage";
+  // On a website: always the frame (frameHost() above). The in-page box
+  // (build()) is only for Vimscope's own pages, which websites can't
+  // reach. (An opt-in setting to draw the box into websites, as before
+  // the frame, was tried and removed: the website could then read
+  // everything it shows.)
   const onWebsite = location.protocol !== "chrome-extension:";
-  let inPage = false;
   if (onWebsite) {
-    try {
-      chrome.storage.local.get(IN_PAGE_KEY).then((r) => (inPage = r[IN_PAGE_KEY] === true), () => {});
-      chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === "local" && changes[IN_PAGE_KEY]) inPage = changes[IN_PAGE_KEY].newValue === true;
-      });
-    } catch (err) {}
-  }
-  const frame = onWebsite ? frameHost() : null;
-  // vomnibar.js (loaded after this) opens in the same frame, or in the
-  // page with the old way on.
-  if (frame) globalThis.VimscopeFrame = Object.freeze({ ...frame, inUse: () => !inPage });
-
-  // The in-page box: built on first open, not at load. This script runs
-  // in every tab (the content_scripts entry), and most tabs never open the
-  // picker — no reason for each of them to carry a hidden shadow-DOM host
-  // and its stylesheet around. On Vimscope's own pages it's always this;
-  // on a website only with the old way on.
-  let overlay = null;
-  // Which one is open now: the frame, the box, or neither.
-  const openOne = () => (frame && frame.isOpen("picker") ? "frame" : overlay && overlay.isOpen() ? "box" : null);
-  window.__vimscopeOverlay = {
-    toggle(mode, windowId, startInSearch, startInInsert, bookmarkPage, initial) {
-      const want = frame && !inPage ? "frame" : "box";
-      // The setting changed while one was open: that one closes first.
-      const now = openOne();
-      if (now && now !== want) now === "frame" ? frame.close() : overlay.close();
-      if (want === "box") {
+    const frame = frameHost();
+    // vomnibar.js (loaded after this) opens in the same frame.
+    globalThis.VimscopeFrame = Object.freeze(frame);
+    window.__vimscopeOverlay = {
+      toggle(mode, windowId, startInSearch, startInInsert, bookmarkPage, initial) {
+        if (frame.isOpen("picker") && frame.mode() === mode) return frame.close();
+        frame.show("picker", {
+          mode,
+          windowId,
+          startInSearch,
+          startInInsert,
+          bookmarkPage,
+          initial,
+          pageHost: location.hostname,
+          tutor: !!globalThis.__vimscopeTutor?.on()
+        });
+      },
+      isOpen: () => frame.isOpen("picker"),
+      isReady: () => frame.isOpen("picker") && frame.isReady(),
+      replay: (keys) => frame.replay(keys),
+      focus: () => frame.focus(),
+      handleKeydown: (event) => frame.forwardKey(event)
+    };
+  } else {
+    // Built on first open, not at load. Same interface either way;
+    // isOpen()/focus()/handleKeydown() are no-ops until the first toggle().
+    let overlay = null;
+    window.__vimscopeOverlay = {
+      toggle(...args) {
         if (!overlay) overlay = build();
-        return overlay.toggle(mode, windowId, startInSearch, startInInsert, bookmarkPage, initial);
-      }
-      if (frame.isOpen("picker") && frame.mode() === mode) return frame.close();
-      frame.show("picker", {
-        mode,
-        windowId,
-        startInSearch,
-        startInInsert,
-        bookmarkPage,
-        initial,
-        pageHost: location.hostname,
-        tutor: !!globalThis.__vimscopeTutor?.on()
-      });
-    },
-    isOpen: () => !!openOne(),
-    isReady: () => (openOne() === "frame" ? frame.isReady() : !!overlay && overlay.isReady()),
-    replay: (keys) => (openOne() === "frame" ? frame.replay(keys) : overlay?.replay(keys)),
-    focus: () => (openOne() === "frame" ? frame.focus() : overlay?.focus()),
-    handleKeydown: (event) => (openOne() === "frame" ? frame.forwardKey(event) : overlay?.handleKeydown(event))
-  };
+        overlay.toggle(...args);
+      },
+      isOpen: () => !!overlay && overlay.isOpen(),
+      isReady: () => !!overlay && overlay.isReady(),
+      replay: (keys) => overlay?.replay(keys),
+      focus: () => overlay?.focus(),
+      handleKeydown: (event) => overlay?.handleKeydown(event)
+    };
+  }
 
   // On Vimscope's own new-tab page (blank.html) this runs as an extension
   // page, which the background can't reach with tabs.sendMessage — it

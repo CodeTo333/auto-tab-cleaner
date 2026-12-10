@@ -1,8 +1,7 @@
 // Tabs mode and bookmarks mode as a box over the page: the styles, shared
-// by overlay.js (the in-page box: Vimscope's own pages, and websites with
-// the old way on) and frame.html (the frame on websites). A script, not a
-// .css file, so the in-page box has them at once on any website: a
-// website can't load a file of Vimscope's (it isn't web-accessible).
+// by overlay.js (the in-page box, on Vimscope's own pages) and frame.html
+// (the frame on websites). A script, so both have them at once, with
+// nothing to load.
 globalThis.VimscopeOverlayCSS = `
 :host { all: initial; }
 .backdrop {

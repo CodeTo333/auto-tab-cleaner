@@ -110,9 +110,6 @@
   // can't put a key in.
   const NEVER_IN_FILE = new Set([
     "vimscopeSupporter", "vimscopeSupporterPrefs", "vimscopeBranding",
-    // The old, less private picker (options page): only ever turned on by
-    // hand, past its warning — never by a file someone sent you.
-    "vimscopePickerInPage",
     TOKEN_KEY, LOGIN_KEY, LINKED_BY_KEY, CLIENT_ID_KEY, APP_SLUG_KEY, STATE_KEY
   ]);
   // The settings that name sites (which sites you use): left out of the
