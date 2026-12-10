@@ -424,8 +424,12 @@
   const API = "https://api.github.com";
 
   async function gh(token, method, path, body, raw = false) {
+    // no-store: GitHub's answers say they can be cached for 60 s, and a
+    // cached branch tip (from a backup a moment ago) would make the next
+    // commit's parent stale ("Update is not a fast forward").
     const res = await fetch(API + path, {
       method,
+      cache: "no-store",
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
@@ -519,7 +523,18 @@
   }
 
   // One commit with every file. → "committed" | "unchanged".
+  // The branch moved between reading it and updating it (another
+  // backup — say Vimscope in another browser): read it again and retry.
   async function commitFiles(token, repo, files, message) {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await commitOnce(token, repo, files, message);
+      } catch (e) {
+        if (tries >= 2 || e.status !== 422 || !/fast.forward/i.test(e.message)) throw e;
+      }
+    }
+  }
+  async function commitOnce(token, repo, files, message) {
     const full = repo.full_name;
     const branch = repo.default_branch || "main";
     let ref = null;
