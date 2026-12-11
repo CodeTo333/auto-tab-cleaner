@@ -420,6 +420,13 @@
     }
 
     function show(kind, payload) {
+      // A sandboxed page (CSP "sandbox", as raw.githubusercontent.com) has
+      // no origin of its own, and the frame never connects there: straight
+      // to the popup window rather than after FRAME_CONNECT_MS.
+      if (self.origin === "null") {
+        if (kind === "picker") chrome.runtime.sendMessage({ type: "vimscope:frame_failed", open: { kind, ...payload } }).catch(() => {});
+        return;
+      }
       make();
       if (!shown) {
         let el = document.activeElement;

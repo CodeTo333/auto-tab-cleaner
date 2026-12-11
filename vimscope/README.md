@@ -697,6 +697,17 @@ Things to check before building it:
 
 Still out of reach: text inside **iframes** (embedded pages, as some comment sections and docs sites use) and inside **closed** shadow roots. Ctrl+F finds both. On a test page with one of each case, `s` went from 15 matches to 35 (Ctrl+F: 40, the other 5 in an iframe). On a 15,000-comment page, opening the bar and typing are about as fast as before.
 
+## Later: the old way back, only for sandboxed pages — and only if it's safe
+
+On sandboxed pages (CSP `sandbox`, as GitHub's raw file pages at `raw.githubusercontent.com`), Vimscope's frame can't work: the sandbox applies to every frame inside the page, so the frame is cut off from Vimscope. Tabs mode and bookmarks mode open in a separate popup window there instead. Maybe bring back the old way (drawn in the page, removed for good everywhere else; kept in history at commit `cb82837`) **for sandboxed pages only**, so they open in the page as usual.
+
+**Only do this if it's safe and secure.** The old way was removed because the page's scripts could read everything it showed: every tab's title and address, bookmarks, history. Questions to answer first:
+- **Can the page run any script?** A sandbox without `allow-scripts` (as GitHub raw's) runs none, so nothing on the page could read Vimscope's text. A sandbox *with* `allow-scripts` can, so the old way must not be used there. Vimscope would need a reliable way to tell the two apart from inside the page (`self.origin === "null"` only says the page is sandboxed, not whether scripts run), and an unclear case must fall back to the popup window.
+- **The website's process.** Drawn in the page, Vimscope's text sits in the website's process, where a page that broke out of Chrome's sandbox could read it. This matters less with no scripts running, but it's still weaker than a frame.
+- **Keys.** What's typed into tabs mode must stay hidden from the page, as with the find bar.
+
+If any of these can't be settled, keep the popup window.
+
 ## To fix: bookmarks mode opens a little slower than tabs mode
 
 There's a small delay when opening bookmarks mode compared to tabs mode: tabs mode comes up straight away, bookmarks mode a beat later. Someone in the future should look into fixing this, as it's pissing me (Kotu) off. It is pissing Kotu off, please fix. (Not measured yet; the first step is timing both from the key press to the picker taking keys, as for the frame below in "What websites can't see or do", then finding what bookmarks mode waits on before it draws.)
@@ -822,6 +833,8 @@ Gone over at request, with these changes:
 ## Frames by default (2026-12-10)
 
 **Anything Vimscope shows on a website goes in a frame of its own, unless there's a good reason not to.** A frame is a Vimscope page (another origin) laid over the website: the page's scripts can't read or measure what's in it, its keys never reach the page, and Chrome keeps it in Vimscope's process, not the website's. Drawn into the page itself, even in a closed shadow root, Vimscope's text sits in the website's own process, where the website can still learn something about it (its size, when it's there), and where a website that breaks out of Chrome's sandbox could read it all. So new UI on websites starts as a frame (frame.html for tabs mode, bookmarks mode and the vomnibar, which take the keyboard; ui.html for what doesn't), and something drawn in the page has to have a reason, written down where it's done. Reasons that count: it has to move with the page in the same frame as it scrolls (a frame lags a frame or more behind), or it shows nothing that isn't the page's own. Link hint labels are the example: they stay on the page by default, in a closed container, so they scroll with it; a setting puts them in the frame instead (below). On a page that won't let a frame load, Vimscope falls back to drawing in the page (closed shadow roots), or a window of its own for the picker.
+
+Which pages those are (tested 2026-12-11): **not** pages whose security policy blocks frames (`frame-src 'none'`, `child-src 'none'`, `default-src 'self'`): Chrome doesn't apply a page's policy to an extension's own frames, so Vimscope's load there as usual. It's **sandboxed pages** — a policy of plain `sandbox`, which gives the page no origin of its own (`self.origin` is `"null"`), as GitHub's raw file pages (`raw.githubusercontent.com`) do. There the frame never connects. Vimscope spots such a page straight away: the HUD, toast and lists are drawn in the page from the first message (it used to wait 4 seconds for the frame, and lost whatever was shown meanwhile), and tabs mode and bookmarks mode open in their own window at once (they used to wait 4 seconds too). The vomnibar (`O`, `B`, `T`…) doesn't open on those pages.
 
 ## What websites can't see or do (2026-12-10)
 

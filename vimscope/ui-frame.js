@@ -27,7 +27,9 @@
   let port = null;
   let token = "";
   let queue = [];
-  let failed = false;
+  // A sandboxed page (no origin of its own) never lets the frame connect:
+  // drawn in the page from the start, so nothing waits CONNECT_MS or is lost.
+  let failed = self.origin === "null";
   let connectTimer = null;
   let layout = { shown: false, interactive: "none", rects: [] };
   // id → { callbacks, closed, onFallback, fallback }; callbacks.onGone():
