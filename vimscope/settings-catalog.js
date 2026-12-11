@@ -136,6 +136,7 @@
     })),
     { id: "insertSuggestionsOpen", type: "bool", key: "vimscopeInsertSuggestionsOpen", def: false, label: "Show history & bookmark suggestions as soon as the insert field opens" },
     { id: "tabsRegexNarrow", type: "bool", key: "vimscopeTabsRegexNarrow", def: false, label: "> regex search shows only the matches" },
+    { id: "tabsQuitCommands", type: "bool", key: "vimscopeTabsQuitCommands", def: true, label: ":q and :wq close tabs mode (nothing is saved: there's nothing to save)" },
     { id: "bulkCloseThreshold", type: "number", key: "vimscopeBulkCloseConfirmThreshold", def: 10, min: 1, max: 100000, label: "Confirm before D closes this many tabs or more" },
     { id: "deleteNoticeTabs", type: "bool", key: "vimscopeDeleteNoticeTabs", def: true, label: "Closing or cutting tabs: say how many, under the strip's title and URL" },
     { id: "deleteFlashTabs", type: "bool", key: "vimscopeDeleteFlashTabs", def: false, label: "Closing or cutting tabs: flash the list red" },

@@ -1156,6 +1156,15 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (ELEMENTS_PREVIEWS_KEY in changes) elementsPreviews.checked = changes[ELEMENTS_PREVIEWS_KEY].newValue !== false;
 });
 
+const TABS_QUIT_KEY = "vimscopeTabsQuitCommands";
+const tabsQuitCheckbox = document.getElementById("tabs-quit-commands");
+chrome.storage.local.get(TABS_QUIT_KEY).then((result) => {
+  tabsQuitCheckbox.checked = result[TABS_QUIT_KEY] !== false;
+});
+tabsQuitCheckbox.addEventListener("change", () => {
+  chrome.storage.local.set({ [TABS_QUIT_KEY]: tabsQuitCheckbox.checked });
+});
+
 const TABS_REGEX_NARROW_KEY = "vimscopeTabsRegexNarrow";
 const tabsRegexNarrowCheckbox = document.getElementById("tabs-regex-narrow");
 chrome.storage.local.get(TABS_REGEX_NARROW_KEY).then((result) => {

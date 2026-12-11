@@ -123,6 +123,9 @@ window.VimscopePicker = (function () {
   const DEFAULT_BOOKMARKS_SEARCH_SCOPE = "recursive";
   const BOOKMARKS_REGEX_NARROW_KEY = "vimscopeBookmarksRegexNarrow";
   const TABS_REGEX_NARROW_KEY = "vimscopeTabsRegexNarrow";
+  // :q / :wq (and :q!, :x) in tabs mode's : line close it, as in bookmarks
+  // mode. Nothing's saved: tabs mode has nothing to save.
+  const TABS_QUIT_KEY = "vimscopeTabsQuitCommands";
   // Whether the right-hand preview pane shows a nested search match's
   // folder path (flatPathOf breadcrumb) above its url/children preview —
   // default on. Off just skips prepending pathHtml in
@@ -5760,6 +5763,15 @@ window.VimscopePicker = (function () {
     gate.read(TABS_REGEX_NARROW_KEY).then((result) => {
       regexNarrow = result[TABS_REGEX_NARROW_KEY] === true;
     });
+    // :q / :wq close tabs mode (on by default; the options page or :set).
+    const TABS_QUIT_COMMANDS = ["q", "q!", "wq", "x"];
+    // For the : line's Tab completion; filled once the setting's read.
+    const tabsExCommands = [];
+    let tabsQuit = true;
+    gate.read(TABS_QUIT_KEY).then((result) => {
+      tabsQuit = result[TABS_QUIT_KEY] !== false;
+      if (tabsQuit) tabsExCommands.push({ name: "q", detail: "close tabs mode" }, { name: "wq", detail: "close tabs mode (there's nothing to save)" });
+    });
     let pageTexts = null;
     let pageTextsUnread = 0;
     let superHits = new Map();
@@ -7321,6 +7333,7 @@ window.VimscopePicker = (function () {
           input: folderNameInputEl,
           anchor: folderNameBarEl,
           getCommands: () => customCommands,
+          extra: tabsExCommands,
           isActive: () => folderNameIsCommandLine
         });
       }
@@ -7336,6 +7349,10 @@ window.VimscopePicker = (function () {
     }
 
     function runCommandLine(line, confirmed = false) {
+      if (tabsQuit && TABS_QUIT_COMMANDS.includes(line.trim())) {
+        finalizeAndClose();
+        return;
+      }
       statusEl.textContent = "Vimscope — running :" + line + "…";
       // The selection, for reload / hard-reload / load with no tab numbers.
       const selectedTabIds = selectedIds.size ? [...selectedIds] : undefined;

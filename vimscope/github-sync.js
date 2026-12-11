@@ -83,7 +83,7 @@
     "vimscopeOpenMode", "vimscopeOpenModeFallback", "vimscopeOpenModeFallbackThreshold",
     "vimscopeUndoRestoreMode", "vimscopeUndoRestoreFallback", "vimscopeUndoRestoreFallbackThreshold", "vimscopeUndoCap",
     "vimscopeTabHistoryLimit", "vimscopeStartFolderId", "vimscopeSessionBookmarkLocation", "vimscopeSessionBookmarkAskName",
-    "vimscopeNameFolderWindows", "vimscopeBookmarkTabsMode", "vimscopeBookmarksSearchScope", "vimscopeBookmarksRegexNarrow", "vimscopeTabsRegexNarrow", "vimscopeMarksScope", "vimscopeElementSearchSeconds", "vimscopeQuickBookmark", "vimscopeDownloadAsk",
+    "vimscopeNameFolderWindows", "vimscopeBookmarkTabsMode", "vimscopeBookmarksSearchScope", "vimscopeBookmarksRegexNarrow", "vimscopeTabsRegexNarrow", "vimscopeTabsQuitCommands", "vimscopeMarksScope", "vimscopeElementSearchSeconds", "vimscopeQuickBookmark", "vimscopeDownloadAsk",
     "vimscopeMarksDefaultSort", "vimscopeMarksLineNumbers", "vimscopeMarksDefaultDock", "vimscopeMarksRememberDock", "vimscopeStampDefaultColor", "vimscopeStampsView", "vimscopeStampLabelColors", "vimscopeStampSectionEndNote", "vimscopeStampSectionEndPause", "vimscopeTimelineMoves", "vimscopeSlowLoad", "vimscopeEscapeAlwaysLeaves", "vimscopeDimUnloadedIcons", "vimscopeUnloadedTag", "vimscopeDimUnloadedTitles", "vimscopeSlowLoadEvery", "vimscopeSlowLoadMaxCpu", "vimscopeSlowLoadMinFreeMem", "vimscopeStampGridLayers", "vimscopeBookmarksPreviewPath",
     "vimscopeBookmarksConfirmUnsaved", "vimscopeFoldersOnlyPreviewBookmarks",
     "vimscopeBulkOpenConfirmThreshold", "vimscopeBulkDeleteConfirmThreshold", "vimscopeDeleteNoticeBookmarks", "vimscopeDeleteFlashBookmarks", "vimscopeDeleteNoticeTabs", "vimscopeDeleteFlashTabs", "vimscopeDeleteFlashStyle", "vimscopeBulkCloseConfirmThreshold",
