@@ -2056,6 +2056,40 @@
   let commandCompleter = null;
   let promptIsCommandLine = false;
   let promptAllowEmpty = false;
+  let findShadow = null;
+
+  // What you type in the bar stays out of the page's reach, as with
+  // Vimium's bar: its shadow root is closed (the page can't read the
+  // field), keydown/keyup/keypress are held back by global-hotkeys.js, and
+  // the field's own events (input, paste, composition…) bubble out of a
+  // shadow root to the page — so on the way down, at window (listened to
+  // here at document_start, ahead of any page listener there), they're
+  // stopped, and an input/change goes on to the field alone, as a copy
+  // that doesn't leave the shadow root (composed: false) — for the bar's
+  // own listeners and the : line's dropdown.
+  const FIND_FIELD_EVENTS = ["beforeinput", "input", "textInput", "change", "select", "selectionchange",
+    "compositionstart", "compositionupdate", "compositionend", "paste", "copy", "cut"];
+  for (const type of FIND_FIELD_EVENTS) {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (!findHost || !event.isTrusted) return;
+        // selectionchange comes from document, not the field: while the
+        // field has focus it would only tell the page how many keys went in.
+        const fromBar = event.target === findHost || (type === "selectionchange" && findBarOpen && document.activeElement === findHost);
+        if (!fromBar) return;
+        event.stopImmediatePropagation();
+        if (type === "input" || type === "change") {
+          const copy =
+            type === "input"
+              ? new InputEvent("input", { bubbles: true, composed: false, data: event.data, inputType: event.inputType, isComposing: event.isComposing })
+              : new Event("change", { bubbles: true, composed: false });
+          findInput.dispatchEvent(copy);
+        }
+      },
+      true
+    );
+  }
   let find = null; // { query, ranges, index }
 
   function highlightsSupported() {
@@ -2081,7 +2115,8 @@
     findHost.style.left = "12px";
     findHost.style.bottom = "12px";
     findHost.style.zIndex = "2147483647";
-    const shadow = findHost.attachShadow({ mode: "open" });
+    const shadow = findHost.attachShadow({ mode: "closed" });
+    findShadow = shadow;
     const style = document.createElement("style");
     style.textContent = `
       .bar {
@@ -2437,7 +2472,7 @@
     if (event.key === "Enter" || event.key === "Escape") {
       event.preventDefault();
       closeFindBar(event.key === "Enter");
-    } else if (findHost.shadowRoot.activeElement !== findInput) {
+    } else if (findShadow.activeElement !== findInput) {
       findInput.focus();
     }
   }
