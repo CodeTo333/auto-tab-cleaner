@@ -424,19 +424,24 @@
 
   // A short note over the page — page-nav.js's "section ended".
   let toastHost = null;
+  let toastShadow = null;
   let toastTimer = 0;
+  // On a website it's drawn in Vimscope's own frame (ui-frame.js), out of
+  // the page's sight; in the page only where that can't load.
   function toast(text, color = "#cba6f7", ms = 3500) {
+    if (globalThis.VimscopeUiFrame?.toast(text, color, ms)) return null;
     if (!toastHost) {
       toastHost = document.createElement("div");
       toastHost.id = "vimscope-stamps-toast-host";
       toastHost.style.cssText = "all: initial; position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 2147483647; pointer-events: none;";
-      toastHost.attachShadow({ mode: "open" }).innerHTML = `<style>
+      toastShadow = toastHost.attachShadow({ mode: "closed" });
+      toastShadow.innerHTML = `<style>
         .t { font: 13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #cdd6f4; background: #1e1e2e;
              border: 1px solid #45475a; border-left: 6px solid var(--c); border-radius: 8px; padding: 8px 14px;
              box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); white-space: nowrap; max-width: 80vw; overflow: hidden; text-overflow: ellipsis; }
       </style><div class="t"></div>`;
     }
-    const el = toastHost.shadowRoot.querySelector(".t");
+    const el = toastShadow.querySelector(".t");
     el.textContent = text;
     el.style.setProperty("--c", color);
     if (!toastHost.isConnected) document.documentElement.append(toastHost);

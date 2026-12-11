@@ -3795,7 +3795,7 @@ async function toggleOverlay(tabId, mode, windowId, startInSearch, startInInsert
   // here ensures it becomes active on that tab from that point forward too.
   // global-hotkeys.js is idempotency-guarded, so re-injecting it where it's
   // already running is a harmless no-op.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["ctrl-bracket.js", "custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "picker-overlay-css.js", "overlay.js", "site-match.js", "page-nav-keymap.js", "settings-catalog.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "download-list.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "page-sections.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["ctrl-bracket.js", "custom-commands.js", "picker-keymap.js", "supporter.js", "picker.js", "picker-overlay-css.js", "overlay.js", "ui-frame.js", "site-match.js", "page-nav-keymap.js", "settings-catalog.js", "keys-panel.js", "vomnibar.js", "page-elements.js", "download-list.js", "site-modes.js", "media-menu.js", "marks-list.js", "video-stamps.js", "page-sections.js", "text-cursor.js", "page-nav.js", "global-hotkeys.js"] });
   const message = { type: "vimscope:toggle", mode, windowId, startInSearch, startInInsert, bookmarkPage, initial: await initialPromise };
   try {
     await chrome.tabs.sendMessage(tabId, message);

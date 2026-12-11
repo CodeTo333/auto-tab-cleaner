@@ -195,7 +195,7 @@
     hudHost.style.bottom = "12px";
     hudHost.style.zIndex = "2147483647";
     hudHost.style.pointerEvents = "none";
-    const shadow = hudHost.attachShadow({ mode: "open" });
+    const shadow = hudHost.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
     style.textContent = `
       .hud {
@@ -220,16 +220,23 @@
 
   // sticky: stays until hideHud() (insert mode, hint mode); otherwise
   // fades after a couple of seconds.
+  // On a website the HUD is in Vimscope's own frame (ui-frame.js): it can
+  // show find's query, marks and what you copied, which the page mustn't
+  // read. In the page (a closed shadow root) only where that can't load,
+  // and on Vimscope's own pages.
   function showHud(text, sticky) {
-    ensureHud();
-    hudText.textContent = text;
-    hudHost.style.display = "block";
     clearTimeout(hudTimer);
+    if (!globalThis.VimscopeUiFrame?.hud(text)) {
+      ensureHud();
+      hudText.textContent = text;
+      hudHost.style.display = "block";
+    }
     if (!sticky) hudTimer = setTimeout(hideHud, 2000);
   }
 
   function hideHud() {
     clearTimeout(hudTimer);
+    globalThis.VimscopeUiFrame?.hud("");
     if (hudHost) hudHost.style.display = "none";
   }
 
@@ -586,7 +593,7 @@
   function* walkElements(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (OUR_HOST_IDS.has(node.id) || node === hintHost || node === hudHost || (sticky && node === sticky.host)) continue;
+      if (OUR_HOST_IDS.has(node.id) || node === hintHost || node === hudHost || (sticky && node === sticky.host) || globalThis.VimscopeUiFrame?.isHost(node)) continue;
       yield node;
       if (node.shadowRoot) yield* walkElements(node.shadowRoot);
     }
@@ -1607,14 +1614,8 @@
     const DL = globalThis.VimscopeDownloadList;
     if (!DL || downloadList) return;
     hideHud();
-    downloadList = DL.open({
-      items,
-      paused,
-      title: "Download from this page",
-      resolveMove: (event) => {
-        const result = resolveListMove(event);
-        return result && result.close ? null : result;
-      },
+    const plain = { items, paused, title: "Download from this page" };
+    const callbacks = {
       onSettings: () => send({ type: "vimscope:open_download_settings" }),
       onAccept: (list, mode) => {
         downloadList = null;
@@ -1624,7 +1625,17 @@
         downloadList = null;
         showHud(paused ? `Stopped — ${list.length} not downloaded` : "Not downloading");
       }
-    });
+    };
+    const inPage = () => DL.open({ ...plain, ...callbacks, resolveMove: downloadListMove });
+    // On a website, in Vimscope's own frame (ui-frame.js).
+    const UI = globalThis.VimscopeUiFrame;
+    downloadList = UI ? UI.openList("downloads", plain, { ...callbacks, onGone: () => (downloadList = null) }, [], inPage) : inPage();
+  }
+  // A key the download list doesn't know itself, through the page keymap
+  // (a remapped j/k…). For the frame, worked out here and sent with the key.
+  function downloadListMove(event) {
+    const result = resolveListMove(event);
+    return result && result.close ? null : result;
   }
 
   // f then *: every link on the page to a file (pdf, pptx, zip… — not
@@ -3381,12 +3392,15 @@
     if (marksList) return;
     if (!previewOriginal) previewOriginal = markHere();
     const origin = (state && state.origin) || { ...spotHere(), ...previewOriginal };
-    marksList = ML.open({
-      entries,
+    const plain = {
+      // Where each of this page's marks is, measured here for the frame.
+      entries: entries.map((e) => ({ ...e, pos: e.here ? markPosition(e.mark) : null })),
       scope: shared ? "shared" : "page",
       tabOrder: (order && order.urls) || [],
-      posOf: (entry) => markPosition(entry.mark),
       state: state || { origin, preview: marksPreviewDefault },
+      pageKeys: { setMark: bindingOf("setMark"), jumpMark: bindingOf("jumpMark") }
+    };
+    const callbacks = {
       onPreview: (entry, st) => previewEntry(entry, st),
       onJump: (entry, st) => finishPreview(entry, st),
       onCancel: (st) => cancelPreview(st),
@@ -3407,11 +3421,15 @@
         if (shared && m.url && m.url !== url) bookmarkSpot(m, m.url, m.title);
         else bookmarkSpot(m, location.href);
       },
-      pageKeys: { setMark: bindingOf("setMark"), jumpMark: bindingOf("jumpMark") },
       onClose: () => {
         marksList = null;
       }
-    });
+    };
+    const inPage = () => ML.open({ ...plain, ...callbacks, posOf: (entry) => markPosition(entry.mark) });
+    // On a website, in Vimscope's own frame (ui-frame.js): in shared mode
+    // it lists every page you've marked.
+    const UI = globalThis.VimscopeUiFrame;
+    marksList = UI ? UI.openList("marks", plain, { ...callbacks, onGone: () => (marksList = null) }, ["onPreview"], inPage) : inPage();
   }
 
   // A mark on this page scrolls straight there; another page's switches
@@ -4242,7 +4260,7 @@
     // gets the keys first.
     if (downloadList) {
       consume(event);
-      if (!MODIFIER_KEYS.has(event.key)) downloadList.handleKey(event);
+      if (!MODIFIER_KEYS.has(event.key)) downloadList.handleKey(event, downloadListMove);
       return true;
     }
     // Esc or q while an element mark / bookmark is still being looked for

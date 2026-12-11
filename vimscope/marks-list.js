@@ -764,6 +764,7 @@
       get text() {
         return shadow.textContent;
       },
+      // Also ui.js's: where the panel is (clicks go through elsewhere).
       get panelRect() {
         return panel.getBoundingClientRect();
       },
