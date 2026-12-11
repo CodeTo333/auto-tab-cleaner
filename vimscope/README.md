@@ -458,7 +458,7 @@ Options → Link hints → **Link hint style** (or `?`) changes how `f`, `F` and
 
 Hint characters you set yourself are used in either style.
 
-**Shift + a label** (Vimscope style, on by default; Options → Link hints, or `?`): hold Shift and type a label to pick it the way Shift switched to: `f` then Shift + a label opens it in a new tab, `F` then Shift + a label opens it here. Also for `yf` and your hint modes. Only letters count, and capitals of hint characters pick labels instead of doing their own job. Vimium style always works this way. `g f` / `g F` have their own setting for this.
+**Shift + a label** (Vimscope style, on by default; Options → Link hints, or `?`): hold Shift and type a label to pick it the way Shift switched to: `f` then Shift + a label opens it in a new tab, `F` then Shift + a label opens it here. Also for `yf` and your hint modes. Shift can be held for the whole label, even one with punctuation: with `,` among your hint characters, Shift + `,` then Shift + `s` picks `,s`. Capitals of hint characters (and Shift + a hint character's key, like `<` for `,`) pick labels instead of doing their own job. Vimium style always works this way. `g f` / `g F` have their own setting for this.
 
 ### Multi-follow (`g f`)
 
@@ -471,7 +471,7 @@ Hint characters you set yourself are used in either style.
 - New things get labels as they appear: a menu opening, more of the page loading in.
 - Follow a link and it stays on: the next page's labels pop up as it loads.
 - Shift switches links between opening here and in a new tab the moment you press it (the labels change colour at once). If you then press another key with it held, like `G`, it switches back, since that Shift was for the capital. The same goes for `f` / `F`.
-- **Shift + a label** (on by default; Options → Link hints, or `?`): hold Shift and type a label to open it the way Shift switched to. In `g f`, that's a new tab; tap Shift first (blue) and Shift + a label opens it here. Letting go of Shift goes back to how it was. Only letters count, and a capital whose letter is a label key (`S` by default) picks that label instead of doing its own job; `G J K X` work as usual.
+- **Shift + a label** (on by default; Options → Link hints, or `?`): hold Shift and type a label to open it the way Shift switched to. In `g f`, that's a new tab; tap Shift first (blue) and Shift + a label opens it here. Letting go of Shift goes back to how it was. Shift can be held for the whole label, punctuation too (Shift + `,` is `,`), and a capital whose letter is a label key (`S` by default) picks that label instead of doing its own job; `G J K X` work as usual.
 - **`g F`** is the same, but starting with links opening in new tabs (blue), and it stays that way on the next page. `g f` while `g F` is on (or the other way round) switches between them.
 - Out of the way while you type in a box or another mode (`f`, `?`…) is open.
 - Esc ends it (or clears a half-typed label first); so does `g f` again.

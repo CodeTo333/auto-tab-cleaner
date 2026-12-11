@@ -1320,11 +1320,23 @@
   }
   // The label character a Shift+letter stands for (g f / g F with
   // STICKY_SHIFT_PICK_KEY on, f / F with HINT_SHIFT_PICK_KEY), or "".
+  // Not just letters: Shift + , is "<", so a label like ",s" has to be
+  // typed back to its unshifted character — by what was typed (US
+  // layout), else by the key's place on the keyboard (event.code). A
+  // shifted character that's itself in the alphabet stays as typed.
+  const SHIFTED_TO_PLAIN = { "<": ",", ">": ".", ":": ";", "?": "/", '"': "'", "{": "[", "}": "]", "|": "\\", "_": "-", "+": "=", "~": "`",
+    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0" };
+  const CODE_TO_PLAIN = { Comma: ",", Period: ".", Semicolon: ";", Slash: "/", Quote: "'", BracketLeft: "[", BracketRight: "]",
+    Backslash: "\\", Minus: "-", Equal: "=", Backquote: "`" };
   function stickyShiftLabel(event) {
     if (!sticky || !(sticky.once ? hintShiftPick : stickyShiftPick) || !event.shiftKey) return "";
-    if (!/^[A-Z]$/.test(event.key)) return "";
-    const ch = event.key.toLowerCase();
-    return sticky.alphabet.includes(ch) ? ch : "";
+    const key = event.key;
+    if (key.length !== 1 || sticky.alphabet.includes(key)) return "";
+    const code = event.code || "";
+    const ch = /^[A-Z]$/.test(key)
+      ? key.toLowerCase()
+      : SHIFTED_TO_PLAIN[key] || CODE_TO_PLAIN[code] || (/^Key[A-Z]$/.test(code) ? code.slice(3).toLowerCase() : /^Digit\d$/.test(code) ? code.slice(5) : "");
+    return ch && sticky.alphabet.includes(ch) ? ch : "";
   }
 
   // Letting go of a Shift that was held for Shift + label picks: back to
