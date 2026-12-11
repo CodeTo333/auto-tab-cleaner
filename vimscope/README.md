@@ -688,6 +688,10 @@ Things to check before building it:
 - **Size.** History can be hundreds of thousands of rows. It needs the same virtual list as the element browser, and searches should load in pages rather than all at once.
 - **Privacy.** History never goes to the GitHub backup, and it should hide under streamer mode (below).
 
+## To fix: bookmarks mode opens a little slower than tabs mode
+
+There's a small delay when opening bookmarks mode compared to tabs mode: tabs mode comes up straight away, bookmarks mode a beat later. Someone in the future should look into fixing this, as it's pissing me (Kotu) off. It is pissing Kotu off, please fix. (Not measured yet; the first step is timing both from the key press to the picker taking keys, as for the frame below in "What websites can't see or do", then finding what bookmarks mode waits on before it draws.)
+
 ## To fix: `j` in visual line and visual block mode changing numbers on the page
 
 Noted on 2026-12-08. In visual line mode (`V`) and visual block mode, `j` should only move the highlight down a line. Instead, once the highlight reaches some numbers on the page, `j` changes them. On YouTube, the view count changes when the highlight is over it, and other numbers on the page go down by one with each `j`.
