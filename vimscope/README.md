@@ -688,6 +688,15 @@ Things to check before building it:
 - **Size.** History can be hundreds of thousands of rows. It needs the same virtual list as the element browser, and searches should load in pages rather than all at once.
 - **Privacy.** History never goes to the GitHub backup, and it should hide under streamer mode (below).
 
+## Fixed: find (`s`) missing matches Ctrl+F finds (2026-12-11)
+
+`s` found fewer matches than Ctrl+F on many sites. Three kinds of text were out of its reach:
+- **A word split by formatting**, as `app<b>le</b>` or a link in the middle of a phrase. It searched one piece of text at a time; now it searches each block (paragraph, list item, cell…) as a whole, and folds runs of whitespace to one space, so a line break in the page's source doesn't stop `apple pie`.
+- **Text inside web components** (open shadow roots), which Reddit, YouTube and many newer sites are built from. These are searched where they sit, highlighted, and watched for changes. Vimscope's own UI isn't searched.
+- **Text in a closed `<details>`** or a `hidden="until-found"` section. These count, and landing on one opens it, as Ctrl+F does.
+
+Still out of reach: text inside **iframes** (embedded pages, as some comment sections and docs sites use) and inside **closed** shadow roots. Ctrl+F finds both. On a test page with one of each case, `s` went from 15 matches to 35 (Ctrl+F: 40, the other 5 in an iframe). On a 15,000-comment page, opening the bar and typing are about as fast as before.
+
 ## To fix: bookmarks mode opens a little slower than tabs mode
 
 There's a small delay when opening bookmarks mode compared to tabs mode: tabs mode comes up straight away, bookmarks mode a beat later. Someone in the future should look into fixing this, as it's pissing me (Kotu) off. It is pissing Kotu off, please fix. (Not measured yet; the first step is timing both from the key press to the picker taking keys, as for the frame below in "What websites can't see or do", then finding what bookmarks mode waits on before it draws.)

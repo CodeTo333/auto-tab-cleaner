@@ -2250,38 +2250,89 @@
   }
 
   // The page's text, indexed once per find (s) and reused for every
-  // keystroke: the old way walked every text node and ran closest() on
-  // each one per keystroke, which made the first characters — which
-  // match nearly everything — crawl. Now: one walk that skips
-  // script/style subtrees whole, a MutationObserver that marks the index
-  // stale (rebuilt at most once a second; removed nodes are skipped
-  // meanwhile), narrowing — a query that extends the last one only
-  // searches the nodes that matched it — and visibility cached per
-  // element for the find.
+  // keystroke. One walk skips script/style subtrees whole; a
+  // MutationObserver marks the index stale (rebuilt at most once a second;
+  // removed nodes are skipped meanwhile); narrowing — a query that extends
+  // the last one only searches the blocks that matched it — and visibility
+  // cached per element.
+  //
+  // What Ctrl+F finds, this finds too (it used to search one text node at a
+  // time, outside web components, and skip anything collapsed):
+  // - Text is searched per block, so a word split by formatting
+  //   (app<b>le</b>) matches. Runs of whitespace count as one space, so a
+  //   line break in the page's source doesn't stop "apple pie".
+  // - Open shadow roots (web components: Reddit, YouTube…) are walked
+  //   where they sit, and watched for changes. Vimscope's own UI is not.
+  // - Text in a closed <details> or hidden="until-found" counts, and is
+  //   revealed when you land on it, as Ctrl+F does.
+  // Still out of reach: iframes, and closed shadow roots.
   const FIND_SKIP = new Set(["script", "style", "noscript", "template", "textarea"]);
-  let findIndex = null; // { entries, dirty, builtAt, visible, last }
+  // Tags that don't start a new block. Anything else (custom elements
+  // included) does, so a match never runs from one block into the next.
+  const FIND_INLINE = new Set([
+    "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins", "kbd",
+    "label", "mark", "nobr", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "tt", "u", "var"
+  ]);
+  let findIndex = null; // { blocks, dirty, builtAt, visible, last }
   let findObserver = null;
 
+  function isOwnFindHost(el) {
+    return el === findHost || el === hudHost || el === hintHost || el.hasAttribute("data-vimscope-ui") || el.id.startsWith("vimscope-");
+  }
+
   function buildFindIndex() {
-    const entries = [];
-    const root = document.body || document.documentElement;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        if (node.nodeType === 1) {
-          return FIND_SKIP.has(node.localName) || node === findHost ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
-        }
-        return node.data.length && /\S/.test(node.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+    const blocks = [];
+    const roots = [];
+    const blockOf = new Map(); // element → the block element it sits in
+    const blockElement = (el) => {
+      let found = blockOf.get(el);
+      if (found === undefined) {
+        found = !el || !FIND_INLINE.has(el.localName) ? el : blockElement(el.parentElement);
+        blockOf.set(el, found);
       }
-    });
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) entries.push({ node, src: null, lower: null });
-    findIndex = { entries, dirty: false, builtAt: performance.now(), visible: new Map(), last: null };
+      return found;
+    };
+    let current = null; // { key, nodes }
+    const end = () => {
+      if (current) blocks.push({ nodes: current.nodes, datas: null, text: null, lower: null });
+      current = null;
+    };
+    const walk = (root) => {
+      roots.push(root);
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          if (node.nodeType === 1) {
+            if (FIND_SKIP.has(node.localName) || isOwnFindHost(node)) return NodeFilter.FILTER_REJECT;
+            return node.shadowRoot || node.localName === "br" ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+          }
+          return node.data.length && /\S/.test(node.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+        }
+      });
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.nodeType === 1) {
+          end();
+          if (node.shadowRoot) walk(node.shadowRoot);
+          end();
+          continue;
+        }
+        const key = node.parentElement ? blockElement(node.parentElement) : node.parentNode;
+        if (!current || current.key !== key) {
+          end();
+          current = { key, nodes: [] };
+        }
+        current.nodes.push(node);
+      }
+      end();
+    };
+    walk(document.body || document.documentElement);
+    findIndex = { blocks, dirty: false, builtAt: performance.now(), visible: new Map(), last: null };
     if (!findObserver) {
       findObserver = new MutationObserver(() => {
         if (findIndex) findIndex.dirty = true;
       });
     }
     findObserver.disconnect();
-    findObserver.observe(root, { childList: true, subtree: true, characterData: true });
+    for (const root of roots) findObserver.observe(root, { childList: true, subtree: true, characterData: true });
   }
 
   function dropFindIndex() {
@@ -2289,55 +2340,148 @@
     findIndex = null;
   }
 
-  function entryText(entry, caseSensitive) {
-    const data = entry.node.data;
-    if (caseSensitive) return data;
-    if (entry.src !== data) {
-      entry.src = data;
-      entry.lower = data.toLowerCase();
+  // Any whitespace other than single spaces: only then is there folding to do.
+  const FOLDABLE = /[\t\n\v\f\r\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]| {2}/;
+  // A block's text, whitespace runs folded to one space. Rebuilt only if
+  // one of its nodes changed since last time.
+  function blockText(block, caseSensitive) {
+    const nodes = block.nodes;
+    let stale = !block.datas;
+    // Text only changes with a mutation, which marks the index dirty.
+    if (!stale && findIndex.dirty) for (let i = 0; i < nodes.length; i++) if (nodes[i].data !== block.datas[i]) { stale = true; break; }
+    if (stale) {
+      block.datas = nodes.length === 1 ? [nodes[0].data] : nodes.map((n) => n.data);
+      const joined = nodes.length === 1 ? block.datas[0] : block.datas.join("");
+      block.text = FOLDABLE.test(joined) ? joined.replace(/\s+/g, " ") : joined;
+      block.lower = null;
     }
-    return entry.lower;
+    if (caseSensitive) return block.text;
+    if (block.lower === null) block.lower = block.text.toLowerCase();
+    return block.lower;
   }
+
+  // Where each folded character came from: [node index, offset] pairs,
+  // built only for blocks that match. null when nothing was folded or
+  // joined (most blocks): a character's offset is then its index.
+  const isSpace = (c) =>
+    c === 32 || (c >= 9 && c <= 13) || c === 160 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) ||
+    c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+  function blockMap(block) {
+    if (block.mapFor === block.text) return block.map;
+    block.mapFor = block.text;
+    if (block.nodes.length === 1 && block.text.length === block.datas[0].length) return (block.map = null);
+    const nodeAt = new Uint32Array(block.text.length);
+    const offsetAt = new Uint32Array(block.text.length);
+    let k = 0;
+    let space = false;
+    block.datas.forEach((data, n) => {
+      for (let o = 0; o < data.length; o++) {
+        const ws = isSpace(data.charCodeAt(o));
+        if (ws && space) continue;
+        space = ws;
+        nodeAt[k] = n;
+        offsetAt[k++] = o;
+      }
+    });
+    return (block.map = { nodeAt, offsetAt });
+  }
+
+  // Text the page shows, or would show once a closed <details> or a
+  // hidden="until-found" around it opens (as Ctrl+F reveals them). The
+  // value is true, false, or the outermost element to open.
+  function findShown(el) {
+    const visible = findIndex.visible;
+    let shown = visible.get(el);
+    if (shown !== undefined) return shown;
+    shown = el.checkVisibility ? el.checkVisibility() : !!el.getClientRects().length;
+    if (!shown) {
+      let outer = null;
+      for (let n = el, child = null; n; child = n, n = n.parentElement || n.getRootNode().host || null) {
+        if (n.localName === "details" && !n.open && !(child && child.localName === "summary" && child.parentElement === n)) outer = n;
+        else if (n.getAttribute?.("hidden") === "until-found") outer = n;
+      }
+      const anchor = outer && (outer.localName === "details" ? outer : outer.parentElement);
+      if (anchor && (anchor.checkVisibility ? anchor.checkVisibility() : anchor.getClientRects().length)) shown = outer;
+    }
+    visible.set(el, shown);
+    return shown;
+  }
+
+  // Ranges inside something collapsed → what to open, and what to measure
+  // until then.
+  const findHidden = new WeakMap();
 
   function collectFindRanges(query) {
     if (!findIndex || (findIndex.dirty && performance.now() - findIndex.builtAt > 1000)) buildFindIndex();
     const caseSensitive = /[A-Z]/.test(query);
-    const needle = caseSensitive ? query : query.toLowerCase();
+    const folded = query.replace(/\s+/g, " ");
+    const needle = caseSensitive ? folded : folded.toLowerCase();
     const last = findIndex.last;
-    // Narrow: every node holding "abc" also held "ab".
+    // Narrow: every block holding "abc" also held "ab".
     const pool =
       last && last.caseSensitive === caseSensitive && needle.startsWith(last.needle) && last.builtAt === findIndex.builtAt
         ? last.hits
-        : findIndex.entries;
+        : findIndex.blocks;
     const hits = [];
     const ranges = [];
-    const visible = findIndex.visible;
-    for (const entry of pool) {
-      const node = entry.node;
-      if (!node.isConnected) continue;
-      const text = entryText(entry, caseSensitive);
+    for (const block of pool) {
+      if (!block.nodes[0].isConnected) continue;
+      const text = blockText(block, caseSensitive);
       let i = text.indexOf(needle);
       if (i < 0) continue;
-      hits.push(entry);
+      hits.push(block);
       if (ranges.length >= MAX_FIND_MATCHES) continue;
-      const el = node.parentElement;
-      if (!el) continue;
-      let shown = visible.get(el);
-      if (shown === undefined) {
-        shown = el.checkVisibility ? el.checkVisibility() : !!el.getClientRects().length;
-        visible.set(el, shown);
-      }
-      if (!shown) continue;
+      const map = blockMap(block);
       while (i >= 0 && ranges.length < MAX_FIND_MATCHES) {
-        const range = document.createRange();
-        range.setStart(node, i);
-        range.setEnd(node, i + needle.length);
-        ranges.push(range);
+        const j = i + needle.length - 1;
+        const startNode = block.nodes[map ? map.nodeAt[i] : 0];
+        const endNode = block.nodes[map ? map.nodeAt[j] : 0];
+        const startOffset = map ? map.offsetAt[i] : i;
+        const endOffset = (map ? map.offsetAt[j] : j) + 1;
         i = text.indexOf(needle, i + needle.length);
+        const el = startNode.parentElement || startNode.parentNode.host;
+        const shown = el && findShown(el);
+        if (!shown) continue;
+        const range = document.createRange();
+        try {
+          range.setStart(startNode, startOffset);
+          range.setEnd(endNode, endOffset);
+        } catch {
+          continue; // the node changed under us; the next rebuild has it
+        }
+        if (shown !== true) findHidden.set(range, shown);
+        ranges.push(range);
       }
     }
     findIndex.last = { needle, caseSensitive, hits, builtAt: findIndex.builtAt };
     return ranges;
+  }
+
+  // Where a match is on screen; a collapsed one is measured by what it's
+  // folded into.
+  function findRect(range) {
+    const outer = findHidden.get(range);
+    if (!outer) return range.getBoundingClientRect();
+    return (outer.localName === "details" ? outer : outer.parentElement || outer).getBoundingClientRect();
+  }
+
+  // Open whatever a match is folded into, as Ctrl+F does: closed
+  // <details> are opened, hidden="until-found" gets its beforematch event
+  // and loses the attribute.
+  function revealFindRange(range) {
+    if (!findHidden.has(range)) return;
+    findHidden.delete(range);
+    const start = range.startContainer;
+    for (let n = start.parentElement || start.parentNode?.host; n; n = n.parentElement || n.getRootNode().host || null) {
+      if (n.getAttribute?.("hidden") === "until-found") {
+        n.dispatchEvent(new Event("beforematch", { bubbles: true }));
+        n.removeAttribute("hidden");
+      }
+    }
+    for (let n = start.parentElement || start.parentNode?.host, child = null; n; child = n, n = n.parentElement || n.getRootNode().host || null) {
+      if (n.localName === "details" && !n.open && !(child && child.localName === "summary" && child.parentElement === n)) n.open = true;
+    }
+    findIndex?.visible.clear();
   }
 
   // The first match whose bottom is below the top of the viewport —
@@ -2348,7 +2492,7 @@
     let hi = ranges.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (ranges[mid].getBoundingClientRect().bottom > 0) hi = mid;
+      if (findRect(ranges[mid]).bottom > 0) hi = mid;
       else lo = mid + 1;
     }
     return lo < ranges.length ? lo : 0;
@@ -2360,7 +2504,7 @@
     let hi = ranges.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (ranges[mid].getBoundingClientRect().top < innerHeight) lo = mid + 1;
+      if (findRect(ranges[mid]).top < innerHeight) lo = mid + 1;
       else hi = mid;
     }
     return lo > 0 ? lo - 1 : Math.max(0, ranges.length - 1);
@@ -2380,9 +2524,11 @@
   }
 
   function scrollToRange(range) {
+    revealFindRange(range);
     const rect = range.getBoundingClientRect();
     if (rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth) return;
-    range.startContainer.parentElement?.scrollIntoView({ block: "center", inline: "nearest" });
+    const start = range.startContainer;
+    (start.parentElement || start.parentNode?.host)?.scrollIntoView({ block: "center", inline: "nearest" });
   }
 
   // Typing never waits on a search: runs are coalesced to one per frame,
