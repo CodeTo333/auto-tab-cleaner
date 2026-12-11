@@ -280,6 +280,8 @@
       ]
     },
     { id: "hintShiftPick", type: "bool", key: "vimscopeHintShiftPick", def: true, label: "f / F (Vimscope style): Shift + a label opens it the way Shift switched to" },
+    { id: "hintsClosed", type: "bool", key: "vimscopeHintsClosed", def: true, label: "Link hints: labels in a closed container, so the website can't read them" },
+    { id: "hintsInFrame", type: "bool", key: "vimscopeHintsInFrame", def: false, label: "Link hints: labels in Vimscope's own frame, out of the website entirely (they trail the page a little while it scrolls)" },
     { id: "stickyShiftPick", type: "bool", key: "vimscopeStickyShiftPick", def: true, label: "g f / g F: Shift + a label opens it the way Shift switched to" },
     { id: "hintsHide", type: "bool", key: "vimscopeHintsHideWhileMoving", def: false, label: "f / F / g f / g F: hide labels while moving by default (what ; switches to)" },
     { id: "hintsReturnMs", type: "number", key: "vimscopeHintsReturnMs", def: 200, min: 0, max: 3000, unit: "ms", label: "Hidden labels come back after this long without movement (or when you let go of the key)" },

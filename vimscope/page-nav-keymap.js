@@ -59,6 +59,13 @@
   // The same for f / F / yf and your hint modes (Vimscope style; Vimium
   // style always picks with Shift held). On by default.
   const HINT_SHIFT_PICK_KEY = "vimscopeHintShiftPick";
+  // Where link hint labels are drawn on a website. Closed (on by default):
+  // in the page, in a closed shadow root, so its scripts can't read the
+  // labels. In a frame (off by default): Vimscope's own (ui.html), out of
+  // the page entirely, but the labels trail the page a little while it
+  // scrolls. README, "Frames by default".
+  const HINTS_CLOSED_KEY = "vimscopeHintsClosed";
+  const HINTS_IN_FRAME_KEY = "vimscopeHintsInFrame";
   // (; isn't in it: it's hintFollowToggle's key.)
   const DEFAULT_STICKY_HINT_CHARS = "saweqrtyipcvnmz,.";
   // Lower-case, no digits or spaces, each once (fewer than 2 → "").
@@ -357,6 +364,8 @@
     MARKS_PREVIEW_KEY,
     STICKY_SHIFT_PICK_KEY,
     HINT_SHIFT_PICK_KEY,
+    HINTS_CLOSED_KEY,
+    HINTS_IN_FRAME_KEY,
     DEFAULT_STICKY_HINT_CHARS,
     HINT_STYLE_KEY,
     HINT_STYLES,

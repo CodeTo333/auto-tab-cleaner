@@ -1246,6 +1246,27 @@
     them and other keys are ignored. <code>g f</code> always works the Vimscope way.
   </p>
   <label class="row">
+    <input type="checkbox" id="hints-closed" />
+    <span>Link hints: labels in a closed container (website can't read them)</span>
+  </label>
+  <p class="hint">
+    On (default): the labels are drawn in the page, in a container the website's scripts can't
+    look into, and they move with the page as it scrolls. The website can still tell labels are up.
+    Off: in an open one, which the website can read (the labels are on its own links; nothing else
+    of yours is in them).
+  </p>
+  <label class="row">
+    <input type="checkbox" id="hints-in-frame" />
+    <span>Link hints: labels in Vimscope's own frame, out of the website entirely</span>
+  </label>
+  <p class="hint">
+    Off by default. On: the labels are drawn in Vimscope's frame over the page (the one the HUD is
+    in), like tabs mode, so nothing of them is in the website at all. The cost: the page and the
+    frame scroll separately, so while the page moves (and in <code>g f</code>, which keeps labels
+    up as you scroll) they trail it a little. Overrides the setting above. On a page that won't let
+    the frame load, they go back in the page.
+  </p>
+  <label class="row">
     <input type="checkbox" id="hint-shift-pick" />
     <span><code>f</code> / <code>F</code>: Shift + a label opens it the way Shift switched to (Vimscope style)</span>
   </label>

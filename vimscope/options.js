@@ -969,6 +969,14 @@ const marksPreviewBox = document.getElementById("marks-preview");
 chrome.storage.local.get(pageNavKeymap.MARKS_PREVIEW_KEY).then((r) => (marksPreviewBox.checked = r[pageNavKeymap.MARKS_PREVIEW_KEY] === true));
 marksPreviewBox.addEventListener("change", () => chrome.storage.local.set({ [pageNavKeymap.MARKS_PREVIEW_KEY]: marksPreviewBox.checked }));
 
+for (const [id, key, def] of [
+  ["hints-closed", pageNavKeymap.HINTS_CLOSED_KEY, true],
+  ["hints-in-frame", pageNavKeymap.HINTS_IN_FRAME_KEY, false]
+]) {
+  const box = document.getElementById(id);
+  chrome.storage.local.get(key).then((r) => (box.checked = key in r ? r[key] === true : def));
+  box.addEventListener("change", () => chrome.storage.local.set({ [key]: box.checked }));
+}
 const hintShiftPickBox = document.getElementById("hint-shift-pick");
 chrome.storage.local.get(pageNavKeymap.HINT_SHIFT_PICK_KEY).then((r) => (hintShiftPickBox.checked = r[pageNavKeymap.HINT_SHIFT_PICK_KEY] !== false));
 hintShiftPickBox.addEventListener("change", () => chrome.storage.local.set({ [pageNavKeymap.HINT_SHIFT_PICK_KEY]: hintShiftPickBox.checked }));

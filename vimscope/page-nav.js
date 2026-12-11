@@ -27,6 +27,9 @@
   let marksPreviewDefault = false;
   let stickyShiftPick = true;
   let hintShiftPick = true;
+  // Link hint labels: closed shadow root (default) / in ui.html's frame.
+  let hintsClosed = true;
+  let hintsInFrame = false;
   let bareTabJumps = true;
   let scrolloff = 0;
   let lineNumbers = "off";
@@ -129,6 +132,8 @@
     if (km.MARKS_PREVIEW_KEY in result) marksPreviewDefault = result[km.MARKS_PREVIEW_KEY] === true;
     if (km.STICKY_SHIFT_PICK_KEY in result) stickyShiftPick = result[km.STICKY_SHIFT_PICK_KEY] !== false;
     if (km.HINT_SHIFT_PICK_KEY in result) hintShiftPick = result[km.HINT_SHIFT_PICK_KEY] !== false;
+    if (km.HINTS_CLOSED_KEY in result) hintsClosed = result[km.HINTS_CLOSED_KEY] !== false;
+    if (km.HINTS_IN_FRAME_KEY in result) hintsInFrame = result[km.HINTS_IN_FRAME_KEY] === true;
     if (km.STICKY_HINT_CHARS_KEY in result) {
       stickyChars = km.cleanStickyChars(result[km.STICKY_HINT_CHARS_KEY]) || km.DEFAULT_STICKY_HINT_CHARS;
       if (sticky) markStickyDirty(false);
@@ -150,6 +155,8 @@
     km.MARKS_PREVIEW_KEY,
     km.STICKY_SHIFT_PICK_KEY,
     km.HINT_SHIFT_PICK_KEY,
+    km.HINTS_CLOSED_KEY,
+    km.HINTS_IN_FRAME_KEY,
     km.HINT_MODES_KEY,
     ...Object.keys(km.HINT_COLOR_DEFAULTS),
     km.BARE_TAB_JUMPS_KEY,
@@ -860,12 +867,82 @@
     hintState.hints = targets.map(({ el, rect, kind }, i) => ({ el, kind, label: labels[i], node: placeHint(shadow, rect, kind) }));
     hintState.hints.forEach((h) => paintHint(h));
     renderHints();
-    document.documentElement.append(hintHost);
+    attachHintLayer(hintHost, shadow, false);
 
     hintHud();
     window.addEventListener("wheel", exitHints, { capture: true, passive: true });
     window.addEventListener("resize", exitHints);
     window.addEventListener("blur", exitHints);
+  }
+
+  // Where a layer of labels goes. Normally on the page (its shadow root
+  // closed unless that setting's off). With "Link hints in Vimscope's own
+  // frame" on (a website, ui-frame.js loaded), the layer is never put on
+  // the page: it's built as usual, off the page, and each frame while
+  // labels are up, what it shows (each label's place, colours and text)
+  // is copied to ui.html, which draws it. pageCoords: the sticky / f
+  // layer, placed on the page (position: absolute), whose labels are
+  // turned into window places as they're copied — which is why they trail
+  // the page while it scrolls (the cost, and why it's off by default).
+  const mirroredLayers = new Set(); // { host, shadow, pageCoords }
+  let mirrorFrame = 0;
+  let mirrorLast = "";
+  function attachHintLayer(host, shadow, pageCoords) {
+    if (hintsInFrame && globalThis.VimscopeUiFrame) {
+      mirroredLayers.add({ host, shadow, pageCoords });
+      if (!mirrorFrame) mirrorFrame = requestAnimationFrame(mirrorHints);
+      return;
+    }
+    document.documentElement.append(host);
+  }
+  function detachHintLayer(host) {
+    for (const layer of mirroredLayers) if (layer.host === host) mirroredLayers.delete(layer);
+    host.remove();
+    if (!mirroredLayers.size) {
+      cancelAnimationFrame(mirrorFrame);
+      mirrorFrame = 0;
+      mirrorLast = "";
+      globalThis.VimscopeUiFrame?.hints(null);
+    }
+  }
+  const px = (v) => parseFloat(v) || 0;
+  function mirrorHints() {
+    mirrorFrame = 0;
+    if (!mirroredLayers.size) return;
+    const items = [];
+    for (const { host, shadow, pageCoords } of mirroredLayers) {
+      if (host.style.display === "none") continue;
+      const dx = pageCoords ? window.scrollX : 0;
+      const dy = pageCoords ? window.scrollY : 0;
+      for (const node of shadow.children) {
+        if (!node.classList || !node.classList.contains("hint") || node.style.display === "none") continue;
+        const st = node.style;
+        const typed = node.firstChild && node.firstChild.nodeType === 1 ? node.firstChild.textContent : "";
+        items.push({
+          c: node.className,
+          top: px(st.top) - dy,
+          left: st.left ? px(st.left) - dx : null,
+          right: st.right ? px(st.right) : null,
+          tx: st.transform || "",
+          bg: st.background,
+          bc: st.borderColor,
+          fg: st.color,
+          typed,
+          rest: node.textContent.slice(typed.length)
+        });
+      }
+    }
+    const json = JSON.stringify(items);
+    if (json !== mirrorLast) {
+      mirrorLast = json;
+      // The frame can't load on this page: the layers go on the page after all.
+      if (!globalThis.VimscopeUiFrame.hints(items)) {
+        for (const { host } of mirroredLayers) document.documentElement.append(host);
+        mirroredLayers.clear();
+        return;
+      }
+    }
+    mirrorFrame = requestAnimationFrame(mirrorHints);
   }
 
   // A full-window layer for hint labels, in its own shadow root.
@@ -877,7 +954,8 @@
     host.style.inset = "0";
     host.style.zIndex = "2147483647";
     host.style.pointerEvents = "none";
-    const shadow = host.attachShadow({ mode: "open" });
+    // Closed by default: the page's scripts can't read the labels.
+    const shadow = host.attachShadow({ mode: hintsClosed || hintsInFrame ? "closed" : "open" });
     const style = document.createElement("style");
     style.textContent = `
       .hint {
@@ -930,7 +1008,7 @@
   function exitHints() {
     if (!hintState) return;
     hintState = null;
-    if (hintHost) hintHost.remove();
+    if (hintHost) detachHintLayer(hintHost);
     hintHost = null;
     hideHud();
     window.removeEventListener("wheel", exitHints, { capture: true });
@@ -1391,7 +1469,7 @@
     sticky = { once: !!onceSpec, spec: onceSpec || km.BUILTIN_HINT_MODES.linkHints, host, shadow, newTab: onceSpec ? !!onceSpec.newTab : !!newTab, typed: "", hints: [], alphabet: "", sig: "", pool: null, frame: 0, dirty: true, movedAt: 0, refreshedAt: 0, shown: true, shiftFlipped: false, baseNewTab: !!newTab, followOverride: null, keyDown: null, keyDownAt: 0, released: 0, glidedAt: 0 };
 
     showSticky(false);
-    document.documentElement.append(host);
+    attachHintLayer(host, shadow, true);
     sticky.observer = new MutationObserver((records) => {
       if (!sticky) return;
       const ours = (n) => n === sticky.host || n === hudHost || n === hintHost || (n.nodeType === 1 && n.hasAttribute("data-vimscope-ui"));
@@ -1416,7 +1494,7 @@
     clearInterval(s.tick);
     cancelAnimationFrame(s.frame);
     s.observer.disconnect();
-    s.host.remove();
+    detachHintLayer(s.host);
     window.removeEventListener("scroll", stickyMoved, { capture: true });
     window.removeEventListener("wheel", stickyMoved, { capture: true });
     window.removeEventListener("resize", stickyMoved);
