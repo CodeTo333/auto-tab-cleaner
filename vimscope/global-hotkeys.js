@@ -446,11 +446,29 @@
     return true;
   }
 
+  // A key that opens Vimscope (o, /, b and the like): the page doesn't
+  // get it at all — not its press (stopImmediatePropagation: a listener
+  // of the page's own on window too), and not its release (keyup), so a
+  // site never learns you opened Vimscope. Its keypress never comes
+  // (preventDefault).
+  const swallowedUp = new Set();
+  function swallow(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    swallowedUp.add(event.code || event.key);
+  }
+
   for (const type of ["keyup", "keypress"]) {
     window.addEventListener(
       type,
       (event) => {
         if (!globalThis.VimscopeKeys.isReal(event)) return; // a page's own made-up key
+        if (type === "keyup" && swallowedUp.delete(event.code || event.key)) {
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+          return;
+        }
         if (pressedByVimscope()) return;
         if (tutorKey(event)) return;
         if (holdKey(event)) return;
@@ -462,99 +480,113 @@
     );
   }
 
+  // Every key Vimscope uses (j, k, f, gg…, not only the opening keys):
+  // the page gets neither its press nor its release, as with Vimium. A
+  // keydown Vimscope stopped (cancelBubble: this is the first listener on
+  // window that stops anything) marks its keyup to be swallowed; a key it
+  // let through, or leaving the window, unmarks it, so a release never
+  // goes missing for a press the page did get. Vimscope's own keyup
+  // listeners (page-nav.js, ctrl-bracket.js) are added before this file's
+  // and still hear it.
+  window.addEventListener("blur", (event) => {
+    if (event.target === window) swallowedUp.clear();
+  });
+
   window.addEventListener(
     "keydown",
     (event) => {
-      // A key event a page made up (dispatchEvent) never works Vimscope.
+      onKeydown(event);
       if (!globalThis.VimscopeKeys.isReal(event)) return;
-      tellTutor(event);
-      if (tutorKey(event)) return;
-      if (event.defaultPrevented) return;
-      // A custom command's press-key, sending the page its own shortcut.
-      if (pressedByVimscope()) return;
-      // A picker on its way: this key is for it (see holdKeys()).
-      if (holdKey(event)) return;
-      // The new-tab key, if it has a modifier: before anything else, so
-      // it works in every mode — unless a ? panel is recording a key
-      // (then it's what's being recorded).
-      const newTab = newTabSpecs.find((t) => t.spec.hasModifiers && matchesBinding(event, t.spec));
-      if (newTab && !event.repeat && !globalThis.VimscopeKeysPanel?.isRecording?.()) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.stopImmediatePropagation) event.stopImmediatePropagation();
-        chrome.runtime.sendMessage({ type: "vimscope:new_tab_search", kind: newTab.kind });
-        return;
-      }
-      // The ? panel's "what you changed" note: q / Esc dismiss it first.
-      if (globalThis.VimscopeKeysPanel?.takeSummaryKey?.(event)) return;
-
-      // Panel already open: claim this keystroke outright, before Vimium
-      // (or anything else listening on document or lower) ever sees it —
-      // see this listener's own top-level comment for why window is what
-      // makes that reliable. stopPropagation() here also means the panel's
-      // own container/cmdInputEl/searchInputEl keydown listeners, reached
-      // via normal bubbling in the exact same dispatch, never fire either;
-      // overlay.js's handleKeydown() reaches them directly instead, calling
-      // the very same handler functions bubbling would have — so their own
-      // selective preventDefault() (leaving Ctrl-C, typing into a real
-      // <input>, etc. alone) behaves identically either way, nothing here
-      // blanket-prevents the default action for keys the panel itself
-      // doesn't recognize.
-      if (window.__vimscopeOverlay && window.__vimscopeOverlay.isOpen && window.__vimscopeOverlay.isOpen()) {
-        event.stopPropagation();
-        if (event.stopImmediatePropagation) event.stopImmediatePropagation();
-        if (window.__vimscopeOverlay.handleKeydown) window.__vimscopeOverlay.handleKeydown(event);
-        return;
-      }
-
-      // Order from here on: page-nav's own modes (link hints, insert mode)
-      // own the keyboard outright once entered; then the editable-field
-      // and site-list bail-outs; then a multi-key page-nav sequence
-      // already in progress ("g" waiting for its second "g"); then the
-      // picker triggers; then page-nav's normal keys. Triggers ahead of
-      // page-nav means a collision between the two (e.g. a trigger rebound
-      // to "j") resolves in the picker's favor.
-      const pageNav = globalThis.VimscopePageNav;
-      if (pageNav && pageNav.handleModalKey(event)) return;
-
-      if (isEditable(deepActiveElement())) {
-        if (pageNav) pageNav.handleEditableEscape(event);
-        return;
-      }
-      if (!siteEnabled()) return;
-
-      if (pageNav && pageNav.hasPending() && pageNav.handleKey(event)) return;
-
-      // No more blanket "any modifier held → bail" gate here — that used
-      // to be correct when every binding was necessarily a bare key, but
-      // now a binding can legitimately require a modifier itself (e.g.
-      // Ctrl+D), so whether modifiers matter is decided per-binding, inside
-      // matchesBinding(), not once for all four up front.
-      if (matchesBinding(event, keySearchSpec)) {
-        event.preventDefault();
-        event.stopPropagation();
-        openVimscope("tabs", true);
-      } else if (matchesBinding(event, keyTabsSpec)) {
-        event.preventDefault();
-        event.stopPropagation();
-        openVimscope("tabs", false);
-      } else if (matchesBinding(event, keyBookmarksSpec)) {
-        event.preventDefault();
-        event.stopPropagation();
-        openVimscope("bookmarks", false);
-      } else if (matchesBinding(event, keyBookmarkPageSpec)) {
-        event.preventDefault();
-        event.stopPropagation();
-        openVimscope("bookmark-page", false);
-      } else if (newTabSpecs.some((t) => !t.spec.hasModifiers && matchesBinding(event, t.spec))) {
-        event.preventDefault();
-        event.stopPropagation();
-        const t = newTabSpecs.find((x) => !x.spec.hasModifiers && matchesBinding(event, x.spec));
-        chrome.runtime.sendMessage({ type: "vimscope:new_tab_search", kind: t.kind });
-      } else if (pageNav) {
-        pageNav.handleKey(event);
-      }
+      const id = event.code || event.key;
+      if (event.cancelBubble) swallowedUp.add(id);
+      else swallowedUp.delete(id);
     },
     true
   );
+  function onKeydown(event) {
+    // A key event a page made up (dispatchEvent) never works Vimscope.
+    if (!globalThis.VimscopeKeys.isReal(event)) return;
+    tellTutor(event);
+    if (tutorKey(event)) return;
+    if (event.defaultPrevented) return;
+    // A custom command's press-key, sending the page its own shortcut.
+    if (pressedByVimscope()) return;
+    // A picker on its way: this key is for it (see holdKeys()).
+    if (holdKey(event)) return;
+    // The new-tab key, if it has a modifier: before anything else, so
+    // it works in every mode — unless a ? panel is recording a key
+    // (then it's what's being recorded).
+    const newTab = newTabSpecs.find((t) => t.spec.hasModifiers && matchesBinding(event, t.spec));
+    if (newTab && !event.repeat && !globalThis.VimscopeKeysPanel?.isRecording?.()) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+      chrome.runtime.sendMessage({ type: "vimscope:new_tab_search", kind: newTab.kind });
+      return;
+    }
+    // The ? panel's "what you changed" note: q / Esc dismiss it first.
+    if (globalThis.VimscopeKeysPanel?.takeSummaryKey?.(event)) return;
+
+    // Panel already open: claim this keystroke outright, before Vimium
+    // (or anything else listening on document or lower) ever sees it —
+    // see this listener's own top-level comment for why window is what
+    // makes that reliable. stopPropagation() here also means the panel's
+    // own container/cmdInputEl/searchInputEl keydown listeners, reached
+    // via normal bubbling in the exact same dispatch, never fire either;
+    // overlay.js's handleKeydown() reaches them directly instead, calling
+    // the very same handler functions bubbling would have — so their own
+    // selective preventDefault() (leaving Ctrl-C, typing into a real
+    // <input>, etc. alone) behaves identically either way, nothing here
+    // blanket-prevents the default action for keys the panel itself
+    // doesn't recognize.
+    if (window.__vimscopeOverlay && window.__vimscopeOverlay.isOpen && window.__vimscopeOverlay.isOpen()) {
+      event.stopPropagation();
+      if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+      if (window.__vimscopeOverlay.handleKeydown) window.__vimscopeOverlay.handleKeydown(event);
+      return;
+    }
+
+    // Order from here on: page-nav's own modes (link hints, insert mode)
+    // own the keyboard outright once entered; then the editable-field
+    // and site-list bail-outs; then a multi-key page-nav sequence
+    // already in progress ("g" waiting for its second "g"); then the
+    // picker triggers; then page-nav's normal keys. Triggers ahead of
+    // page-nav means a collision between the two (e.g. a trigger rebound
+    // to "j") resolves in the picker's favor.
+    const pageNav = globalThis.VimscopePageNav;
+    if (pageNav && pageNav.handleModalKey(event)) return;
+
+    if (isEditable(deepActiveElement())) {
+      if (pageNav) pageNav.handleEditableEscape(event);
+      return;
+    }
+    if (!siteEnabled()) return;
+
+    if (pageNav && pageNav.hasPending() && pageNav.handleKey(event)) return;
+
+    // No more blanket "any modifier held → bail" gate here — that used
+    // to be correct when every binding was necessarily a bare key, but
+    // now a binding can legitimately require a modifier itself (e.g.
+    // Ctrl+D), so whether modifiers matter is decided per-binding, inside
+    // matchesBinding(), not once for all four up front.
+    if (matchesBinding(event, keySearchSpec)) {
+      swallow(event);
+      openVimscope("tabs", true);
+    } else if (matchesBinding(event, keyTabsSpec)) {
+      swallow(event);
+      openVimscope("tabs", false);
+    } else if (matchesBinding(event, keyBookmarksSpec)) {
+      swallow(event);
+      openVimscope("bookmarks", false);
+    } else if (matchesBinding(event, keyBookmarkPageSpec)) {
+      swallow(event);
+      openVimscope("bookmark-page", false);
+    } else if (newTabSpecs.some((t) => !t.spec.hasModifiers && matchesBinding(event, t.spec))) {
+      swallow(event);
+      const t = newTabSpecs.find((x) => !x.spec.hasModifiers && matchesBinding(event, x.spec));
+      chrome.runtime.sendMessage({ type: "vimscope:new_tab_search", kind: t.kind });
+    } else if (pageNav) {
+      pageNav.handleKey(event);
+    }
+  }
 })();
