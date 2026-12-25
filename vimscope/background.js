@@ -3502,7 +3502,7 @@ async function runStep(step, ctx) {
       const VSup = globalThis.VimscopeSupport;
       if (!a) {
         const saved = await VSup.loadSaved();
-        ctx.notes.push(saved ? `Supporter key for ${saved.to}: hides ${VSup.TIERS[saved.tier]}` : "No supporter key (supporter VS1.… adds one)");
+        ctx.notes.push(saved ? `Supporter key${saved.to ? ` for ${saved.to}` : ""}: hides ${VSup.TIERS[saved.tier]}` : "No supporter key (supporter VS1.… adds one)");
         return;
       }
       if (a === "remove") {
@@ -3513,7 +3513,7 @@ async function runStep(step, ctx) {
       const p = await VSup.verifyKey(a);
       if (!p) throw new Error("that isn't a valid supporter key (check it was pasted whole)");
       await chrome.storage.local.set({ [VSup.STORAGE_KEY]: { key: a.trim(), tier: p.tier, to: p.to } });
-      ctx.notes.push(`Thanks for supporting Vimscope, ${p.to} ♥`);
+      ctx.notes.push(`Thanks for supporting Vimscope${p.to ? `, ${p.to}` : ""} ♥`);
       return;
     }
     case "set": {

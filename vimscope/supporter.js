@@ -23,8 +23,10 @@
   // the settings pages; keys made then keep doing that.)
   // A key is "VS1.<payload>.<signature>": base64url JSON signed with ECDSA
   // P-256. The payload is either the Ko-fi Worker's (~/vimscope-keys, which
-  // emails a key to each Ko-fi supporter): { e: email, t: Ko-fi
-  // transaction, l: 1–4 (LEVELS below), i: ms }, or tools/supporter-key.mjs's
+  // emails a key to each Ko-fi supporter): { h: a keyed hash of the email
+  // (no email in it; keys from before 2026-12-11 have e: the email
+  // itself), t: Ko-fi transaction, l: 1–4 (LEVELS below), i: ms }, or
+  // tools/supporter-key.mjs's
   // { v: 1, tier, to, d }; PUBLIC_KEYS below check
   // it, offline. Run :supporter <key> on a page, or paste it on the
   // options page. The options page checks it before saving, and background.js
@@ -244,7 +246,8 @@
   }
 
   // → { v, tier, to, d } if the key is genuine (a Worker key's e / l / i
-  // read as to / tier / d), else null.
+  // read as to / tier / d; to is "" for a key with a hash, h, in place of
+  // the email), else null.
   async function verifyKey(text) {
     try {
       const m = /^VS1\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(String(text || "").trim());
@@ -265,9 +268,9 @@
       if (!ok) return null;
       const payload = JSON.parse(new TextDecoder().decode(fromB64u(m[1])));
       if (payload && payload.v === 1 && TIERS[payload.tier]) return payload;
-      if (payload && LEVELS[payload.l] && typeof payload.e === "string") {
+      if (payload && LEVELS[payload.l] && (typeof payload.e === "string" || typeof payload.h === "string")) {
         const d = Number.isFinite(payload.i) ? new Date(payload.i).toISOString().slice(0, 10) : "";
-        return { v: 1, tier: LEVELS[payload.l], to: payload.e, d, txn: payload.t };
+        return { v: 1, tier: LEVELS[payload.l], to: typeof payload.e === "string" ? payload.e : "", d, txn: payload.t };
       }
       return null;
     } catch {
@@ -939,7 +942,7 @@
     const remove = box.querySelector("#supporter-key-remove");
     const show = (saved) => {
       remove.hidden = !saved;
-      status.textContent = saved ? `Thanks, ${saved.to}! This key hides ${TIERS[saved.tier]}.` : "No key — the donate buttons show.";
+      status.textContent = saved ? `Thanks${saved.to ? `, ${saved.to}` : " for supporting Vimscope"}! This key hides ${TIERS[saved.tier]}.` : "No key — the donate buttons show.";
     };
     watch(show);
     box.querySelector("#supporter-key-save").addEventListener("click", async () => {

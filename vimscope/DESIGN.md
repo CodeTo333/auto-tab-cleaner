@@ -1225,7 +1225,7 @@ User presses hotkey
 
 ## Ko-fi Worker keys (2026-12-08)
 
-- The Worker (`~/vimscope-keys`, a Cloudflare Worker outside this repo) signs `{ e: email, t: Ko-fi transaction, l: 1–4, i: ms }` over the JSON bytes. `verifyKey` reads `l` through `LEVELS` (1 picker $10, 2 socials $50, 3 all $100, 4 brand $500) and returns `{ v: 1, tier, to: e, d, txn }`, so the rest of Vimscope sees the same shape as a tools/supporter-key.mjs key.
+- The Worker (`~/vimscope-keys`, a Cloudflare Worker outside this repo) signs `{ h: email hash, t: Ko-fi transaction, l: 1–4, i: ms }` over the JSON bytes (`h`: HMAC-SHA256 of the lowercased email with the Worker's `EMAIL_HASH_KEY` secret, first 16 bytes, base64url, so the key carries no email; keys from before 2026-12-11 carry `e: email` instead, and both verify, `to` being `""` for `h`). KV keeps only a `done tier N` mark per transaction, for 90 days, for the duplicate check; the logs carry no emails. `verifyKey` reads `l` through `LEVELS` (1 picker $10, 2 socials $50, 3 all $100, 4 brand $500) and returns `{ v: 1, tier, to: e, d, txn }`, so the rest of Vimscope sees the same shape as a tools/supporter-key.mjs key.
 - "brand" hides everything "all" does (`hidesAll`), and puts the holder's own branding in its place (below).
 
 - 2026-12-08, later: the first tier is $5, not $10 (Worker `min: 5`, every "$10" in the settings pages, README and LICENSE).
