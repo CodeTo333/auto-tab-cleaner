@@ -103,6 +103,14 @@
     wd.value = String(o.weekday);
     wd.hidden = o.schedule !== "weekly";
     wd.style.display = o.schedule === "weekly" ? "" : "none";
+    // The wait (stored in minutes) in the largest unit it's a whole number of.
+    const secs = Math.round(o.wait * 60);
+    const unit = secs % 3600 === 0 ? 3600 : secs % 60 === 0 ? 60 : 1;
+    $(`gh-${kind}-wait`).value = String(secs / unit);
+    $(`gh-${kind}-wait-unit`).value = String(unit);
+    $(`gh-${kind}-wait-row`).hidden = o.schedule !== "change";
+    const hint = $(`gh-${kind}-wait-hint`);
+    if (hint) hint.hidden = o.schedule !== "change";
   }
 
   // A public repo: three steps — two warnings, then the repo's name typed.
@@ -148,6 +156,20 @@
       opts[kind].weekday = parseInt(wd.value, 10);
       save(kind);
     });
+    // The wait after the last change: 30 seconds to a day.
+    const setWait = () => {
+      const n = Number($(`gh-${kind}-wait`).value);
+      const secs = n * Number($(`gh-${kind}-wait-unit`).value);
+      if (!Number.isFinite(secs) || secs <= 0) return paintFields(kind);
+      const wait = GS.changeWait(secs / 60);
+      if (wait * 60 !== secs) status(`gh-${kind}-status`, wait === GS.MIN_WAIT ? "The shortest wait is 30 seconds." : "The longest wait is a day (24 hours).", true);
+      else status(`gh-${kind}-status`, "");
+      opts[kind].wait = wait;
+      save(kind);
+      paintFields(kind);
+    };
+    $(`gh-${kind}-wait`).addEventListener("change", setWait);
+    $(`gh-${kind}-wait-unit`).addEventListener("change", setWait);
     $(`gh-${kind}-repo`).addEventListener("change", () => {
       const v = $(`gh-${kind}-repo`).value.trim();
       if (!/^[A-Za-z0-9._-]{1,100}$/.test(v)) {

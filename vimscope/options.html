@@ -1576,12 +1576,26 @@
       <span>Back up:</span>
       <select id="gh-config-schedule">
         <option value="off">Only when I press Back up now</option>
-        <option value="change">On every change (half a minute after the last one)</option>
+        <option value="change">On every change, after a wait</option>
         <option value="daily">Daily, at midnight</option>
         <option value="weekly">Weekly, at midnight</option>
       </select>
       <select id="gh-config-weekday" title="Which night"></select>
     </label>
+    <label class="row" id="gh-config-wait-row">
+      <span>Wait:</span>
+      <input type="number" id="gh-config-wait" min="1" step="1" />
+      <select id="gh-config-wait-unit">
+        <option value="1">seconds</option>
+        <option value="60">minutes</option>
+        <option value="3600">hours</option>
+      </select>
+      <span>after the last change</span>
+    </label>
+    <p class="hint" id="gh-config-wait-hint">
+      From 30 seconds up to a day (24 hours). Each change starts the wait over, so a burst of changes is one commit —
+      and with a long wait, the backup runs once you've stopped changing things for that long. Default 30 seconds.
+    </p>
     <label class="row">
       <input type="checkbox" id="gh-config-persite" />
       <span>Put the settings that name sites in the backup</span>
@@ -1637,11 +1651,21 @@
       </select>
       <select id="gh-bookmarks-weekday" title="Which night"></select>
     </label>
+    <label class="row" id="gh-bookmarks-wait-row">
+      <span>Wait:</span>
+      <input type="number" id="gh-bookmarks-wait" min="1" step="1" />
+      <select id="gh-bookmarks-wait-unit">
+        <option value="1">seconds</option>
+        <option value="60">minutes</option>
+        <option value="3600">hours</option>
+      </select>
+      <span>after the last change outside bookmarks mode</span>
+    </label>
     <p class="hint">
       On every save: each save in bookmarks mode (<code>:w</code>, <code>:wq</code>, Save in the unsaved-changes box, or
       the save when you quit) is backed up straight away, as one commit. Bookmarks changed outside bookmarks mode (the
-      browser's star or bookmark manager, another device syncing) have no save, so they're backed up half a minute
-      after the last such change.
+      browser's star or bookmark manager, another device syncing) have no save, so they're backed up after the wait
+      above (30 seconds up to a day; default 30 seconds) from the last such change.
     </p>
     <p class="warn" id="gh-bookmarks-period-warn" hidden></p>
     <div class="buttons gh-repo-setup">

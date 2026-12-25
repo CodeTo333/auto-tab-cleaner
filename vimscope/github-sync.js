@@ -57,19 +57,30 @@
   const LOGIN_KEY = "vimscopeGithubLogin";
   const LINKED_BY_KEY = "vimscopeGithubLinkedBy";
   const STATE_KEY = "vimscopeGithubSyncState"; // { config: { at, error, url, result }, bookmarks: … }
+  // When a waiting "on every change" backup is due: { config: ms, bookmarks: ms }.
+  // Chrome may drop alarms when the browser restarts, and with a wait of
+  // up to a day that would lose the backup: reschedule() sets it again.
+  const CHANGE_DUE_KEY = "vimscopeGithubChangeDue";
   const SYNC_KEYS = { config: "vimscopeGithubConfigSync", bookmarks: "vimscopeGithubBookmarksSync" };
   // How long deleted bookmarks stay restorable (recently-deleted.html) —
   // the bookmark backup's period should match it.
   const RETENTION_DAYS_KEY = "vimscopeRecentlyDeletedDays";
   const DEFAULT_RETENTION_DAYS = 7;
   const SCHEDULES = ["off", "change", "daily", "weekly"];
+  // "On every change": how long after the last change the backup runs, in
+  // minutes — half a minute (Chrome's shortest alarm) up to a day. Each new
+  // change starts the wait over, so a burst of changes is one commit.
+  const MIN_WAIT = 0.5;
+  const MAX_WAIT = 1440;
+  const DEFAULT_WAIT = 0.5;
+  const changeWait = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.min(MAX_WAIT, Math.max(MIN_WAIT, v)) : DEFAULT_WAIT);
   // perSite (the settings repo): the settings that name sites are in its
   // backup (PER_SITE_KEYS). Off leaves them out of what goes to GitHub.
   // branding (the settings repo): a $500 key's branding goes in its backup
   // too — off unless turned on (with a warning) on the options page.
   const DEFAULT_SYNC = {
-    config: { repo: "vimscope-config", private: true, schedule: "off", weekday: 0, perSite: true, branding: false },
-    bookmarks: { repo: "vimscope-bookmarks", private: true, schedule: "off", weekday: 0 }
+    config: { repo: "vimscope-config", private: true, schedule: "off", weekday: 0, wait: DEFAULT_WAIT, perSite: true, branding: false },
+    bookmarks: { repo: "vimscope-bookmarks", private: true, schedule: "off", weekday: 0, wait: DEFAULT_WAIT }
   };
   const CONFIG_FILE = "vimscope-config.json";
   const FORMAT = "vimscope-config";
@@ -139,6 +150,7 @@
       private: v.private !== false,
       schedule: SCHEDULES.includes(v.schedule) ? v.schedule : d.schedule,
       weekday: Number.isInteger(v.weekday) && v.weekday >= 0 && v.weekday <= 6 ? v.weekday : d.weekday,
+      wait: changeWait(v.wait),
       ...(kind === "config" ? { perSite: v.perSite !== false, branding: v.branding === true } : {})
     };
   }
@@ -922,9 +934,18 @@
 
   async function reschedule() {
     if (!chrome.alarms) return;
-    const all = await chrome.storage.local.get([LOGIN_KEY, STATE_KEY, SYNC_KEYS.config, SYNC_KEYS.bookmarks]);
+    const all = await chrome.storage.local.get([LOGIN_KEY, STATE_KEY, CHANGE_DUE_KEY, SYNC_KEYS.config, SYNC_KEYS.bookmarks]);
     for (const kind of ["config", "bookmarks"]) {
       const opts = syncOptions(kind, all[SYNC_KEYS[kind]]);
+      // A waiting "on every change" backup: dropped if that's no longer the
+      // schedule, set again if the browser restarted and lost its alarm.
+      const due = all[CHANGE_DUE_KEY]?.[kind];
+      if (!all[LOGIN_KEY] || opts.schedule !== "change") {
+        await chrome.alarms.clear(CHANGE_ALARM[kind]);
+        if (due) await setChangeDue(kind, null);
+      } else if (due && !(await chrome.alarms.get(CHANGE_ALARM[kind]))) {
+        await chrome.alarms.create(CHANGE_ALARM[kind], { when: Math.max(due, Date.now() + 1000) });
+      }
       if (!all[LOGIN_KEY] || (opts.schedule !== "daily" && opts.schedule !== "weekly")) {
         await chrome.alarms.clear(ALARM[kind]);
         continue;
@@ -936,17 +957,26 @@
     }
   }
 
-  // "On every change" / bookmarks' "On every save": a short wait after the
-  // last change, so a burst of them (dragging a slider, moving ten
-  // bookmarks outside bookmarks mode) is one commit.
+  // "On every change" / bookmarks' "On every save": the chosen wait (half a
+  // minute to a day) after the last change, so a burst of them (dragging a
+  // slider, moving ten bookmarks outside bookmarks mode) is one commit.
   const savedAt = {};
+  async function setChangeDue(kind, when) {
+    const r = await chrome.storage.local.get(CHANGE_DUE_KEY);
+    const due = { ...(r[CHANGE_DUE_KEY] || {}) };
+    if (when) due[kind] = when;
+    else delete due[kind];
+    await chrome.storage.local.set({ [CHANGE_DUE_KEY]: due });
+  }
   async function changed(kind) {
     if (!chrome.alarms) return;
     // The bookmark events a save itself sets off: that save is backed up already.
     if (Date.now() - (savedAt[kind] || 0) < 5000) return;
     const all = await chrome.storage.local.get([LOGIN_KEY, SYNC_KEYS[kind]]);
-    if (!all[LOGIN_KEY] || syncOptions(kind, all[SYNC_KEYS[kind]]).schedule !== "change") return;
-    await chrome.alarms.create(CHANGE_ALARM[kind], { delayInMinutes: 0.5 });
+    const opts = syncOptions(kind, all[SYNC_KEYS[kind]]);
+    if (!all[LOGIN_KEY] || opts.schedule !== "change") return;
+    await chrome.alarms.create(CHANGE_ALARM[kind], { delayInMinutes: opts.wait });
+    await setChangeDue(kind, Date.now() + opts.wait * 60000);
   }
 
   // A save in bookmarks mode (:w, :wq, Save in the unsaved-changes box, the
@@ -957,6 +987,7 @@
     if (!all[LOGIN_KEY] || syncOptions(kind, all[SYNC_KEYS[kind]]).schedule !== "change") return;
     savedAt[kind] = Date.now();
     await chrome.alarms.clear(CHANGE_ALARM[kind]);
+    await setChangeDue(kind, null);
     // One already running read the bookmarks before this save: again after it.
     if (running[kind]) running[kind].finally(() => sync(kind, "on save"));
     else sync(kind, "on save");
@@ -993,7 +1024,7 @@
     if (!chrome.alarms) return;
     chrome.alarms.onAlarm.addListener((alarm) => {
       for (const kind of ["config", "bookmarks"]) {
-        if (alarm.name === CHANGE_ALARM[kind]) sync(kind, "on change");
+        if (alarm.name === CHANGE_ALARM[kind]) setChangeDue(kind, null).finally(() => sync(kind, "on change"));
         if (alarm.name === ALARM[kind]) {
           chrome.storage.local.get(SYNC_KEYS[kind]).then((r) => {
             const opts = syncOptions(kind, r[SYNC_KEYS[kind]]);
@@ -1048,6 +1079,9 @@
     RETENTION_DAYS_KEY,
     DEFAULT_RETENTION_DAYS,
     SCHEDULES,
+    MIN_WAIT,
+    MAX_WAIT,
+    changeWait,
     DEFAULT_SYNC,
     SETTING_KEYS,
     settingKeys,
