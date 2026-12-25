@@ -21,7 +21,7 @@ const NOT_SETTINGS = new Set([
   "vimscopePageNavKeymap",
   "vimscopeAllWindowsToggleKey",
   "vimscopeBranding", // a $500 supporter's own branding: goes with the key, not settings
-  "vimscopeSupporter", // the supporter key (has the buyer's email): never in a file
+  "vimscopeSupporter", // the supporter key (works in any copy of Vimscope): never in a file
   "vimscopeSupporterPrefs"
 ]);
 

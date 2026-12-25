@@ -115,8 +115,8 @@
     RETENTION_DAYS_KEY, SYNC_KEYS.config, SYNC_KEYS.bookmarks
   ];
   // Never in a settings file, a config or a backup, and never read from
-  // one: the supporter key (it has the buyer's email, and works in any
-  // copy of Vimscope), its settings and a $500 key's branding, and the
+  // one: the supporter key (it works in any copy of Vimscope), its
+  // settings and a $500 key's branding, and the
   // GitHub sign-in. An old file that has them: skipped on import, so a file
   // can't put a key in.
   const NEVER_IN_FILE = new Set([
