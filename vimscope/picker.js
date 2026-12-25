@@ -114,6 +114,12 @@ window.VimscopePicker = (function () {
   // quit, or a second q/Esc to discard pending deletions). For people who
   // don't think in :w. Default off.
   const CONFIRM_UNSAVED_KEY = "vimscopeBookmarksConfirmUnsaved";
+  // Bookmarks mode: after Enter / l opens one tab (ONE) or several (MANY —
+  // a folder or a selection), "close" leaves bookmarks mode (the default)
+  // and "stay" keeps it open to go on opening and editing; a single one
+  // then opens in the background, so you stay where you are.
+  const ENTER_ONE_KEY = "vimscopeBookmarksEnterOne";
+  const ENTER_MANY_KEY = "vimscopeBookmarksEnterMany";
   // Bookmarks mode's / and ? search — how far the search reaches from the
   // current folder (never parent folders either way). Default "recursive"
   // (current folder + all subfolders); "folder" limits it to the current
@@ -1993,6 +1999,23 @@ window.VimscopePicker = (function () {
     gate.read(CONFIRM_UNSAVED_KEY).then((result) => {
       confirmUnsaved = !!result[CONFIRM_UNSAVED_KEY];
     });
+    // Enter / l: close bookmarks mode or stay (ENTER_ONE_KEY's comment).
+    // Followed live, so changing it in ? takes effect straight away.
+    let stayAfterOne = false;
+    let stayAfterMany = false;
+    const readEnterStay = (r) => {
+      if (ENTER_ONE_KEY in r) stayAfterOne = r[ENTER_ONE_KEY] === "stay";
+      if (ENTER_MANY_KEY in r) stayAfterMany = r[ENTER_MANY_KEY] === "stay";
+    };
+    gate.read([ENTER_ONE_KEY, ENTER_MANY_KEY]).then(readEnterStay);
+    const onEnterStayChanged = (changes, area) => {
+      if (destroyed) return chrome.storage.onChanged.removeListener(onEnterStayChanged);
+      if (area !== "local") return;
+      const r = {};
+      for (const k of [ENTER_ONE_KEY, ENTER_MANY_KEY]) if (changes[k]) r[k] = changes[k].newValue;
+      readEnterStay(r);
+    };
+    chrome.storage.onChanged.addListener(onEnterStayChanged);
     // { el, buttons: [{ el, action }], index } while the unsaved-changes
     // dialog is open (see openSaveDialog()), else null.
     let saveDialog = null;
@@ -3382,7 +3405,14 @@ window.VimscopePicker = (function () {
     // a non-destructive staged move/paste auto-saves first, and a pending
     // delete warns instead of silently discarding it. Shared by both Enter
     // and l on a bookmark row (descend()), since both call this directly.
-    function openBookmark(url) {
+    function openBookmark(url, title = "") {
+      // Staying open (the setting): in the background, and nothing to save
+      // or ask about — your edits stay as they are, still unsaved.
+      if (stayAfterOne) {
+        chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: false });
+        setStatusOverride(`Opened ${title ? `"${title}"` : url} in a tab behind this one — bookmarks mode stays open`);
+        return;
+      }
       openThen((close) => {
         chrome.runtime.sendMessage({ type: "vimscope:create_tab", url, windowId, active: true });
         close();
@@ -3468,6 +3498,18 @@ window.VimscopePicker = (function () {
     function openEntries(entries) {
       if (!entries.length) return;
       const mode = entries.length >= openModeFallbackThreshold ? openModeFallback : openMode;
+      // One tab (a folder holding just one bookmark) follows the one-tab setting.
+      if (entries.length === 1 ? stayAfterOne : stayAfterMany) {
+        for (const entry of entries)
+          chrome.runtime.sendMessage({ type: "vimscope:create_tab", url: entry.url, title: entry.title, windowId, active: false, mode });
+        render();
+        setStatusOverride(
+          entries.length === 1
+            ? `Opened "${entries[0].title || entries[0].url}" in a tab behind this one — bookmarks mode stays open`
+            : `Opened ${entries.length} tabs — bookmarks mode stays open`
+        );
+        return;
+      }
       // Asked for in order, and bookmarks mode closes at once: it doesn't
       // wait for the tabs to load (or even to be made).
       openThen((close) => {
@@ -3616,7 +3658,7 @@ window.VimscopePicker = (function () {
         if (visibleNodes) clearSearch();
         render();
       } else if (node.url) {
-        openBookmark(node.url);
+        openBookmark(node.url, node.title);
       }
     }
 
@@ -3835,7 +3877,7 @@ window.VimscopePicker = (function () {
           openAllInFolder(node);
         }
       } else if (node.url) {
-        openBookmark(node.url);
+        openBookmark(node.url, node.title);
       }
     }
 

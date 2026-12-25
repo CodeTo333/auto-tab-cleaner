@@ -212,6 +212,28 @@
     { id: "bookmarksRegexNarrow", type: "bool", key: "vimscopeBookmarksRegexNarrow", def: false, label: "> regex search shows only the matches" },
     { id: "bookmarksPreviewPath", type: "bool", key: "vimscopeBookmarksPreviewPath", def: true, label: "Show a search match's folder path in the preview pane" },
     { id: "foldersOnlyPreviewBookmarks", type: "bool", key: "vimscopeFoldersOnlyPreviewBookmarks", def: true, label: "Show bookmarks in the preview pane while the list is folders-only" },
+    {
+      id: "bookmarksEnterOne",
+      type: "choice",
+      key: "vimscopeBookmarksEnterOne",
+      def: "close",
+      label: "Bookmarks mode, Enter / l opening one tab",
+      options: [
+        { value: "close", label: "Close bookmarks mode" },
+        { value: "stay", label: "Stay open (the tab opens behind)" }
+      ]
+    },
+    {
+      id: "bookmarksEnterMany",
+      type: "choice",
+      key: "vimscopeBookmarksEnterMany",
+      def: "close",
+      label: "Bookmarks mode, Enter opening several tabs (a folder or selection)",
+      options: [
+        { value: "close", label: "Close bookmarks mode" },
+        { value: "stay", label: "Stay open" }
+      ]
+    },
     { id: "confirmUnsaved", type: "bool", key: "vimscopeBookmarksConfirmUnsaved", def: false, label: "Ask to save or discard changes when closing bookmarks mode" },
     { id: "bulkOpenThreshold", type: "number", key: "vimscopeBulkOpenConfirmThreshold", def: 20, min: 1, max: 100000, label: "Confirm before opening a folder with more than this many bookmarks" },
     { id: "bulkDeleteThreshold", type: "number", key: "vimscopeBulkDeleteConfirmThreshold", def: 20, min: 1, max: 100000, label: "Confirm before D deletes more than this many bookmarks" },

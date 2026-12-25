@@ -96,7 +96,7 @@
     "vimscopeTabHistoryLimit", "vimscopeStartFolderId", "vimscopeSessionBookmarkLocation", "vimscopeSessionBookmarkAskName",
     "vimscopeNameFolderWindows", "vimscopeBookmarkTabsMode", "vimscopeBookmarksSearchScope", "vimscopeBookmarksRegexNarrow", "vimscopeTabsRegexNarrow", "vimscopeTabsQuitCommands", "vimscopeMarksScope", "vimscopeElementSearchSeconds", "vimscopeQuickBookmark", "vimscopeDownloadAsk",
     "vimscopeMarksDefaultSort", "vimscopeMarksLineNumbers", "vimscopeMarksDefaultDock", "vimscopeMarksRememberDock", "vimscopeStampDefaultColor", "vimscopeStampsView", "vimscopeStampLabelColors", "vimscopeStampSectionEndNote", "vimscopeStampSectionEndPause", "vimscopeTimelineMoves", "vimscopeSlowLoad", "vimscopeEscapeAlwaysLeaves", "vimscopeDimUnloadedIcons", "vimscopeUnloadedTag", "vimscopeDimUnloadedTitles", "vimscopeSlowLoadEvery", "vimscopeSlowLoadMaxCpu", "vimscopeSlowLoadMinFreeMem", "vimscopeStampGridLayers", "vimscopeBookmarksPreviewPath",
-    "vimscopeBookmarksConfirmUnsaved", "vimscopeFoldersOnlyPreviewBookmarks",
+    "vimscopeBookmarksConfirmUnsaved", "vimscopeBookmarksEnterOne", "vimscopeBookmarksEnterMany", "vimscopeFoldersOnlyPreviewBookmarks",
     "vimscopeBulkOpenConfirmThreshold", "vimscopeBulkDeleteConfirmThreshold", "vimscopeDeleteNoticeBookmarks", "vimscopeDeleteFlashBookmarks", "vimscopeDeleteNoticeTabs", "vimscopeDeleteFlashTabs", "vimscopeDeleteFlashStyle", "vimscopeBulkCloseConfirmThreshold",
     "vimscopeWidthPercent", "vimscopeHeightPercent", "vimscopeFontSizeLegacy", "vimscopeFontSizeConstant", "vimscopeFontMinSize",
     "vimscopeFontMaxSize", "vimscopeSelectionColor", "vimscopeRelativeNumbers", "vimscopeFaviconSize", "vimscopeRelativeNumberColor", "vimscopeScrolloff",

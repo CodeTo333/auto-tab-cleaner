@@ -1099,6 +1099,18 @@ bookmarksConfirmUnsavedCheckbox.addEventListener("change", () => {
   chrome.storage.local.set({ [BOOKMARKS_CONFIRM_UNSAVED_KEY]: bookmarksConfirmUnsavedCheckbox.checked });
 });
 
+// Bookmarks mode: close or stay after Enter / l opens one tab, or several —
+// see picker.js's ENTER_ONE_KEY.
+for (const [id, key] of [["bookmarks-enter-one", "vimscopeBookmarksEnterOne"], ["bookmarks-enter-many", "vimscopeBookmarksEnterMany"]]) {
+  const select = document.getElementById(id);
+  const paint = (v) => (select.value = v === "stay" ? "stay" : "close");
+  chrome.storage.local.get(key).then((r) => paint(r[key]));
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes[key]) paint(changes[key].newValue);
+  });
+  select.addEventListener("change", () => chrome.storage.local.set({ [key]: select.value }));
+}
+
 // Page navigation's element list (page-elements.js): default dock, reopen
 // where last left, auto-fit. The dock is stored as fractions
 // ({ x, w, y, h }); the page shows percentages.

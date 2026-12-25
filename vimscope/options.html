@@ -739,6 +739,28 @@
     (rebindable on the keybindings page).
   </p>
 
+  <label class="row">
+    <span>Bookmarks mode, after <code>Enter</code> / <code>l</code> opens one tab:</span>
+    <select id="bookmarks-enter-one">
+      <option value="close">Close bookmarks mode</option>
+      <option value="stay">Stay open (the tab opens behind)</option>
+    </select>
+  </label>
+  <label class="row">
+    <span>After <code>Enter</code> opens several tabs (a folder or a selection):</span>
+    <select id="bookmarks-enter-many">
+      <option value="close">Close bookmarks mode</option>
+      <option value="stay">Stay open</option>
+    </select>
+  </label>
+  <p class="hint">
+    Default: both close bookmarks mode. Set both to <strong>Stay open</strong> to keep opening and editing until you press
+    <code>q</code>/<code>Esc</code>, or set them differently — e.g. close after one bookmark but stay after a folder. Staying
+    open, a single bookmark opens in a tab behind this one rather than switching to it, and unsaved changes stay as they are
+    (nothing is saved or asked about until you leave). A folder holding just one bookmark counts as one tab.
+    <code>W</code> (a new window) still closes. Also in <code>?</code> and <code>:set</code>.
+  </p>
+
   <label>
     <input type="checkbox" id="bookmarks-confirm-unsaved" />
     <span>Ask to save or discard bookmark changes when closing bookmarks mode</span>
