@@ -832,6 +832,10 @@ Gone over at request, with these changes:
 - **Good to know**, now on the options page too: backups aren't encrypted (anyone in your GitHub account, and GitHub, can read them); a repo's history keeps everything, and a repo that was ever public may have been copied; a settings file from someone else can't run code but can rebind your keys (the import warning says so too).
 
 
+## Why `activeTab` stays, next to access to every site (2026-12-25)
+
+With access to every site granted (`<all_urls>`), `activeTab` adds nothing. It stays for people who take that access away: Chrome and Brave let you set an extension's site access to "On click" or "On specific sites". Then Vimscope's script no longer runs on the other sites, and `activeTab` is what still lets a Vimscope shortcut (`Ctrl+Shift+K`, `Ctrl+Shift+B` and the rest) open it on the tab you're on, for that tab only. Without it, the shortcuts would do nothing on any site you haven't allowed. The Chrome Web Store reason for it says the same. Not tested here (a headless browser can't limit site access); to check: set site access to "On click" on `brave://extensions`, press `Ctrl+Shift+K` on a page, and it should open.
+
 ## Supporter keys: no email in them (2026-12-11)
 
 Keys the Ko-fi Worker emails used to carry the buyer's email, readable by anyone they showed the key to. New keys carry a keyed one-way hash of it instead (HMAC-SHA256 with a secret only the Worker has): nobody can get the email back from a key, or check a guess, but Kotu can hash a buyer's email the same way to tell whose key it is. Keys from before still work. With no email in the key, the options page and `:supporter` say "Thanks for supporting Vimscope!" without a name. The Worker also no longer keeps each key in Cloudflare forever (only a "done" mark per payment, for 90 days, so a repeated Ko-fi message doesn't send a second key), and its logs carry no emails.
